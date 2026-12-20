@@ -6,9 +6,9 @@
   "description": "Inggrisku - Platform Belajar Bahasa Inggris AI",
   "scripts": {
     "dev": "node server.js",
-    "build": "echo \"No build step required\"",
+    "build": "node build.mjs",
     "start": "node server.js",
-    "lint": "node --check server.js && node --check server/gemini.js && node --check server/telegram.js && node --check api/daily.js && node --check api/evaluate.js && node --check api/grammar.js && node --check api/listening.js && node --check api/motivation.js && node --check api/reading.js && node --check api/speaking.js && node --check api/submit-score.js && node --check api/vocab.js && node --check api/writing.js && node --check scripts/app.js && node --check scripts/services/progressStore.js && node --check scripts/services/wakeLock.js && node --check scripts/services/firebaseClient.js"
+    "lint": "node --check build.mjs && node --check server.js && node --check server/gemini.js && node --check server/telegram.js && node --check api/daily.js && node --check api/evaluate.js && node --check api/grammar.js && node --check api/listening.js && node --check api/motivation.js && node --check api/reading.js && node --check api/speaking.js && node --check api/submit-score.js && node --check api/vocab.js && node --check api/writing.js && node --check api/telegram/status.js && node --check api/telegram/sync.js && node --check api/telegram/push-progress.js && node --check api/telegram/send.js && node --check api/telegram/setup-webhook.js && node --check api/telegram/webhook.js && node --check scripts/app.js && node --check scripts/services/progressStore.js && node --check scripts/services/wakeLock.js && node --check scripts/services/firebaseClient.js"
   },
   "dependencies": {
     "@firebase/eslint-plugin-security-rules": "^0.0.2",
