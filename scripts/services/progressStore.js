@@ -39,12 +39,16 @@ const STORAGE_SESSIONS_KEY = 'inggrisku_sessions_v2';
 const STORAGE_LEGACY_SCORES_KEY = 'inggrisku_global_scores';
 const STORAGE_DEVICE_LABEL_KEY = 'inggrisku_device_label';
 
+const STORAGE_LESSON_PREFIX = 'inggrisku_daily_lesson_v1_';
+const STORAGE_NOTIFIED_POINTS_KEY = 'inggrisku_tg_notified_pts_v1';
+
 export function getTodayKey() {
-  const now = new Date();
-  const y = now.getFullYear();
-  const m = String(now.getMonth() + 1).padStart(2, '0');
-  const d = String(now.getDate()).padStart(2, '0');
-  return `${y}-${m}-${d}`;
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Jakarta',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit'
+  }).format(new Date());
 }
 
 export function detectDeviceLabel() {
@@ -169,14 +173,8 @@ function loadLocalProgress() {
     }
   } catch {}
 
+  // Start every new Jakarta day strictly at 0 (NEVER carry over yesterday's scores!)
   const fresh = createEmptyProgress(today);
-  // Carry over legacy scores for same day if any
-  try {
-    const legacy = JSON.parse(localStorage.getItem(STORAGE_LEGACY_SCORES_KEY) || '{}');
-    SKILLS.forEach((s) => {
-      if (legacy[s]) fresh[`${s}Score`] = Math.min(100, Math.max(0, Number(legacy[s]) || 0));
-    });
-  } catch {}
   saveLocalProgress(fresh);
   return fresh;
 }
@@ -238,12 +236,29 @@ export function subscribeStore(cb) {
   return () => listeners.delete(cb);
 }
 
-export function getSnapshot() {
+function ensureTodayFresh() {
   const today = getTodayKey();
   if (state.progress.date !== today) {
     state.progress = createEmptyProgress(today, state.user?.uid || '');
+    state.sessions = [];
     saveLocalProgress(state.progress);
+    saveLocalSessions([]);
+    try {
+      localStorage.removeItem(STORAGE_NOTIFIED_POINTS_KEY);
+      // Clean old daily lesson local cache keys
+      Object.keys(localStorage).forEach((k) => {
+        if (k.startsWith(STORAGE_LESSON_PREFIX) && !k.startsWith(`${STORAGE_LESSON_PREFIX}${today}_`)) {
+          localStorage.removeItem(k);
+        }
+      });
+    } catch {}
+    return true;
   }
+  return false;
+}
+
+export function getSnapshot() {
+  ensureTodayFresh();
   return {
     authReady: state.authReady,
     user: state.user,
@@ -263,6 +278,8 @@ export function computeDailySummary(progress = state.progress, targets = state.p
   let totalPct = 0;
   let totalSeconds = 0;
   let completedCount = 0;
+  let challengePoints = 0;
+  let bonusPoints = 0;
 
   SKILLS.forEach((skill) => {
     const seconds = Math.max(0, Number(progress[`${skill}Seconds`] || 0));
@@ -273,6 +290,13 @@ export function computeDailySummary(progress = state.progress, targets = state.p
     const timePct = Math.min(100, Math.round((seconds / targetSeconds) * 100));
     const effectivePct = completed ? Math.max(timePct, 100) : timePct;
 
+    const skillDurationPts = Math.floor(seconds / 30); // +2 pts per minute
+    const skillChallengePts = Math.round(score / 2); // up to +50 pts from challenge score
+    const skillBonusPts = completed ? 20 : 0;
+
+    challengePoints += skillChallengePts;
+    bonusPoints += skillBonusPts;
+
     skills[skill] = {
       seconds,
       minutes: +(seconds / 60).toFixed(1),
@@ -281,7 +305,8 @@ export function computeDailySummary(progress = state.progress, targets = state.p
       score,
       completed,
       timePct,
-      effectivePct
+      effectivePct,
+      points: skillDurationPts + skillChallengePts + skillBonusPts
     };
 
     totalPct += effectivePct;
@@ -289,14 +314,27 @@ export function computeDailySummary(progress = state.progress, targets = state.p
     if (completed) completedCount++;
   });
 
+  const durationPoints = Math.floor(totalSeconds / 30); // +2 pts per minute overall
+  const allCompleteBonus = completedCount === SKILLS.length ? 50 : 0;
+  const totalPoints = durationPoints + challengePoints + bonusPoints + allCompleteBonus;
   const overallPct = Math.round(totalPct / SKILLS.length);
+
+  if (typeof window !== 'undefined') {
+    window.globalPoints = totalPoints;
+  }
+
   return {
+    date: progress.date || getTodayKey(),
     skills,
     overallPct,
     totalSeconds,
     totalMinutes: +(totalSeconds / 60).toFixed(1),
     completedCount,
-    totalSkills: SKILLS.length
+    totalSkills: SKILLS.length,
+    durationPoints,
+    challengePoints,
+    bonusPoints: bonusPoints + allCompleteBonus,
+    totalPoints
   };
 }
 
@@ -484,14 +522,26 @@ export async function initProgressStore() {
     notify();
   }
 
-  // Periodically check for Telegram completions while the app stays open
+  // Periodically check for midnight WIB reset & Telegram completions while the app stays open
   setInterval(() => {
+    if (ensureTodayFresh()) {
+      notify();
+      if (state.user && state.db) {
+        ensureUserDocAndProgress(state.db, state.user).catch(() => {});
+      }
+    }
     if (document.visibilityState === 'visible') {
       syncFromTelegram();
     }
   }, 30000);
 
   window.addEventListener('focus', () => {
+    if (ensureTodayFresh()) {
+      notify();
+      if (state.user && state.db) {
+        ensureUserDocAndProgress(state.db, state.user).catch(() => {});
+      }
+    }
     syncFromTelegram();
   });
 
@@ -520,6 +570,58 @@ export async function logoutGoogle() {
 // =========================================================
 // CORE MUTATIONS (CUMULATIVE ACROSS DEVICES!)
 // =========================================================
+function buildActivityReportLines() {
+  const lines = [];
+  state.sessions.slice(0, 6).forEach((s) => {
+    const meta = SKILL_META[s.skill] || { label: s.skill };
+    const parts = [meta.label];
+    if (s.seconds > 0) parts.push(`${formatMinutesSeconds(s.seconds)}`);
+    if (s.score > 0) parts.push(`Skor ${s.score}`);
+    if (s.device) parts.push(s.device);
+    lines.push(parts.join(' • '));
+  });
+  return lines;
+}
+
+function getNotifiedPointsState() {
+  const today = getTodayKey();
+  try {
+    const raw = JSON.parse(localStorage.getItem(STORAGE_NOTIFIED_POINTS_KEY) || '{}');
+    if (raw.date === today) return raw;
+  } catch {}
+  return { date: today, lastDurationPts: 0, lastTotalPts: 0 };
+}
+
+function saveNotifiedPointsState(next) {
+  try {
+    localStorage.setItem(STORAGE_NOTIFIED_POINTS_KEY, JSON.stringify(next));
+  } catch {}
+}
+
+function maybeNotifyPointsGain({ reason, force = false, previousTotalPoints = 0 }) {
+  const summary = computeDailySummary(state.progress, state.profile.dailyTargets);
+  const tracker = getNotifiedPointsState();
+  const deltaTotal = summary.totalPoints - Math.max(tracker.lastTotalPts || 0, previousTotalPoints);
+  const deltaDuration = summary.durationPoints - (tracker.lastDurationPts || 0);
+
+  // Send automatically on any challenge/completion gain (force), or every +4 duration points (~2 minutes)
+  if ((force && deltaTotal > 0) || deltaDuration >= 4) {
+    const reportDelta = Math.max(1, deltaTotal > 0 ? deltaTotal : deltaDuration);
+    saveNotifiedPointsState({
+      date: getTodayKey(),
+      lastDurationPts: summary.durationPoints,
+      lastTotalPts: summary.totalPoints
+    });
+    sendTelegramAction('points_notify', {
+      deltaPoints: reportDelta,
+      totalPoints: summary.totalPoints,
+      overallPct: summary.overallPct,
+      reason,
+      reportLines: buildActivityReportLines()
+    }).catch(() => {});
+  }
+}
+
 export async function addStudySeconds(skill, deltaSeconds, options = {}) {
   if (!SKILLS.includes(skill)) return;
   const delta = Math.max(0, Math.min(3600, Math.round(Number(deltaSeconds) || 0)));
@@ -530,6 +632,7 @@ export async function addStudySeconds(skill, deltaSeconds, options = {}) {
     state.progress = createEmptyProgress(today, state.user?.uid || '');
   }
 
+  const prevSummary = computeDailySummary(state.progress, state.profile.dailyTargets);
   const device = String(options.device || detectDeviceLabel()).slice(0, 40);
   const source = options.source === 'telegram' ? 'telegram' : 'web';
   const note = String(options.note || `Belajar ${SKILL_META[skill].label}`).slice(0, 200);
@@ -594,8 +697,15 @@ export async function addStudySeconds(skill, deltaSeconds, options = {}) {
   pushProgressToTelegram({
     silent: !becameCompleted,
     notifyMessage: becameCompleted
-      ? `🎉 Mantap! Target harian ${SKILL_META[skill].label} (${Math.round(targetSeconds / 60)} menit) hari ini sudah tercapai 100%!`
+      ? `🎉 Mantap! Target harian ${SKILL_META[skill].label} (${Math.round(targetSeconds / 60)} menit) tercapai 100%! (+20 Poin bonus)`
       : ''
+  });
+  maybeNotifyPointsGain({
+    reason: becameCompleted
+      ? `Target ${SKILL_META[skill].label} tercapai di ${device}`
+      : `Durasi belajar ${SKILL_META[skill].label} di ${device}`,
+    force: becameCompleted,
+    previousTotalPoints: prevSummary.totalPoints
   });
 }
 
@@ -606,6 +716,7 @@ export async function recordSkillScore(skill, scoreValue, options = {}) {
     state.progress = createEmptyProgress(today, state.user?.uid || '');
   }
 
+  const prevSummary = computeDailySummary(state.progress, state.profile.dailyTargets);
   const score = Math.min(100, Math.max(0, Math.round(Number(scoreValue) || 0)));
   const device = String(options.device || detectDeviceLabel()).slice(0, 40);
   const source = options.source === 'telegram' ? 'telegram' : 'web';
@@ -664,6 +775,11 @@ export async function recordSkillScore(skill, scoreValue, options = {}) {
   pushProgressToTelegram({
     silent: true,
     notifyMessage: ''
+  });
+  maybeNotifyPointsGain({
+    reason: `Tantangan ${SKILL_META[skill].label} (Skor ${score}) di ${device}`,
+    force: score > 0 || markCompleted,
+    previousTotalPoints: prevSummary.totalPoints
   });
 }
 
@@ -745,6 +861,75 @@ export async function resetTodayProgress() {
     }
   }
   pushProgressToTelegram({ silent: true });
+}
+
+// =========================================================
+// CROSS-DEVICE DAILY LESSON LOCK (SAME CONTENT ALL DAY)
+// =========================================================
+export async function loadDailyLesson(skill) {
+  if (!SKILLS.includes(skill)) return null;
+  const today = getTodayKey();
+  const lsKey = `${STORAGE_LESSON_PREFIX}${today}_${skill}`;
+
+  try {
+    const raw = localStorage.getItem(lsKey);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object') return parsed;
+    }
+  } catch {}
+
+  if (state.user && state.db) {
+    try {
+      const lessonId = `${today}_${skill}`;
+      const ref = doc(state.db, 'users', state.user.uid, 'dailyLessons', lessonId);
+      const snap = await getDoc(ref);
+      if (snap.exists()) {
+        const data = snap.data();
+        if (data?.payloadJson) {
+          const parsed = JSON.parse(data.payloadJson);
+          try { localStorage.setItem(lsKey, data.payloadJson); } catch {}
+          return parsed;
+        }
+      }
+    } catch (err) {
+      console.info(`Daily lesson read (${skill}) fallback:`, err?.message || err);
+    }
+  }
+  return null;
+}
+
+export async function saveDailyLesson(skill, payload) {
+  if (!SKILLS.includes(skill) || !payload || typeof payload !== 'object') return;
+  const today = getTodayKey();
+  const lsKey = `${STORAGE_LESSON_PREFIX}${today}_${skill}`;
+  let jsonStr = '';
+  try {
+    jsonStr = JSON.stringify(payload);
+    if (jsonStr.length > 118000) return;
+    localStorage.setItem(lsKey, jsonStr);
+  } catch {
+    return;
+  }
+
+  if (state.user && state.db) {
+    try {
+      const lessonId = `${today}_${skill}`;
+      const ref = doc(state.db, 'users', state.user.uid, 'dailyLessons', lessonId);
+      const existingSnap = await getDoc(ref);
+      if (!existingSnap.exists()) {
+        await setDoc(ref, {
+          ownerId: state.user.uid,
+          date: today,
+          skill,
+          payloadJson: jsonStr,
+          createdAt: serverTimestamp()
+        });
+      }
+    } catch (err) {
+      console.info(`Daily lesson save (${skill}) warning:`, err?.message || err);
+    }
+  }
 }
 
 // =========================================================

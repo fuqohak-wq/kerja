@@ -1,8 +1,10 @@
+import { getTodayKey, loadDailyLesson, saveDailyLesson } from '../services/progressStore.js';
+
 export function renderVocab(container) {
     container.innerHTML = `
         <div class="welcome-section">
             <h2>📚 Daily Vocabulary Challenge</h2>
-            <p>5 Kosakata Baru & Latihan Kuis Bervariasi untuk Memperkuat Daya Ingat</p>
+            <p>5 Kosakata Baru &amp; Latihan Kuis Bervariasi untuk Memperkuat Daya Ingat</p>
         </div>
 
         <div class="reading-container" style="background:#fff; padding:20px; border-radius:12px; border:1px solid #dadce0; max-width:800px; margin:0 auto;">
@@ -16,35 +18,22 @@ export function renderVocab(container) {
     loadVocabBatch(vocabContent);
 }
 
-// Fungsi pengacak urutan array (Fisher-Yates Shuffle)
-function shuffleArray(array) {
-    const arr = [...array];
-    for (let i = arr.length - 1; i > 0; i--) {
-        const j = Math.floor(Math.random() * (i + 1));
-        [arr[i], arr[j]] = [arr[j], arr[i]];
-    }
-    return arr;
-}
-
 async function loadVocabBatch(vocabContent) {
-    const today = new Date().toISOString().split('T')[0];
-    const STORAGE_KEY = 'inggrisku_vocab_daily_rich_v1';
+    const today = getTodayKey();
     const SEEN_WORDS_KEY = 'inggrisku_seen_vocab';
 
-    let localBatch = null;
-    try {
-        localBatch = JSON.parse(localStorage.getItem(STORAGE_KEY));
-    } catch (e) {}
+    let localBatch = await loadDailyLesson('vocab');
+    if (localBatch && (!localBatch.words || localBatch.words.length < 5)) {
+        localBatch = null;
+    }
 
     let seenWords = [];
     try {
         seenWords = JSON.parse(localStorage.getItem(SEEN_WORDS_KEY)) || [];
     } catch (e) {}
 
-    const isNeedFetch = !localBatch || localBatch.date !== today || !localBatch.words || localBatch.words.length < 5;
-
-    if (isNeedFetch) {
-        vocabContent.innerHTML = `<p style="color:#1a73e8; font-weight:bold;" id="vocab-status-text">🤖 Mengunduh 5 kata unggulan & paket kuis dari AI...</p>`;
+    if (!localBatch) {
+        vocabContent.innerHTML = `<p style="color:#1a73e8; font-weight:bold;" id="vocab-status-text">🤖 Mengunduh 5 kata unggulan &amp; paket kuis hari ini dari AI...</p>`;
         
         const maxRetries = 2;
         let attempt = 0;
@@ -61,7 +50,7 @@ async function loadVocabBatch(vocabContent) {
                 const res = await fetch('/api/vocab', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ exclude: seenWords })
+                    body: JSON.stringify({ exclude: seenWords, date: today })
                 });
 
                 const data = await res.json();
@@ -73,14 +62,14 @@ async function loadVocabBatch(vocabContent) {
                 localBatch = {
                     date: today,
                     words: data.words.slice(0, 5),
-                    quizzes: shuffleArray(data.quizzes || []) // Pengacakan kuis
+                    quizzes: Array.isArray(data.quizzes) ? data.quizzes : []
                 };
-                localStorage.setItem(STORAGE_KEY, JSON.stringify(localBatch));
+                await saveDailyLesson('vocab', localBatch);
 
                 const newWords = data.words.map(w => w.word.toLowerCase());
                 const updatedSeenWords = Array.from(new Set([...seenWords, ...newWords]));
                 if (updatedSeenWords.length > 150) updatedSeenWords.splice(0, updatedSeenWords.length - 150);
-                localStorage.setItem(SEEN_WORDS_KEY, JSON.stringify(updatedSeenWords));
+                try { localStorage.setItem(SEEN_WORDS_KEY, JSON.stringify(updatedSeenWords)); } catch {}
                 
                 success = true;
 
@@ -105,9 +94,10 @@ async function loadVocabBatch(vocabContent) {
     }
 
     const displayWords = localBatch.words;
-    const displayQuizzes = localBatch.quizzes;
+    const displayQuizzes = localBatch.quizzes || [];
 
     let html = `<div style="text-align:left; margin-bottom:20px;">`;
+    html += `<div style="background:#e8f0fe; color:#185abc; font-size:0.8rem; font-weight:600; padding:6px 12px; border-radius:8px; margin-bottom:12px;">🔒 Materi hari ini (${today}) terkunci agar sama di semua perangkat &amp; Telegram.</div>`;
     html += `<h3 style="color:#1a73e8; margin-top:0;">🌟 5 Kosakata Unggulan Hari Ini</h3><ol style="padding-left:20px; line-height:1.8;">`;
     
     displayWords.forEach(w => {

@@ -18,6 +18,13 @@ import {
   handleTelegramWebhook,
   handleTelegramCron
 } from '../server/telegram.js';
+import {
+  getJakartaDateKey,
+  getCachedDailyLesson,
+  setCachedDailyLesson
+} from '../server/dailyLessonLock.js';
+
+const DAILY_LOCKED_SKILLS = new Set(['vocab', 'grammar', 'reading', 'listening']);
 
 const ROUTES = {
   daily: { handler: dailyHandler },
@@ -149,6 +156,31 @@ export default async function handler(req, res) {
     } catch (parseErr) {
       const status = parseErr?.statusCode || 400;
       return res.status(status).json({ error: status === 413 ? 'Ukuran data terlalu besar.' : 'Format JSON tidak valid.' });
+    }
+
+    // Serve identical daily lesson across Tablet, HP, and Laptop unless forceRefresh is requested
+    const forceRefresh = Boolean(req.body?.forceRefresh || req.query?.forceRefresh === '1');
+    const isDailyLockedRoute =
+      DAILY_LOCKED_SKILLS.has(routeKey) &&
+      (method === 'POST' || method === 'GET') &&
+      !forceRefresh;
+
+    if (isDailyLockedRoute) {
+      const todayKey = getJakartaDateKey();
+      const cached = getCachedDailyLesson(routeKey, todayKey);
+      if (cached) {
+        return res.status(200).json({ ...cached, dailyLocked: true, dailyDate: todayKey });
+      }
+
+      const originalJson = res.json.bind(res);
+      res.json = (payload) => {
+        const statusCode = res.statusCode || 200;
+        if (statusCode >= 200 && statusCode < 300 && payload && typeof payload === 'object' && !payload.error) {
+          setCachedDailyLesson(routeKey, payload, todayKey);
+          return originalJson({ ...payload, dailyLocked: true, dailyDate: todayKey });
+        }
+        return originalJson(payload);
+      };
     }
 
     return await entry.handler(req, res);

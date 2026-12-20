@@ -1,8 +1,10 @@
+import { getTodayKey, loadDailyLesson, saveDailyLesson } from '../services/progressStore.js';
+
 export function renderGrammar(container) {
     container.innerHTML = `
         <div class="welcome-section">
             <h2>⚙️ Intensive Grammar Academy</h2>
-            <p>Satu Pelajaran Fokus per Hari: Penjelasan Mendalam, Contoh Praktis & Kuis Evaluasi</p>
+            <p>Satu Pelajaran Fokus per Hari: Penjelasan Mendalam, Contoh Praktis &amp; Kuis Evaluasi</p>
         </div>
 
         <div class="reading-container" style="background:#fff; padding:25px; border-radius:12px; border:1px solid #dadce0; max-width:850px; margin:0 auto; box-shadow:0 2px 6px rgba(0,0,0,0.04);">
@@ -17,17 +19,14 @@ export function renderGrammar(container) {
 }
 
 async function loadGrammarBatch(grammarContent) {
-    const today = new Date().toISOString().split('T')[0];
-    const STORAGE_KEY = 'inggrisku_grammar_detail_v1';
+    const today = getTodayKey();
 
-    let localData = null;
-    try {
-        localData = JSON.parse(localStorage.getItem(STORAGE_KEY));
-    } catch (e) {}
+    let localData = await loadDailyLesson('grammar');
+    if (localData && !localData.topic) {
+        localData = null;
+    }
 
-    const isNeedFetch = !localData || localData.date !== today || !localData.topic;
-
-    if (isNeedFetch) {
+    if (!localData) {
         grammarContent.innerHTML = `<p style="color:#34a853; font-weight:bold;" id="grammar-status-text">🤖 Mengunduh modul pelajaran Grammar harian dari AI...</p>`;
         
         const maxRetries = 2;
@@ -58,7 +57,7 @@ async function loadGrammarBatch(grammarContent) {
                     date: today,
                     ...data
                 };
-                localStorage.setItem(STORAGE_KEY, JSON.stringify(localData));
+                await saveDailyLesson('grammar', localData);
                 success = true;
 
             } catch (err) {
@@ -84,6 +83,7 @@ async function loadGrammarBatch(grammarContent) {
     // Tampilan Pelajaran Tunggal yang Detail
     let html = `
         <div style="text-align:left; margin-bottom:25px;">
+            <div style="background:#e8f0fe; color:#185abc; font-size:0.8rem; font-weight:600; padding:6px 12px; border-radius:8px; margin-bottom:12px;">🔒 Materi Grammar hari ini (${today}) terkunci agar sama di semua perangkat &amp; Telegram.</div>
             <div style="background:#e6f4ea; padding:15px 20px; border-radius:10px; border-left:5px solid #34a853; margin-bottom:20px;">
                 <span style="font-weight:bold; color:#137333; font-size:0.85rem; text-transform:uppercase; letter-spacing:0.5px;">Fokus Utama Hari Ini</span>
                 <h3 style="margin:5px 0 0 0; color:#137333; font-size:1.3rem;">📖 ${localData.topic}</h3>

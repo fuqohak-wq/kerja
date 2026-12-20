@@ -118,7 +118,7 @@ function initHeaderIndicators() {
   const streakEl = badgeContainer.querySelector('.streak-fire');
   subscribeStore((snap) => {
     if (streakEl) {
-      streakEl.textContent = `🎯 ${snap.summary.overallPct}%`;
+      streakEl.textContent = `⭐ ${snap.summary.totalPoints || 0} Poin • 🎯 ${snap.summary.overallPct}%`;
     }
   });
 }

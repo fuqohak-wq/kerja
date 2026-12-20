@@ -6,6 +6,11 @@ import {
   transcribeAudioWithGemini,
   synthesizeSpeechWithGemini
 } from './gemini.js';
+import {
+  getJakartaDateKey,
+  getCachedDailyLesson,
+  setCachedDailyLesson
+} from './dailyLessonLock.js';
 
 // In-memory store for Telegram pairing, active quizzes, synced progress, and event ledger
 // Keyed by normalized linkCode (e.g. "IG-AB12CD")
@@ -29,7 +34,15 @@ const SPEAKING_ROLES = [
 ];
 
 function getBotToken() {
-  return (process.env.TELEGRAM_BOT_TOKEN || '').trim();
+  return (process.env.TELEGRAM_BOT_TOKEN || '')
+    .trim()
+    .replace(/^["']|["']$/g, '')
+    .replace(/^bot(?=\d+:)/i, '')
+    .trim();
+}
+
+function isTokenFormatValid(token) {
+  return /^\d+:[A-Za-z0-9_-]{20,}$/.test(token);
 }
 
 function getWebhookSecret() {
@@ -125,7 +138,10 @@ function recordTelegramEvent(linkCode, { skill, seconds = 0, score = 0, complete
 async function telegramApi(method, payload = {}) {
   const token = getBotToken();
   if (!token) {
-    throw new Error('TELEGRAM_BOT_TOKEN belum disetel di Settings > Secrets.');
+    throw new Error('TELEGRAM_BOT_TOKEN belum disetel di Settings > Secrets / Vercel Environment Variables.');
+  }
+  if (!isTokenFormatValid(token)) {
+    throw new Error('Format TELEGRAM_BOT_TOKEN tidak valid. Gunakan token asli dari @BotFather (format angka:huruf, tanpa awalan "bot" dan tanpa tanda kutip).');
   }
   const res = await fetch(`https://api.telegram.org/bot${token}/${method}`, {
     method: 'POST',
@@ -134,7 +150,11 @@ async function telegramApi(method, payload = {}) {
   });
   const data = await res.json().catch(() => ({ ok: false, description: 'Invalid JSON response' }));
   if (!data.ok) {
-    throw new Error(data.description || `Telegram API error (${method})`);
+    const desc = String(data.description || '');
+    if (res.status === 404 || res.status === 401 || /^not found$/i.test(desc) || /unauthorized/i.test(desc)) {
+      throw new Error('TELEGRAM_BOT_TOKEN ditolak Telegram (404 Not Found). Pastikan token terbaru dari @BotFather sudah diisi benar di Settings > Secrets (AI Studio) / Environment Variables (Vercel).');
+    }
+    throw new Error(desc || `Telegram API error (${method})`);
   }
   return data.result;
 }
@@ -290,8 +310,9 @@ function formatProgressText(record) {
 
   const lines = [
     `📊 Progres Belajar Hari Ini — ${record.displayName || 'Pelajar'}`,
-    `Total Pencapaian: ${sum.overallPct || 0}% (${sum.completedCount || 0}/6 tugas selesai)`,
-    `Total Waktu: ${sum.totalMinutes || 0} menit`,
+    `⭐ Poin Hari Ini: ${sum.totalPoints || 0} Poin`,
+    `🎯 Total Pencapaian: ${sum.overallPct || 0}% (${sum.completedCount || 0}/6 tugas selesai)`,
+    `⏱️ Total Waktu: ${sum.totalMinutes || 0} menit`,
     '────────────────────'
   ];
 
@@ -316,6 +337,13 @@ function formatProgressText(record) {
 }
 
 async function generateVocabPack() {
+  const todayKey = getJakartaDateKey();
+  const cached = getCachedDailyLesson('tg_vocab', todayKey);
+  if (cached) return cached;
+  return generateVocabPackFresh(todayKey);
+}
+
+async function generateVocabPackFresh(todayKey) {
   try {
     const raw = await generateTextWithGemini({
       systemInstruction: 'You are an expert English vocabulary teacher for Indonesian learners. Reply strictly in JSON.',
@@ -392,6 +420,13 @@ async function generateVocabPack() {
 }
 
 async function generateReadingPack() {
+  const todayKey = getJakartaDateKey();
+  const cached = getCachedDailyLesson('tg_reading', todayKey);
+  if (cached) return cached;
+  return generateReadingPackFresh(todayKey);
+}
+
+async function generateReadingPackFresh(todayKey) {
   try {
     const raw = await generateTextWithGemini({
       systemInstruction: 'Create a short engaging English reading comprehension exercise for Indonesian learners. Reply strictly in JSON.',
@@ -447,6 +482,13 @@ async function generateReadingPack() {
 }
 
 async function generateGrammarPack() {
+  const todayKey = getJakartaDateKey();
+  const cached = getCachedDailyLesson('tg_grammar', todayKey);
+  if (cached) return cached;
+  return generateGrammarPackFresh(todayKey);
+}
+
+async function generateGrammarPackFresh(todayKey) {
   try {
     const raw = await generateTextWithGemini({
       systemInstruction: 'You are an English grammar coach for Indonesian learners. Reply strictly in JSON.',
@@ -509,6 +551,13 @@ async function generateGrammarPack() {
 }
 
 async function generateListeningPack() {
+  const todayKey = getJakartaDateKey();
+  const cached = getCachedDailyLesson('tg_listening', todayKey);
+  if (cached) return cached;
+  return generateListeningPackFresh(todayKey);
+}
+
+async function generateListeningPackFresh(todayKey) {
   try {
     const raw = await generateTextWithGemini({
       systemInstruction: 'Create a short English listening comprehension exercise based on a 2-sentence spoken dialogue. Reply strictly in JSON.',
@@ -608,8 +657,9 @@ export async function dispatchTelegramAction(chatId, linkCode, action, payload =
 
   if (action === 'vocab') {
     const pack = await generateVocabPack();
+    setCachedDailyLesson('tg_vocab', pack, getJakartaDateKey());
     const wordLines = pack.words.map((w, i) => `${i + 1}. ${w.word} — ${w.meaning}\n   Contoh: "${w.example}"`).join('\n');
-    await sendMessage(targetChatId, `📚 Daily Vocab Hari Ini\n\n${wordLines}\n\nSekarang jawab kuis singkat di bawah agar tugas Vocab di Web otomatis terpenuhi! ✅`);
+    await sendMessage(targetChatId, `📚 Daily Vocab Hari Ini (Materi Tetap 1 Hari)\n\n${wordLines}\n\nSekarang jawab kuis singkat di bawah agar tugas Vocab di Web otomatis terpenuhi! ✅`);
     activeQuizByChatId.set(targetChatId, {
       skill: 'vocab',
       linkCode: record.linkCode,
@@ -624,7 +674,8 @@ export async function dispatchTelegramAction(chatId, linkCode, action, payload =
 
   if (action === 'reading') {
     const pack = await generateReadingPack();
-    await sendMessage(targetChatId, `📖 Mini Reading: ${pack.title}\n\n${pack.passage}\n\nJawab pertanyaan berikut untuk menandai tugas Reading selesai di Web! ✅`);
+    setCachedDailyLesson('tg_reading', pack, getJakartaDateKey());
+    await sendMessage(targetChatId, `📖 Mini Reading: ${pack.title} (Materi Tetap 1 Hari)\n\n${pack.passage}\n\nJawab pertanyaan berikut untuk menandai tugas Reading selesai di Web! ✅`);
     activeQuizByChatId.set(targetChatId, {
       skill: 'reading',
       linkCode: record.linkCode,
@@ -639,8 +690,9 @@ export async function dispatchTelegramAction(chatId, linkCode, action, payload =
 
   if (action === 'grammar') {
     const pack = await generateGrammarPack();
+    setCachedDailyLesson('tg_grammar', pack, getJakartaDateKey());
     const examples = (pack.examples || []).map((e) => `• "${e}"`).join('\n');
-    await sendMessage(targetChatId, `⚙️ Grammar Hari Ini: ${pack.topic}\n\n${pack.explanation}\n\nRumus: ${pack.formula}\n${examples}\n\nJawab kuis singkat berikut agar tugas Grammar di Web terpenuhi! ✅`);
+    await sendMessage(targetChatId, `⚙️ Grammar Hari Ini: ${pack.topic} (Materi Tetap 1 Hari)\n\n${pack.explanation}\n\nRumus: ${pack.formula}\n${examples}\n\nJawab kuis singkat berikut agar tugas Grammar di Web terpenuhi! ✅`);
     activeQuizByChatId.set(targetChatId, {
       skill: 'grammar',
       linkCode: record.linkCode,
@@ -655,7 +707,8 @@ export async function dispatchTelegramAction(chatId, linkCode, action, payload =
 
   if (action === 'listening') {
     const pack = await generateListeningPack();
-    await sendMessage(targetChatId, `🎧 Mini Listening Practice\n\nBaca/simak dialog singkat berikut:\n"${pack.transcript}"\n\nJawab kuis di bawah agar tugas Listening di Web ikut tercatat! ✅`);
+    setCachedDailyLesson('tg_listening', pack, getJakartaDateKey());
+    await sendMessage(targetChatId, `🎧 Mini Listening Practice (Materi Tetap 1 Hari)\n\nBaca/simak dialog singkat berikut:\n"${pack.transcript}"\n\nJawab kuis di bawah agar tugas Listening di Web ikut tercatat! ✅`);
     activeQuizByChatId.set(targetChatId, {
       skill: 'listening',
       linkCode: record.linkCode,
@@ -699,6 +752,39 @@ export async function dispatchTelegramAction(chatId, linkCode, action, payload =
       speakingRoleKeyboard()
     );
     return { sent: true };
+  }
+
+  if (action === 'points_notify') {
+    const delta = Math.max(0, Math.round(Number(payload.deltaPoints) || 0));
+    const totalPoints = Math.max(0, Math.round(Number(payload.totalPoints ?? record?.latestSummary?.totalPoints) || 0));
+    const overallPct = Math.min(100, Math.max(0, Math.round(Number(payload.overallPct ?? record?.latestSummary?.overallPct) || 0)));
+    const reason = String(payload.reason || 'Latihan Bahasa Inggris di Web').slice(0, 180);
+    const reportLines = Array.isArray(payload.reportLines)
+      ? payload.reportLines.slice(0, 6).map((l) => `• ${String(l).slice(0, 100)}`).join('\n')
+      : '';
+
+    const msgLines = [
+      `⭐ +${delta} Poin Baru!`,
+      `📌 Aktivitas: ${reason}`,
+      `🏆 Total Poin Hari Ini: ${totalPoints} Poin`,
+      `🎯 Progres Harian: ${overallPct}%`
+    ];
+    if (reportLines) {
+      msgLines.push('────────────────────', '📋 Aktivitas Web Hari Ini:', reportLines);
+    }
+
+    await sendMessage(targetChatId, msgLines.join('\n'), mainMenuKeyboard());
+    return { sent: true };
+  }
+
+  if (action === 'reminder9am') {
+    const reminderText = await generateTouchingReminder();
+    await sendMessage(
+      targetChatId,
+      `🌅 Pengingat Hangat Jam 09.00 WIB\n\n${reminderText}\n\nYuk mulai 2 menit saja hari ini — setiap poin kecil mengubah masa depanmu! ✨`,
+      mainMenuKeyboard()
+    );
+    return { sent: true, reminder: reminderText };
   }
 
   if (action === 'custom') {
@@ -1090,17 +1176,29 @@ export async function processTelegramWebhookUpdate(update) {
 export async function handleTelegramStatus(req, res) {
   const code = normalizeCode(req.query?.linkCode || '');
   const record = code ? getOrCreateLinkRecord(code) : null;
-  const configured = Boolean(getBotToken());
-  const [botInfo, webhookInfo] = configured
+  const token = getBotToken();
+  const configured = Boolean(token);
+  const formatValid = configured && isTokenFormatValid(token);
+  const [botInfo, webhookInfo] = formatValid
     ? await Promise.all([getBotInfo(), getWebhookInfoCached()])
     : [null, null];
 
   const botUsername = botInfo?.username || '';
+  const tokenValid = Boolean(botInfo?.username || botInfo?.id);
+  const tokenError = !configured
+    ? ''
+    : !formatValid
+      ? 'Format TELEGRAM_BOT_TOKEN tidak valid (harus angka:huruf dari @BotFather, tanpa awalan "bot" atau tanda kutip).'
+      : !tokenValid
+        ? 'TELEGRAM_BOT_TOKEN ditolak Telegram (404 Not Found / token sudah diganti atau tidak valid). Periksa token terbaru dari @BotFather di Secrets / Vercel Environment Variables.'
+        : '';
   const deepLinkUrl = botUsername && code ? `https://t.me/${botUsername}?start=${encodeURIComponent(code)}` : '';
   const defaultChatConfigured = Boolean((process.env.TELEGRAM_DEFAULT_CHAT_ID || '').trim());
 
   res.json({
     configured,
+    tokenValid,
+    tokenError,
     botUsername,
     deepLinkUrl,
     linked: Boolean(record?.chatId),
@@ -1170,11 +1268,23 @@ export async function handleTelegramSend(req, res) {
     });
   }
   try {
+    const {
+      deltaPoints,
+      totalPoints,
+      overallPct,
+      reason,
+      reportLines
+    } = req.body || {};
     const result = await dispatchTelegramAction(null, linkCode, action || 'semangat', {
       quote,
       message,
       refresh,
-      role
+      role,
+      deltaPoints,
+      totalPoints,
+      overallPct,
+      reason,
+      reportLines
     });
     return res.json({ ok: true, ...result });
   } catch (err) {
@@ -1311,6 +1421,45 @@ export async function handleTelegramWebhook(req, res) {
   return res.status(200).json({ ok: true });
 }
 
+const TOUCHING_REMINDERS = [
+  'Jam 09.00 pagi sudah menyapa, tapi hari ini belum ada 1 menit pun untuk impian Bahasa Inggrismu. Versi dirimu 1 tahun lagi sedang berdoa agar kamu membuka aplikasi hari ini, walau cuma 3 kalimat. "Small steps still move you forward."',
+  'Mungkin pagi ini terasa sibuk atau lelah. Tidak apa-apa. Cukup 2 menit belajar kosakata atau menyapa AI Speaking saja — biar hatimu tenang karena kamu tidak menyerah pada dirimu sendiri hari ini.',
+  'Ingat alasan pertamamu ingin fasih Bahasa Inggris. Bukan untuk sempurna hari ini, tapi agar pintu ilmu dan rezeki yang lebih luas terbuka untukmu. "Your future self is watching — don\'t skip today."',
+  'Satu hari kosong terasa sepele, sampai tiba-tiba jadi sebulan. Yuk nyalakan lagi percikan semangatmu sekarang. Lima menit pagi ini jauh lebih berharga daripada penyesalan nanti malam.',
+  'Penutur asli pun tidak lahir langsung fasih. Mereka hanya tidak berhenti saat malas datang. Ambillah 1 napas dalam, buka Inggrisku sebentar, dan hadiahkan 5 poin pertamamu pagi ini.',
+  'Ilmu itu seperti air yang menetes pelan di batu. Jam 09.00 ini adalah kesempatan lembut untuk kembali hadir. Ayo mulai dari 1 kuis ringan dulu — kamu pasti bisa!'
+];
+
+async function generateTouchingReminder() {
+  const angles = [
+    'pesan lembut dari versi dirimu di masa depan yang bangga karena tidak menyerah',
+    'pengingat tentang konsistensi kecil meski sedang sibuk dan lelah',
+    'harapan dan doa agar pintu ilmu, rezeki, dan kepercayaan diri terbuka lewat bahasa Inggris',
+    'sentuhan hangat yang menyemangati agar memulai 2 menit saja pagi ini tanpa rasa terbebani',
+    'kisah singkat metafora tentang tetes air dan kebiasaan kecil yang mengubah hidup'
+  ];
+  const angle = angles[Math.floor(Math.random() * angles.length)];
+  const seed = `${getJakartaDateKey()}-${Date.now() % 997}`;
+
+  try {
+    const text = await generateTextWithGemini({
+      systemInstruction:
+        'Kamu adalah sahabat dan mentor belajar Bahasa Inggris yang sangat hangat, tulus, menyentuh hati, dan tidak menggurui. Tulis dalam Bahasa Indonesia alami (boleh selipkan 1 frasa singkat Bahasa Inggris dalam tanda kutip). Maksimal 3 kalimat pendek. Tanpa markdown, tanpa emoji berlebihan.',
+      input: `Buat 1 pesan pengingat pagi jam 09.00 WIB yang menyentuh hati agar segera latihan Bahasa Inggris hari ini karena belum mulai sama sekali. Sudut pandang: ${angle}. Variasi unik #${seed}.`,
+      model: 'gemini-helium',
+      thinkingLevel: 'minimal',
+      timeoutMs: 9000,
+      totalTimeoutMs: 10000
+    });
+    const cleaned = text.replace(/[*_`#]/g, '').trim();
+    if (cleaned.length >= 25) return cleaned.slice(0, 600);
+  } catch (err) {
+    console.info('[Telegram Reminder9AM Fallback]:', String(err?.message || err).slice(0, 90));
+  }
+
+  return TOUCHING_REMINDERS[Math.floor(Math.random() * TOUCHING_REMINDERS.length)];
+}
+
 export async function handleTelegramCron(req, res) {
   const cronSecret = (process.env.CRON_SECRET || '').trim();
   if (cronSecret) {
@@ -1324,16 +1473,20 @@ export async function handleTelegramCron(req, res) {
     return res.status(200).json({ ok: false, skipped: true, reason: 'TELEGRAM_BOT_TOKEN not set' });
   }
 
+  const mode = String(req.query?.mode || req.body?.mode || 'morning').toLowerCase();
+  const { dateKey } = getJakartaNow();
+
   const sentTargets = new Set();
   const targets = [];
   const defaultChat = (process.env.TELEGRAM_DEFAULT_CHAT_ID || '').trim();
   if (defaultChat) {
-    targets.push({ chatId: defaultChat, linkCode: 'IG-DEFAULT' });
+    const matchedRecord = Array.from(linksByCode.values()).find((r) => r.chatId === defaultChat) || null;
+    targets.push({ chatId: defaultChat, linkCode: matchedRecord?.linkCode || 'IG-DEFAULT', record: matchedRecord });
     sentTargets.add(defaultChat);
   }
   for (const record of linksByCode.values()) {
     if (record.chatId && record.autoSend !== false && !sentTargets.has(record.chatId)) {
-      targets.push({ chatId: record.chatId, linkCode: record.linkCode });
+      targets.push({ chatId: record.chatId, linkCode: record.linkCode, record });
       sentTargets.add(record.chatId);
     }
   }
@@ -1341,14 +1494,28 @@ export async function handleTelegramCron(req, res) {
   const results = [];
   for (const t of targets) {
     try {
-      await dispatchTelegramAction(t.chatId, t.linkCode, 'semangat');
-      results.push({ chatIdMasked: maskChatId(t.chatId), ok: true });
+      if (mode === 'reminder9am') {
+        const sum = t.record?.latestSummary;
+        const alreadyStudiedToday =
+          sum &&
+          (!sum.date || sum.date === dateKey) &&
+          (Number(sum.totalSeconds || 0) > 0 || Number(sum.totalPoints || 0) > 0);
+        if (alreadyStudiedToday) {
+          results.push({ chatIdMasked: maskChatId(t.chatId), ok: true, skipped: true, reason: 'already_studied' });
+          continue;
+        }
+        await dispatchTelegramAction(t.chatId, t.linkCode, 'reminder9am');
+        results.push({ chatIdMasked: maskChatId(t.chatId), ok: true, mode });
+      } else {
+        await dispatchTelegramAction(t.chatId, t.linkCode, 'semangat');
+        results.push({ chatIdMasked: maskChatId(t.chatId), ok: true, mode: 'morning' });
+      }
     } catch (err) {
       results.push({ chatIdMasked: maskChatId(t.chatId), ok: false, error: err?.message });
     }
   }
 
-  return res.status(200).json({ ok: true, count: results.length, results });
+  return res.status(200).json({ ok: true, mode, count: results.length, results });
 }
 
 export function startTelegramScheduler() {
@@ -1361,13 +1528,31 @@ export function startTelegramScheduler() {
 
     for (const record of linksByCode.values()) {
       if (!record.chatId || !record.autoSend) continue;
-      if (record.lastAutoSentDate === dateKey) continue;
-      if (hhmm >= (record.dailyTime || '07:00')) {
+
+      // 1. Morning motivation push (default 07:00 WIB)
+      if (record.lastAutoSentDate !== dateKey && hhmm >= (record.dailyTime || '07:00')) {
         record.lastAutoSentDate = dateKey;
         try {
           await dispatchTelegramAction(record.chatId, record.linkCode, 'semangat');
         } catch (err) {
           console.warn('[Telegram Scheduler Warning]:', err?.message || err);
+        }
+      }
+
+      // 2. Heartfelt AI 09:00 WIB reminder if user still has 0 progress today
+      if (record.lastReminder9amDate !== dateKey && hhmm >= '09:00') {
+        const sum = record.latestSummary;
+        const alreadyStudied =
+          sum &&
+          (!sum.date || sum.date === dateKey) &&
+          (Number(sum.totalSeconds || 0) > 0 || Number(sum.totalPoints || 0) > 0);
+        record.lastReminder9amDate = dateKey;
+        if (!alreadyStudied) {
+          try {
+            await dispatchTelegramAction(record.chatId, record.linkCode, 'reminder9am');
+          } catch (err) {
+            console.warn('[Telegram 9AM Reminder Warning]:', err?.message || err);
+          }
         }
       }
     }

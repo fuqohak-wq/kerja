@@ -26,22 +26,32 @@ export function renderProgress(container) {
         <p style="margin:4px 0 0 0; color:#e8f0fe !important; font-size:0.85rem;">Akumulasi otomatis dari Tablet, HP, Laptop, dan Telegram.</p>
       </div>
 
-      <div style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 16px;">
-        <div style="background: #fff; padding: 14px 10px; border-radius: 12px; text-align: center; border: 1px solid #dadce0;">
-          <div style="font-size: 1.4rem;">🎯</div>
-          <div id="prog-overall-pct" style="font-weight:700; font-size:1.15rem; color:#1a73e8;">${snap.summary.overallPct}%</div>
-          <div style="font-size:0.72rem; color:#5f6368;">Target Hari Ini</div>
+      <div style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 12px;">
+        <div style="background: #fff8e1; padding: 12px 8px; border-radius: 12px; text-align: center; border: 1px solid #ffe082;">
+          <div style="font-size: 1.3rem;">⭐</div>
+          <div id="prog-total-points" style="font-weight:700; font-size:1.1rem; color:#b06000;">${snap.summary.totalPoints || 0}</div>
+          <div style="font-size:0.7rem; color:#8c6d00;">Poin Hari Ini</div>
         </div>
-        <div style="background: #fff; padding: 14px 10px; border-radius: 12px; text-align: center; border: 1px solid #dadce0;">
-          <div style="font-size: 1.4rem;">⏱️</div>
-          <div id="prog-total-min" style="font-weight:700; font-size:1.15rem; color:#137333;">${snap.summary.totalMinutes} mnt</div>
-          <div style="font-size:0.72rem; color:#5f6368;">Total Akumulasi</div>
+        <div style="background: #fff; padding: 12px 8px; border-radius: 12px; text-align: center; border: 1px solid #dadce0;">
+          <div style="font-size: 1.3rem;">🎯</div>
+          <div id="prog-overall-pct" style="font-weight:700; font-size:1.1rem; color:#1a73e8;">${snap.summary.overallPct}%</div>
+          <div style="font-size:0.7rem; color:#5f6368;">Target Hari Ini</div>
         </div>
-        <div style="background: #fff; padding: 14px 10px; border-radius: 12px; text-align: center; border: 1px solid #dadce0;">
-          <div style="font-size: 1.4rem;">✅</div>
-          <div id="prog-completed" style="font-weight:700; font-size:1.15rem; color:#e37400;">${snap.summary.completedCount}/6</div>
-          <div style="font-size:0.72rem; color:#5f6368;">Tugas Selesai</div>
+        <div style="background: #fff; padding: 12px 8px; border-radius: 12px; text-align: center; border: 1px solid #dadce0;">
+          <div style="font-size: 1.3rem;">⏱️</div>
+          <div id="prog-total-min" style="font-weight:700; font-size:1.1rem; color:#137333;">${snap.summary.totalMinutes} mnt</div>
+          <div style="font-size:0.7rem; color:#5f6368;">Total Akumulasi</div>
         </div>
+        <div style="background: #fff; padding: 12px 8px; border-radius: 12px; text-align: center; border: 1px solid #dadce0;">
+          <div style="font-size: 1.3rem;">✅</div>
+          <div id="prog-completed" style="font-weight:700; font-size:1.1rem; color:#e37400;">${snap.summary.completedCount}/6</div>
+          <div style="font-size:0.7rem; color:#5f6368;">Tugas Selesai</div>
+        </div>
+      </div>
+
+      <div id="prog-points-breakdown" style="background: #fff8e1; border: 1px solid #ffe082; border-radius: 10px; padding: 9px 14px; font-size: 0.78rem; color: #5c4300; margin-bottom: 16px; display:flex; justify-content:space-between; flex-wrap:wrap; gap:6px;">
+        <span>Rincian Poin: Durasi <strong>+${snap.summary.durationPoints || 0}</strong> • Tantangan <strong>+${snap.summary.challengePoints || 0}</strong> • Bonus <strong>+${snap.summary.bonusPoints || 0}</strong></span>
+        <span>Reset otomatis ke 0 setiap pukul 00:00 WIB</span>
       </div>
 
       <div style="background: #fff; padding: 16px; border-radius: 14px; border: 1px solid #dadce0; margin-bottom: 16px;">
@@ -65,12 +75,18 @@ export function renderProgress(container) {
   `;
 
   function paint(cur) {
+    const ptsEl = container.querySelector('#prog-total-points');
+    const breakdownEl = container.querySelector('#prog-points-breakdown');
     const overallEl = container.querySelector('#prog-overall-pct');
     const totalEl = container.querySelector('#prog-total-min');
     const compEl = container.querySelector('#prog-completed');
     const skillsList = container.querySelector('#prog-skills-list');
     const sessList = container.querySelector('#prog-sessions-list');
 
+    if (ptsEl) ptsEl.textContent = `${cur.summary.totalPoints || 0}`;
+    if (breakdownEl) {
+      breakdownEl.innerHTML = `<span>Rincian Poin: Durasi <strong>+${cur.summary.durationPoints || 0}</strong> • Tantangan <strong>+${cur.summary.challengePoints || 0}</strong> • Bonus <strong>+${cur.summary.bonusPoints || 0}</strong></span><span>Reset otomatis ke 0 setiap pukul 00:00 WIB</span>`;
+    }
     if (overallEl) overallEl.textContent = `${cur.summary.overallPct}%`;
     if (totalEl) totalEl.textContent = `${cur.summary.totalMinutes} mnt`;
     if (compEl) compEl.textContent = `${cur.summary.completedCount}/6`;
@@ -81,9 +97,9 @@ export function renderProgress(container) {
         const s = cur.summary.skills[skill];
         return `
           <div>
-            <div style="display:flex; justify-content:space-between; align-items:center; font-size:0.86rem; margin-bottom:4px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; font-size:0.86rem; margin-bottom:4px; gap:8px; flex-wrap:wrap;">
               <strong>${meta.icon} ${meta.label} ${s.completed ? '✅' : ''}</strong>
-              <span style="color:#5f6368;">${formatMinutesSeconds(s.seconds)} / ${s.targetMinutes}:00 (${s.effectivePct}%) • Skor ${s.score}/100</span>
+              <span style="color:#5f6368;">${formatMinutesSeconds(s.seconds)} / ${s.targetMinutes}:00 (${s.effectivePct}%) • Skor ${s.score}/100 • <strong style="color:#b06000;">⭐ ${s.points || 0} Poin</strong></span>
             </div>
             <div style="height:9px; background:#f1f3f4; border-radius:999px; overflow:hidden;">
               <div style="height:100%; width:${s.effectivePct}%; background:${s.completed ? '#34a853' : meta.color}; transition:width 0.3s ease;"></div>

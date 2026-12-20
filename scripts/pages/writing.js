@@ -1,3 +1,5 @@
+import { getTodayKey, loadDailyLesson, saveDailyLesson } from '../services/progressStore.js';
+
 const WRITING_TOPICS = [
     "Describe your hometown and what makes it special.",
     "What are the advantages and disadvantages of working from home?",
@@ -9,20 +11,30 @@ const WRITING_TOPICS = [
     "What is the best piece of advice you have ever received in your life?"
 ];
 
+function getDeterministicTopicIndex(dateKey) {
+    let hash = 0;
+    for (let i = 0; i < dateKey.length; i++) {
+        hash = ((hash << 5) - hash) + dateKey.charCodeAt(i);
+        hash |= 0;
+    }
+    return Math.abs(hash) % WRITING_TOPICS.length;
+}
+
 export function renderWriting(container) {
-    const randomTopic = WRITING_TOPICS[Math.floor(Math.random() * WRITING_TOPICS.length)];
+    const today = getTodayKey();
+    let dailyTopic = WRITING_TOPICS[getDeterministicTopicIndex(today)];
     const currentLevel = 'B1';
 
     container.innerHTML = `
         <div class="welcome-section">
             <h2>✍️ Writing Practice</h2>
-            <p>Tulis esai singkat berdasarkan tema di bawah ini untuk mendapatkan evaluasi mendalam dari AI.</p>
+            <p>Tulis esai singkat berdasarkan tema hari ini untuk mendapatkan evaluasi mendalam dari AI.</p>
         </div>
 
         <div class="writing-container" style="max-width:800px; margin:0 auto; padding:10px;">
             <div class="topic-box" style="background:#f4faf6; border-left:5px solid #34a853; padding:15px; border-radius:8px; margin-bottom:20px;">
-                <small style="color:#137333; font-weight:bold; display:block; margin-bottom:4px;">TEMA HARI INI:</small>
-                <strong style="font-size:1.1rem; color:#202124;">"${randomTopic}"</strong>
+                <small style="color:#137333; font-weight:bold; display:block; margin-bottom:4px;">🔒 TEMA HARI INI (${today} — sama di semua perangkat):</small>
+                <strong id="writing-daily-topic" style="font-size:1.1rem; color:#202124;">"${dailyTopic}"</strong>
             </div>
 
             <textarea id="essay-input" class="writing-textarea" style="width:100%; height:160px; padding:14px; border-radius:10px; border:1px solid #ccc; font-size:1rem; font-family:inherit; box-sizing:border-box; margin-bottom:15px;" placeholder="Tulis jawaban bahasa Inggris kamu di sini (minimal 5 kata)..."></textarea>
@@ -39,11 +51,22 @@ export function renderWriting(container) {
         </div>
     `;
 
+    const topicEl = container.querySelector('#writing-daily-topic');
     const submitBtn = container.querySelector('#btn-submit-essay');
     const essayInput = container.querySelector('#essay-input');
     const loadingSpace = container.querySelector('#loading-space');
     const loadingStatusText = container.querySelector('#writing-status-text');
     const resultSpace = container.querySelector('#result-space');
+
+    (async () => {
+        const locked = await loadDailyLesson('writing');
+        if (locked && locked.topic) {
+            dailyTopic = locked.topic;
+            if (topicEl) topicEl.textContent = `"${dailyTopic}"`;
+        } else {
+            await saveDailyLesson('writing', { date: today, topic: dailyTopic });
+        }
+    })();
 
     submitBtn.addEventListener('click', async () => {
         const textValue = essayInput.value.trim();
@@ -76,9 +99,9 @@ export function renderWriting(container) {
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({
                         text: textValue,
-                        prompt: randomTopic,
+                        prompt: dailyTopic,
                         level: currentLevel,
-                        timestamp: Date.now()
+                        date: today
                     })
                 });
 
@@ -136,7 +159,7 @@ export function renderWriting(container) {
                         <p style="margin:0; color:#174ea6; font-weight:500; font-size:0.95rem; line-height:1.6;">"${translationText}"</p>
                     </div>
 
-                    <button id="btn-writing-done" class="action-btn" style="background-color: #3c4043; color:white; border:none; padding:12px; border-radius:8px; font-weight:bold; cursor:pointer; width:100%;">🔄 Selesai & Latihan Tema Lain</button>
+                    <button id="btn-writing-done" class="action-btn" style="background-color: #3c4043; color:white; border:none; padding:12px; border-radius:8px; font-weight:bold; cursor:pointer; width:100%;">🔁 Revisi &amp; Latihan Lagi</button>
                 `;
 
                 container.querySelector('#btn-writing-done').addEventListener('click', () => {

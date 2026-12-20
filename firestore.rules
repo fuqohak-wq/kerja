@@ -230,6 +230,25 @@ service cloud.firestore {
         allow update: if false;
         allow delete: if isValidId(userId) && isValidId(sessionId) && isOwner(userId);
       }
+
+      match /dailyLessons/{lessonId} {
+        allow get: if isValidId(userId) && isValidId(lessonId) && isOwner(userId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(userId)
+          && isValidId(lessonId)
+          && isOwner(userId)
+          && incoming().keys().hasAll(['ownerId', 'date', 'skill', 'payloadJson', 'createdAt'])
+          && incoming().keys().hasOnly(['ownerId', 'date', 'skill', 'payloadJson', 'createdAt'])
+          && incoming().ownerId == userId
+          && incoming().ownerId == request.auth.uid
+          && incoming().date is string && isValidDateId(incoming().date)
+          && incoming().skill is string && incoming().skill in ['speaking', 'listening', 'reading', 'writing', 'vocab', 'grammar']
+          && incoming().payloadJson is string && incoming().payloadJson.size() >= 2 && incoming().payloadJson.size() <= 120000
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+        allow update: if false;
+        allow delete: if isValidId(userId) && isValidId(lessonId) && isOwner(userId);
+      }
     }
   }
 }

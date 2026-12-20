@@ -1,3 +1,5 @@
+import { getTodayKey, loadDailyLesson, saveDailyLesson } from '../services/progressStore.js';
+
 export function renderListening(container) {
     const themes = [
         { id: 'daily', label: '💬 Percakapan Sehari-hari' },
@@ -20,6 +22,7 @@ export function renderListening(container) {
         { id: 'technology', label: '💻 Sains & Teknologi Digital' }
     ];
 
+    const today = getTodayKey();
     let currentRound = 0;
     let score = 0;
     let quizItems = [];
@@ -79,11 +82,36 @@ export function renderListening(container) {
     const nextBtn = container.querySelector('#btn-next-listening');
     const resultZone = container.querySelector('#result-zone');
 
+    function startPack(data, fallbackTheme) {
+        quizItems = data.items || [];
+        currentThemeLabel = data.theme || fallbackTheme || 'Materi Harian';
+        currentRound = 0;
+        score = 0;
+        themeSelector.style.display = 'none';
+        loadingDiv.style.display = 'none';
+        listeningZone.style.display = 'block';
+        loadQuestion(currentRound);
+    }
+
+    async function initDailyListening() {
+        const locked = await loadDailyLesson('listening');
+        if (locked && Array.isArray(locked.items) && locked.items.length > 0) {
+            startPack(locked, locked.theme);
+        }
+    }
+    initDailyListening();
+
     themeButtons.forEach(btn => {
         btn.addEventListener('click', async (e) => {
             currentThemeLabel = e.currentTarget.getAttribute('data-theme');
             themeSelector.style.display = 'none';
             loadingDiv.style.display = 'block';
+
+            const locked = await loadDailyLesson('listening');
+            if (locked && Array.isArray(locked.items) && locked.items.length > 0) {
+                startPack(locked, currentThemeLabel);
+                return;
+            }
 
             const maxRetries = 2;
             let attempt = 0;
@@ -95,27 +123,25 @@ export function renderListening(container) {
                     if (attempt > 1) {
                         loadingStatusText.innerText = `⏳ Mencoba menghubungkan ulang ke AI (Percobaan ${attempt}/${maxRetries + 1})...`;
                     } else {
-                        loadingStatusText.innerText = "⏳ AI sedang menyusun 10 paket soal percakapan...";
+                        loadingStatusText.innerText = "⏳ AI sedang menyusun 10 paket soal percakapan hari ini...";
                     }
 
                     const res = await fetch('/api/listening', {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ theme: currentThemeLabel })
+                        body: JSON.stringify({ theme: currentThemeLabel, date: today })
                     });
 
                     const data = await res.json();
                     if (!res.ok) throw new Error(data.error || "Gagal menghubungi AI.");
 
-                    quizItems = data.items || [];
-                    if (quizItems.length === 0) throw new Error("Materi dari AI tidak lengkap.");
+                    if (!Array.isArray(data.items) || data.items.length === 0) {
+                        throw new Error("Materi dari AI tidak lengkap.");
+                    }
 
-                    currentRound = 0;
-                    score = 0;
-                    loadingDiv.style.display = 'none';
-                    listeningZone.style.display = 'block';
-
-                    loadQuestion(currentRound);
+                    const lockedPayload = { date: today, theme: data.theme || currentThemeLabel, items: data.items };
+                    await saveDailyLesson('listening', lockedPayload);
+                    startPack(lockedPayload, currentThemeLabel);
                     success = true;
 
                 } catch (err) {
@@ -126,7 +152,6 @@ export function renderListening(container) {
                         alert(`⚠️ Kendala AI:\n${err.message}\n\nSilakan klik tombol tema sekali lagi.`);
                         themeSelector.style.display = 'grid';
                     } else {
-                        // Jeda 1.2 detik sebelum mengulang otomatis
                         await new Promise(resolve => setTimeout(resolve, 1200));
                     }
                 }
@@ -139,7 +164,7 @@ export function renderListening(container) {
         nextBtn.style.display = 'none';
         const item = quizItems[idx];
 
-        progressDiv.innerText = `🎧 Soal ke-${idx + 1} dari ${quizItems.length} [Skor Sementara: ${score}]`;
+        progressDiv.innerText = `🔒 Listening Hari Ini (${today}) • Soal ${idx + 1}/${quizItems.length} [Skor: ${score}]`;
         audioStatus.innerText = "Klik tombol di atas untuk mendengarkan audio.";
 
         playAudioBtn.onclick = () => {
@@ -229,12 +254,15 @@ export function renderListening(container) {
                     Nilai Anda: ${score} / 100
                 </div>
                 <br>
-                <button id="btn-restart-listening" class="action-btn" style="width:100%; max-width:350px; padding:12px; border-radius:8px; background:#3c4043; color:white; border:none; cursor:pointer; font-weight:bold;">🔄 Pilih Tema Percakapan Lain</button>
+                <button id="btn-restart-listening" class="action-btn" style="width:100%; max-width:350px; padding:12px; border-radius:8px; background:#3c4043; color:white; border:none; cursor:pointer; font-weight:bold;">🔁 Ulangi Listening Hari Ini</button>
             `;
 
             container.querySelector('#btn-restart-listening').onclick = () => {
                 resultZone.style.display = 'none';
-                themeSelector.style.display = 'grid';
+                currentRound = 0;
+                score = 0;
+                listeningZone.style.display = 'block';
+                loadQuestion(0);
             };
         }
     };

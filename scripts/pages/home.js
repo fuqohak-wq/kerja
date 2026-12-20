@@ -33,14 +33,18 @@ export function renderHome(container, { onNavigate } = {}) {
       </div>
 
       <div style="margin-top:14px; background:rgba(255,255,255,0.14); border-radius:12px; padding:10px 12px;">
-        <div style="display:flex; justify-content:space-between; align-items:center; font-size:0.82rem; font-weight:600;">
+        <div style="display:flex; justify-content:space-between; align-items:center; font-size:0.82rem; font-weight:600; gap:8px; flex-wrap:wrap;">
           <span>Progres Harian Terakumulasi</span>
           <span id="home-overall-pct">${snap.summary.overallPct}% (${snap.summary.completedCount}/6 selesai)</span>
         </div>
         <div style="height:8px; background:rgba(255,255,255,0.25); border-radius:999px; overflow:hidden; margin-top:6px;">
           <div id="home-overall-bar" style="height:100%; width:${snap.summary.overallPct}%; background:#ffeb3b; transition:width 0.3s ease;"></div>
         </div>
-        <div id="home-devices-row" style="font-size:0.74rem; color:#e8f0fe; margin-top:6px;">
+        <div id="home-points-row" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; font-size:0.78rem; color:#fff59d; margin-top:7px;">
+          <strong>⭐ Poin Hari Ini: ${snap.summary.totalPoints || 0} Poin</strong>
+          <span style="color:#e8f0fe; font-size:0.72rem;">Durasi ${snap.summary.durationPoints || 0} • Tantangan ${snap.summary.challengePoints || 0} • Bonus ${snap.summary.bonusPoints || 0}</span>
+        </div>
+        <div id="home-devices-row" style="font-size:0.74rem; color:#e8f0fe; margin-top:5px;">
           Total hari ini: <strong>${snap.summary.totalMinutes} menit</strong> • Perangkat: <strong>${escapeHtml((snap.progress.devicesUsed?.length ? snap.progress.devicesUsed : [snap.device]).join(', '))}</strong>
         </div>
       </div>
@@ -76,7 +80,7 @@ export function renderHome(container, { onNavigate } = {}) {
             </div>
             <span class="menu-title" style="font-size:0.98rem;">${meta.label}</span>
             <div data-time="${skill}" style="font-size:0.76rem; color:#5f6368; margin-top:2px;">
-              ${formatMinutesSeconds(s.seconds)} / ${s.targetMinutes}:00 • Skor ${s.score}
+              ${formatMinutesSeconds(s.seconds)} / ${s.targetMinutes}:00 • Skor ${s.score} • ⭐ ${s.points || 0} Poin
             </div>
             <div style="height:6px; background:#e8eaed; border-radius:999px; overflow:hidden; margin-top:7px;">
               <div data-bar="${skill}" style="height:100%; width:${s.effectivePct}%; background:${s.completed ? '#34a853' : meta.color}; transition:width 0.3s ease;"></div>
@@ -119,6 +123,10 @@ export function renderHome(container, { onNavigate } = {}) {
     }
     if (pctEl) pctEl.textContent = `${cur.summary.overallPct}% (${cur.summary.completedCount}/6 selesai)`;
     if (barEl) barEl.style.width = `${cur.summary.overallPct}%`;
+    const pointsRow = container.querySelector('#home-points-row');
+    if (pointsRow) {
+      pointsRow.innerHTML = `<strong>⭐ Poin Hari Ini: ${cur.summary.totalPoints || 0} Poin</strong><span style="color:#e8f0fe; font-size:0.72rem;">Durasi ${cur.summary.durationPoints || 0} • Tantangan ${cur.summary.challengePoints || 0} • Bonus ${cur.summary.bonusPoints || 0}</span>`;
+    }
     if (devRow) {
       const list = cur.progress.devicesUsed?.length ? cur.progress.devicesUsed : [cur.device];
       devRow.innerHTML = `Total hari ini: <strong>${cur.summary.totalMinutes} menit</strong> • Perangkat: <strong>${escapeHtml(list.join(', '))}</strong>`;
@@ -138,7 +146,7 @@ export function renderHome(container, { onNavigate } = {}) {
         badge.style.color = s.completed ? '#137333' : '#185abc';
       }
       if (time) {
-        time.textContent = `${formatMinutesSeconds(s.seconds)} / ${s.targetMinutes}:00 • Skor ${s.score}`;
+        time.textContent = `${formatMinutesSeconds(s.seconds)} / ${s.targetMinutes}:00 • Skor ${s.score} • ⭐ ${s.points || 0} Poin`;
       }
       if (bar) {
         bar.style.width = `${s.effectivePct}%`;

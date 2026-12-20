@@ -9,8 +9,12 @@
   ],
   "crons": [
     {
-      "path": "/api/telegram/cron",
+      "path": "/api/telegram/cron?mode=morning",
       "schedule": "0 0 * * *"
+    },
+    {
+      "path": "/api/telegram/cron?mode=reminder9am",
+      "schedule": "0 2 * * *"
     }
   ]
 }

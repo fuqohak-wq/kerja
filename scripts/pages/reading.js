@@ -1,3 +1,5 @@
+import { getTodayKey, loadDailyLesson, saveDailyLesson } from '../services/progressStore.js';
+
 export function renderReading(container) {
     const themes = [
         { id: 'sosial', label: '👥 Sosial & Masyarakat' },
@@ -15,8 +17,9 @@ export function renderReading(container) {
         { id: 'sains', label: '🚀 Sains & Teknologi' }
     ];
 
-    let currentRound = 0;
-    const maxRounds = 10;
+    const today = getTodayKey();
+    let currentRound = 1;
+    const maxRounds = 1;
     let score = 0;
     let currentTheme = "";
     let sessionData = null;
@@ -128,6 +131,25 @@ export function renderReading(container) {
         });
     });
 
+    async function initDailyReading() {
+        const locked = await loadDailyLesson('reading');
+        if (locked && locked.paragraph1) {
+            sessionData = locked;
+            currentTheme = locked.theme || 'Materi Harian Terkunci';
+            currentRound = 1;
+            score = 0;
+            themeSelector.style.display = 'none';
+            resultZone.style.display = 'none';
+            loadingDiv.style.display = 'none';
+            readingZone.style.display = 'block';
+            progressDiv.style.display = 'block';
+            progressDiv.innerText = `🔒 Bacaan Hari Ini (${today}) • Tema: ${currentTheme} — sama di semua perangkat`;
+            renderInteractiveText(locked);
+            setupQuiz(locked);
+        }
+    }
+    initDailyReading();
+
     async function loadReadingSession() {
         readingZone.style.display = 'none';
         nextBtn.style.display = 'none';
@@ -136,7 +158,19 @@ export function renderReading(container) {
         quizArticleBox.innerHTML = '';
         
         progressDiv.style.display = 'block';
-        progressDiv.innerText = `📝 Tantangan Bacaan ke-${currentRound} dari ${maxRounds} [Skor: ${score}]`;
+        progressDiv.innerText = `🔒 Bacaan Hari Ini (${today}) • Tema: ${currentTheme}`;
+
+        const locked = await loadDailyLesson('reading');
+        if (locked && locked.paragraph1) {
+            sessionData = locked;
+            currentTheme = locked.theme || currentTheme;
+            loadingDiv.style.display = 'none';
+            readingZone.style.display = 'block';
+            progressDiv.innerText = `🔒 Bacaan Hari Ini (${today}) • Tema: ${currentTheme} — sama di semua perangkat`;
+            renderInteractiveText(locked);
+            setupQuiz(locked);
+            return;
+        }
 
         const maxRetries = 2;
         let attempt = 0;
@@ -148,7 +182,7 @@ export function renderReading(container) {
                 if (attempt > 1) {
                     loadingStatusText.innerText = `Menghubungkan ulang ke AI (Percobaan ${attempt}/${maxRetries + 1})...`;
                 } else {
-                    loadingStatusText.innerText = "Menganalisis dan meracik materi artikel baru dari AI...";
+                    loadingStatusText.innerText = "Menganalisis dan meracik materi artikel hari ini dari AI...";
                 }
 
                 const res = await fetch('/api/reading', {
@@ -156,20 +190,24 @@ export function renderReading(container) {
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ 
                         theme: currentTheme || '',
-                        timestamp: Date.now()
+                        date: today
                     })
                 });
 
                 if (!res.ok) throw new Error("Gagal mengambil data reading.");
                 
                 const data = await res.json();
-                sessionData = data;
+                const lockedPayload = { ...data, date: today, theme: data.theme || currentTheme };
+                await saveDailyLesson('reading', lockedPayload);
+                sessionData = lockedPayload;
+                currentTheme = lockedPayload.theme;
                 
                 loadingDiv.style.display = 'none';
                 readingZone.style.display = 'block';
+                progressDiv.innerText = `🔒 Bacaan Hari Ini (${today}) • Tema: ${currentTheme} — sama di semua perangkat`;
 
-                renderInteractiveText(data);
-                setupQuiz(data);
+                renderInteractiveText(lockedPayload);
+                setupQuiz(lockedPayload);
                 success = true;
 
             } catch (err) {
@@ -399,12 +437,14 @@ export function renderReading(container) {
                     Nilai Anda: ${finalScore} / 100
                 </div>
                 <p style="color:var(--text-muted); margin-bottom:25px;">Pemahaman Anda tepat pada ${score} dari ${maxRounds} skenario artikel.</p>
-                <button id="btn-restart-reading" class="action-btn" style="width:100%; max-width:400px; padding:12px; border-radius:8px; background:#3c4043; color:white; border:none; cursor:pointer; font-weight:bold;">🔄 Ganti Pilihan Tema Baru</button>
+                <button id="btn-restart-reading" class="action-btn" style="width:100%; max-width:400px; padding:12px; border-radius:8px; background:#3c4043; color:white; border:none; cursor:pointer; font-weight:bold;">🔁 Ulangi Bacaan Hari Ini</button>
             `;
             
             container.querySelector('#btn-restart-reading').onclick = () => {
                 resultZone.style.display = 'none';
-                themeSelector.style.display = 'flex';
+                score = 0;
+                currentRound = 1;
+                loadReadingSession();
             };
         }
     };

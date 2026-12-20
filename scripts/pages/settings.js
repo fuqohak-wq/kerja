@@ -181,6 +181,10 @@ export function renderSettings(container) {
       tgStatusBox.style.background = '#fff8e1';
       tgStatusBox.style.color = '#8c6d00';
       tgStatusBox.textContent = '⚠️ TELEGRAM_BOT_TOKEN belum disetel di Settings > Secrets (AI Studio) atau Environment Variables (Vercel).';
+    } else if (status.tokenValid === false && status.tokenError) {
+      tgStatusBox.style.background = '#fce8e6';
+      tgStatusBox.style.color = '#c5221f';
+      tgStatusBox.textContent = `⚠️ ${status.tokenError}`;
     } else if (!status.linked) {
       tgStatusBox.style.background = '#e8f0fe';
       tgStatusBox.style.color = '#185abc';
