@@ -1,0 +1,6 @@
+{
+  "name": "Inggrisku",
+  "description": "Platform Belajar Bahasa Inggris AI untuk latihan Speaking, Listening, Reading, Writing, Vocab, dan Grammar.",
+  "requestFramePermissions": [],
+  "capabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

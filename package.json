@@ -1,0 +1,16 @@
+{
+  "name": "inggrisku",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Inggrisku - Platform Belajar Bahasa Inggris AI",
+  "scripts": {
+    "dev": "node server.js",
+    "build": "echo \"No build step required\"",
+    "start": "node server.js",
+    "lint": "node --check server.js && node --check api/daily.js && node --check api/evaluate.js && node --check api/grammar.js && node --check api/listening.js && node --check api/reading.js && node --check api/speaking.js && node --check api/submit-score.js && node --check api/vocab.js && node --check api/writing.js"
+  },
+  "dependencies": {
+    "express": "^4.21.2"
+  }
+}

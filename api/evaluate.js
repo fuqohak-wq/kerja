@@ -6,7 +6,12 @@ export default async function handler(req, res) {
     if (req.method === 'OPTIONS') return res.status(200).end();
     if (req.method !== 'POST') return res.status(405).json({ error: 'Metode tidak diizinkan.' });
 
-    const keys = [process.env.GEMINI_KEY_1, process.env.GEMINI_KEY_2, process.env.GEMINI_KEY_3].filter(Boolean);
+    const keys = [
+        process.env.GEMINI_KEY_1,
+        process.env.GEMINI_KEY_2,
+        process.env.GEMINI_KEY_3,
+        process.env.GEMINI_API_KEY
+    ].filter(Boolean);
     if (keys.length === 0) return res.status(500).json({ error: "API Keys tidak ditemukan." });
 
     const activeKey = keys[Math.floor(Math.random() * keys.length)];
@@ -35,7 +40,7 @@ You MUST output strictly in valid JSON format without markdown codeblock wrapper
     let lastError = null;
 
     for (const modelName of models) {
-        const GEMINI_API_URL = `[https://generativelanguage.googleapis.com/v1beta/models/$](https://generativelanguage.googleapis.com/v1beta/models/$){modelName}:generateContent?key=${activeKey}`;
+        const GEMINI_API_URL = `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${activeKey}`;
 
         try {
             const response = await fetch(GEMINI_API_URL, {
