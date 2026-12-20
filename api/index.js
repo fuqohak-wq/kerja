@@ -13,8 +13,10 @@ import {
   handleTelegramSync,
   handleTelegramPushProgress,
   handleTelegramSend,
+  handleTelegramDetect,
   handleTelegramSetupWebhook,
-  handleTelegramWebhook
+  handleTelegramWebhook,
+  handleTelegramCron
 } from '../server/telegram.js';
 
 const ROUTES = {
@@ -32,8 +34,10 @@ const ROUTES = {
   'telegram/sync': { handler: handleTelegramSync, methods: ['GET'] },
   'telegram/push-progress': { handler: handleTelegramPushProgress, methods: ['POST'] },
   'telegram/send': { handler: handleTelegramSend, methods: ['POST'] },
+  'telegram/detect': { handler: handleTelegramDetect, methods: ['POST'] },
   'telegram/setup-webhook': { handler: handleTelegramSetupWebhook, methods: ['POST'] },
-  'telegram/webhook': { handler: handleTelegramWebhook, methods: ['POST'] }
+  'telegram/webhook': { handler: handleTelegramWebhook, methods: ['POST'] },
+  'telegram/cron': { handler: handleTelegramCron, methods: ['GET', 'POST'] }
 };
 
 function enhanceResponse(res) {

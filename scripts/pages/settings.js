@@ -92,13 +92,20 @@ export function renderSettings(container) {
         <div id="tg-server-status" style="font-size:0.82rem; padding:8px 10px; border-radius:8px; background:#f8f9fa; border:1px solid #e0e0e0; margin-bottom:10px;">Memeriksa status bot Telegram...</div>
 
         <div style="background:#e8f0fe; border:1px dashed #1a73e8; border-radius:10px; padding:12px; margin-bottom:12px;">
-          <div style="font-size:0.78rem; color:#185abc; font-weight:700;">KODE SINKRON AKUN ANDA:</div>
-          <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-top:4px;">
-            <code id="tg-link-code" style="font-size:1.15rem; font-weight:800; color:#0d47a1;">${escapeHtml(snap.profile.telegramLinkCode)}</code>
-            <button id="btn-copy-tg-code" type="button" style="background:#1a73e8; color:#fff; border:none; padding:6px 12px; border-radius:6px; font-size:0.78rem; font-weight:600; cursor:pointer;">Salin Perintah</button>
+          <div style="font-size:0.78rem; color:#185abc; font-weight:700;">CARA PALING MUDAH (1 KLIK):</div>
+          <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:8px;">
+            <a id="btn-open-tg-bot" href="#" target="_blank" rel="noopener noreferrer" style="display:none; background:#0088cc; color:#fff; text-decoration:none; padding:8px 14px; border-radius:8px; font-size:0.82rem; font-weight:700;">✈️ Buka Bot &amp; Klik Start</a>
+            <button id="btn-tg-detect" type="button" style="background:#34a853; color:#fff; border:none; padding:8px 14px; border-radius:8px; font-size:0.82rem; font-weight:700; cursor:pointer;">🔍 Auto-Deteksi Chat</button>
           </div>
-          <div style="font-size:0.76rem; color:#3c4043; margin-top:6px;">
-            Kirim <code>/start ${escapeHtml(snap.profile.telegramLinkCode)}</code> ke bot Telegram Anda agar setiap tugas Vocab, Reading, Writing, Grammar, Listening, &amp; <code>/speaking 5</code> otomatis tersinkron ke Web App!
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-top:10px; padding-top:8px; border-top:1px solid #c6dafc;">
+            <div>
+              <span style="font-size:0.74rem; color:#185abc; font-weight:600;">Kode Sinkron: </span>
+              <code id="tg-link-code" style="font-size:0.95rem; font-weight:800; color:#0d47a1;">${escapeHtml(snap.profile.telegramLinkCode)}</code>
+            </div>
+            <button id="btn-copy-tg-code" type="button" style="background:#1a73e8; color:#fff; border:none; padding:5px 10px; border-radius:6px; font-size:0.74rem; font-weight:600; cursor:pointer;">Salin Perintah</button>
+          </div>
+          <div style="font-size:0.75rem; color:#3c4043; margin-top:6px;">
+            Cukup klik <strong>Buka Bot &amp; Klik Start</strong> lalu tekan Start di Telegram. Bisa juga dipakai <strong>Speaking Voice Note</strong> saat layar HP mati!
           </div>
         </div>
 
@@ -120,6 +127,7 @@ export function renderSettings(container) {
 
         <div style="font-size:0.8rem; font-weight:700; color:#3c4043; margin-bottom:6px;">Kirim Latihan Langsung ke Telegram Sekarang:</div>
         <div style="display:grid; grid-template-columns:repeat(3, 1fr); gap:6px;">
+          <button class="tg-quick-btn" data-action="speaking" type="button" style="padding:8px 4px; border-radius:8px; border:1px solid #0088cc; background:#e8f4fd; color:#01579b; font-size:0.76rem; font-weight:700; cursor:pointer;">🎤 Speaking</button>
           <button class="tg-quick-btn" data-action="semangat" type="button" style="padding:8px 4px; border-radius:8px; border:1px solid #dadce0; background:#fff; font-size:0.76rem; font-weight:600; cursor:pointer;">🔥 Semangat</button>
           <button class="tg-quick-btn" data-action="vocab" type="button" style="padding:8px 4px; border-radius:8px; border:1px solid #dadce0; background:#fff; font-size:0.76rem; font-weight:600; cursor:pointer;">📚 Vocab</button>
           <button class="tg-quick-btn" data-action="reading" type="button" style="padding:8px 4px; border-radius:8px; border:1px solid #dadce0; background:#fff; font-size:0.76rem; font-weight:600; cursor:pointer;">📖 Reading</button>
@@ -159,23 +167,32 @@ export function renderSettings(container) {
 
   async function refreshTelegramStatus() {
     const status = await fetchTelegramStatus();
+    const openBotBtn = container.querySelector('#btn-open-tg-bot');
     if (!tgStatusBox) return;
     if (!status) {
       tgStatusBox.textContent = 'Tidak dapat memeriksa status Telegram saat ini.';
       return;
     }
+    if (openBotBtn && status.deepLinkUrl) {
+      openBotBtn.href = status.deepLinkUrl;
+      openBotBtn.style.display = 'inline-block';
+    }
     if (!status.configured) {
       tgStatusBox.style.background = '#fff8e1';
       tgStatusBox.style.color = '#8c6d00';
-      tgStatusBox.textContent = '⚠️ TELEGRAM_BOT_TOKEN belum disetel di panel Settings > Secrets AI Studio.';
+      tgStatusBox.textContent = '⚠️ TELEGRAM_BOT_TOKEN belum disetel di Settings > Secrets (AI Studio) atau Environment Variables (Vercel).';
     } else if (!status.linked) {
       tgStatusBox.style.background = '#e8f0fe';
       tgStatusBox.style.color = '#185abc';
-      tgStatusBox.textContent = `Bot aktif${status.botUsername ? ` (@${status.botUsername})` : ''}. Belum tertaut — kirim perintah /start ${getSnapshot().profile.telegramLinkCode} ke bot Anda.`;
+      tgStatusBox.textContent = `Bot aktif${status.botUsername ? ` (@${status.botUsername})` : ''}. Belum tertaut — klik "Buka Bot & Klik Start" atau "Auto-Deteksi Chat".`;
     } else {
+      const whNote = status.webhookUrl
+        ? ` • Webhook aktif`
+        : ' • Webhook belum aktif (klik Aktifkan Webhook agar bot membalas otomatis)';
+      const whErr = status.webhookError ? ` • Peringatan: ${status.webhookError}` : '';
       tgStatusBox.style.background = '#e6f4ea';
       tgStatusBox.style.color = '#137333';
-      tgStatusBox.textContent = `✅ Bot tersambung${status.botUsername ? ` (@${status.botUsername})` : ''} • Chat ${status.chatIdMasked}`;
+      tgStatusBox.textContent = `✅ Bot tersambung${status.botUsername ? ` (@${status.botUsername})` : ''} • Chat ${status.chatIdMasked}${whNote}${whErr}`;
     }
   }
   refreshTelegramStatus();
@@ -229,6 +246,30 @@ export function renderSettings(container) {
     }
   };
 
+  container.querySelector('#btn-tg-detect').onclick = async () => {
+    tgFeedback.style.color = '#5f6368';
+    tgFeedback.textContent = 'Mendeteksi chat Telegram Anda...';
+    try {
+      const res = await fetch('/api/telegram/detect', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ linkCode: getSnapshot().profile.telegramLinkCode })
+      });
+      const data = await res.json();
+      if (data.ok) {
+        tgFeedback.style.color = '#137333';
+        tgFeedback.textContent = `✅ Chat Telegram terdeteksi & tersambung (${data.chatIdMasked || ''})!`;
+        await refreshTelegramStatus();
+      } else {
+        tgFeedback.style.color = '#c5221f';
+        tgFeedback.textContent = `ℹ️ ${data.error || 'Belum terdeteksi.'}`;
+      }
+    } catch (err) {
+      tgFeedback.style.color = '#c5221f';
+      tgFeedback.textContent = `Gagal mendeteksi: ${err.message}`;
+    }
+  };
+
   container.querySelector('#btn-tg-webhook').onclick = async () => {
     tgFeedback.style.color = '#5f6368';
     tgFeedback.textContent = 'Mengaktifkan webhook Telegram...';
@@ -238,6 +279,7 @@ export function renderSettings(container) {
       if (data.ok) {
         tgFeedback.style.color = '#137333';
         tgFeedback.textContent = `✅ Webhook aktif: ${data.webhookUrl}`;
+        await refreshTelegramStatus();
       } else {
         tgFeedback.style.color = '#c5221f';
         tgFeedback.textContent = `⚠️ ${data.error || 'Gagal mengaktifkan webhook.'}`;

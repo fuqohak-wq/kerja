@@ -4,7 +4,8 @@ import {
   addStudySeconds,
   recordSkillScore,
   formatMinutesSeconds,
-  detectDeviceLabel
+  detectDeviceLabel,
+  sendTelegramAction
 } from '../services/progressStore.js';
 import { acquireWakeLock } from '../services/wakeLock.js';
 
@@ -64,7 +65,9 @@ export function renderSpeaking(container) {
         </select>
 
         <button id="btn-start-call" class="action-btn" style="width:100%; background:#34a853; color:white; border:none; padding:14px; border-radius:8px; font-weight:bold; font-size:1.05rem; cursor:pointer;">📞 Mulai Panggilan Telepon</button>
-        <p style="font-size:0.78rem; color:#5f6368; margin:10px 0 0 0; text-align:center;">Jika mikrofon tidak tersedia di suatu perangkat, Anda tetap bisa mengetik jawaban langsung saat panggilan berlangsung.</p>
+        <button id="btn-tg-voice-setup" type="button" style="width:100%; margin-top:10px; background:#e8f4fd; color:#01579b; border:1px solid #81d4fa; padding:11px; border-radius:8px; font-weight:700; font-size:0.9rem; cursor:pointer;">✈️ Lanjut Speaking Voice Note di Telegram (Layar Mati / Bebas Aplikasi)</button>
+        <div id="tg-voice-setup-msg" style="font-size:0.78rem; color:#137333; margin-top:6px; text-align:center;"></div>
+        <p style="font-size:0.78rem; color:#5f6368; margin:8px 0 0 0; text-align:center;">Di web, aktifkan <strong>Mode Saku</strong> (layar hitam hemat baterai + bunyi penanda giliran + kontrol headset). Jika ingin layar benar-benar mati atau buka aplikasi lain, gunakan tombol <strong>Voice Note di Telegram</strong>.</p>
       </div>
 
       <!-- CALL ACTIVE PANEL -->
@@ -89,8 +92,11 @@ export function renderSpeaking(container) {
         <div style="display:flex; flex-direction:column; gap:10px; align-items:center;">
           <div style="display:flex; gap:8px; flex-wrap:wrap; justify-content:center;">
             <button id="btn-toggle-mic" type="button" style="background:#e8f0fe; color:#185abc; border:1px solid #b4cffc; padding:9px 16px; border-radius:30px; font-weight:600; cursor:pointer; font-size:0.85rem;">🎙️ Aktifkan Mic</button>
-            <button id="btn-pocket-mode" type="button" style="background:#f1f3f4; color:#3c4043; border:1px solid #dadce0; padding:9px 16px; border-radius:30px; font-weight:600; cursor:pointer; font-size:0.85rem;">🔒 Mode Saku</button>
+            <button id="btn-repeat-ai" type="button" style="background:#f1f3f4; color:#3c4043; border:1px solid #dadce0; padding:9px 16px; border-radius:30px; font-weight:600; cursor:pointer; font-size:0.85rem;">🔁 Ulangi</button>
+            <button id="btn-pocket-mode" type="button" style="background:#202124; color:#fff; border:1px solid #202124; padding:9px 16px; border-radius:30px; font-weight:600; cursor:pointer; font-size:0.85rem;">🕶️ Mode Saku</button>
+            <button id="btn-tg-voice-active" type="button" style="background:#e8f4fd; color:#01579b; border:1px solid #81d4fa; padding:9px 16px; border-radius:30px; font-weight:600; cursor:pointer; font-size:0.85rem;">✈️ Pindah ke TG</button>
           </div>
+          <p style="font-size:0.74rem; color:#5f6368; margin:0;">Tanpa lihat layar: ucapkan <em>"repeat that"</em> untuk mengulang AI, atau <em>"end call"</em> untuk mengakhiri. Bunyi <em>beep</em> ganda menandakan giliranmu bicara.</p>
           <button id="btn-end-call" type="button" style="background:#ea4335; color:white; border:none; padding:12px 26px; border-radius:30px; font-weight:bold; cursor:pointer; font-size:0.95rem; width:100%; max-width:340px;">🛑 Akhiri &amp; Simpan Rapor</button>
         </div>
       </div>
@@ -99,11 +105,11 @@ export function renderSpeaking(container) {
       <div id="speaking-report" style="display:none; text-align:left; background:#fff; border:1px solid #dadce0; border-radius:16px; padding:22px; box-shadow:0 4px 12px rgba(0,0,0,0.05);"></div>
     </div>
 
-    <!-- OVERLAY MODE SAKU -->
-    <div id="pocket-overlay" style="display:none; position:fixed; top:0; left:0; width:100vw; height:100vh; background:#000000; z-index:99999; justify-content:center; align-items:center; flex-direction:column; color:#3c4043; user-select:none; -webkit-user-select:none;">
-      <div style="font-size:4rem; margin-bottom:20px; opacity:0.15; animation: pulse 2s infinite;">🔒</div>
-      <p style="color:#4a4a4a; font-size:1.1rem; font-weight:500; margin:0 20px; text-align:center;">Mode Saku Aktif</p>
-      <p style="color:#333333; font-size:0.85rem; margin-top:8px;">Ketuk cepat 2x di mana saja untuk membuka layar</p>
+    <!-- OVERLAY MODE SAKU (OLED Pure Black Hemat Baterai) -->
+    <div id="pocket-overlay" style="display:none; position:fixed; top:0; left:0; width:100vw; height:100vh; background:#000000; z-index:99999; justify-content:center; align-items:center; flex-direction:column; color:#2b2b2b; user-select:none; -webkit-user-select:none;">
+      <div id="pocket-status-dot" style="width:18px; height:18px; border-radius:50%; background:#1a3a2a; margin-bottom:20px; animation: pulse 2.2s infinite;"></div>
+      <p id="pocket-status-text" style="color:#3a3a3a; font-size:0.95rem; font-weight:500; margin:0 24px; text-align:center;">Mode Saku OLED Aktif</p>
+      <p style="color:#252525; font-size:0.78rem; margin-top:10px; text-align:center;">Ketuk 2x buka layar • Ketuk 3x ulangi suara AI</p>
     </div>
 
     <style>
@@ -114,8 +120,14 @@ export function renderSpeaking(container) {
   const startBtn = container.querySelector('#btn-start-call');
   const endBtn = container.querySelector('#btn-end-call');
   const toggleMicBtn = container.querySelector('#btn-toggle-mic');
+  const repeatBtn = container.querySelector('#btn-repeat-ai');
   const pocketBtn = container.querySelector('#btn-pocket-mode');
   const pocketOverlay = container.querySelector('#pocket-overlay');
+  const pocketDot = container.querySelector('#pocket-status-dot');
+  const pocketText = container.querySelector('#pocket-status-text');
+  const tgVoiceSetupBtn = container.querySelector('#btn-tg-voice-setup');
+  const tgVoiceSetupMsg = container.querySelector('#tg-voice-setup-msg');
+  const tgVoiceActiveBtn = container.querySelector('#btn-tg-voice-active');
   const setupDiv = container.querySelector('#setup-speaking');
   const activeDiv = container.querySelector('#call-active');
   const roleLabel = container.querySelector('#call-role-label');
@@ -135,12 +147,16 @@ export function renderSpeaking(container) {
   let recognition = null;
   let currentRole = 'Guru Bahasa Inggris';
   let chosenGender = 'female';
+  let lastAiReply = '';
   let isListening = false;
   let isCallActive = false;
   let isAISpeaking = false;
   let isRequestInFlight = false;
   let silenceTimer = null;
   let ttsWatchdog = null;
+  let ttsResumeTimer = null;
+  let audioCtx = null;
+  let keepAliveOsc = null;
   let flushInterval = null;
   let timerInterval = null;
   let pendingBuffer = '';
@@ -150,6 +166,113 @@ export function renderSpeaking(container) {
   let baseAccumulatedSeconds = initSpk.seconds;
   let targetMinutes = initSpk.targetMinutes;
   const SILENCE_DELAY = 2600;
+
+  function ensureAudioCtx() {
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return null;
+      if (!audioCtx) audioCtx = new AC();
+      if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
+      return audioCtx;
+    } catch {
+      return null;
+    }
+  }
+
+  function playChime(type) {
+    const ctx = ensureAudioCtx();
+    if (!ctx) return;
+    try {
+      const now = ctx.currentTime;
+      const tone = (freq, start, dur, vol = 0.08) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(freq, start);
+        gain.gain.setValueAtTime(0.0001, start);
+        gain.gain.exponentialRampToValueAtTime(vol, start + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.0001, start + dur);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(start);
+        osc.stop(start + dur + 0.02);
+      };
+      if (type === 'your_turn') {
+        tone(523.25, now, 0.12, 0.07);
+        tone(659.25, now + 0.13, 0.16, 0.08);
+      } else if (type === 'sent') {
+        tone(440, now, 0.09, 0.05);
+      }
+    } catch {}
+  }
+
+  function startAudioKeepAlive() {
+    const ctx = ensureAudioCtx();
+    if (!ctx || keepAliveOsc) return;
+    try {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      gain.gain.value = 0.0001; // virtually silent keep-alive
+      osc.frequency.value = 180;
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start();
+      keepAliveOsc = osc;
+    } catch {}
+  }
+
+  function stopAudioKeepAlive() {
+    if (keepAliveOsc) {
+      try { keepAliveOsc.stop(); } catch {}
+      keepAliveOsc = null;
+    }
+  }
+
+  function updatePocketVisual(stateLabel, dotColor) {
+    if (pocketText) pocketText.textContent = stateLabel;
+    if (pocketDot) pocketDot.style.background = dotColor;
+  }
+
+  function setupMediaSession() {
+    if (!('mediaSession' in navigator)) return;
+    try {
+      navigator.mediaSession.metadata = new MediaMetadata({
+        title: `Speaking: ${currentRole}`,
+        artist: 'Inggrisku AI Call',
+        album: 'Mode Bebas Layar'
+      });
+      navigator.mediaSession.playbackState = 'playing';
+      navigator.mediaSession.setActionHandler('play', () => {
+        if (isCallActive && lastAiReply) speakTextWithWatchdog(lastAiReply);
+      });
+      navigator.mediaSession.setActionHandler('pause', () => {
+        if ('speechSynthesis' in window) window.speechSynthesis.cancel();
+        isAISpeaking = false;
+        startListeningSafely();
+      });
+      navigator.mediaSession.setActionHandler('previoustrack', () => {
+        if (isCallActive && lastAiReply) speakTextWithWatchdog(lastAiReply);
+      });
+      navigator.mediaSession.setActionHandler('nexttrack', () => {
+        if ('speechSynthesis' in window) window.speechSynthesis.cancel();
+        isAISpeaking = false;
+        startListeningSafely();
+      });
+      navigator.mediaSession.setActionHandler('stop', () => {
+        if (isCallActive && endBtn) endBtn.click();
+      });
+    } catch {}
+  }
+
+  function clearMediaSession() {
+    if (!('mediaSession' in navigator)) return;
+    try {
+      navigator.mediaSession.playbackState = 'none';
+      ['play', 'pause', 'previoustrack', 'nexttrack', 'stop'].forEach((a) => {
+        try { navigator.mediaSession.setActionHandler(a, null); } catch {}
+      });
+    } catch {}
+  }
 
   const unsubscribeStore = subscribeStore((snap) => {
     const spk = snap.summary.skills.speaking;
@@ -188,6 +311,10 @@ export function renderSpeaking(container) {
     if (ttsWatchdog) {
       clearTimeout(ttsWatchdog);
       ttsWatchdog = null;
+    }
+    if (ttsResumeTimer) {
+      clearInterval(ttsResumeTimer);
+      ttsResumeTimer = null;
     }
   }
 
@@ -319,7 +446,23 @@ export function renderSpeaking(container) {
     if (!cleaned || !isCallActive || isRequestInFlight) return;
     clearTimeout(silenceTimer);
     pendingBuffer = '';
+
+    // Hands-free voice commands so user never needs to look at or touch the screen!
+    if (/^(repeat( that| please)?|say that again|ulangi)\.?$/i.test(cleaned)) {
+      if (lastAiReply) {
+        statusTxt.textContent = `🔁 Mengulangi: "${lastAiReply}"`;
+        speakTextWithWatchdog(lastAiReply);
+      }
+      return;
+    }
+    if (/^(end call|stop call|finish call|goodbye end|akhiri panggilan)\.?$/i.test(cleaned)) {
+      if (endBtn) endBtn.click();
+      return;
+    }
+
     stopListeningSafely();
+    playChime('sent');
+    updatePocketVisual('AI sedang berpikir...', '#1e3a5f');
     userTurnCount++;
     turnsTxt.textContent = `💬 Interaksi: ${userTurnCount} kali`;
     appendTranscript('user', cleaned);
@@ -349,18 +492,72 @@ export function renderSpeaking(container) {
     }
   };
 
+  if (repeatBtn) {
+    repeatBtn.onclick = () => {
+      if (isCallActive && lastAiReply) speakTextWithWatchdog(lastAiReply);
+    };
+  }
+
+  async function handoffToTelegram(role, msgEl) {
+    if (msgEl) {
+      msgEl.style.color = '#5f6368';
+      msgEl.textContent = 'Mengirim sesi Speaking ke Telegram...';
+    }
+    try {
+      const res = await sendTelegramAction('speaking', { role });
+      if (res?.ok) {
+        if (msgEl) {
+          msgEl.style.color = '#137333';
+          msgEl.textContent = `✅ Terkirim ke Telegram! Buka bot Anda & balas pakai Voice Note (layar HP boleh mati).`;
+        } else {
+          statusTxt.textContent = `✅ Sesi "${role}" terkirim ke Telegram! Bisa lanjut lewat Voice Note walau layar mati.`;
+        }
+      } else if (msgEl) {
+        msgEl.style.color = '#c5221f';
+        msgEl.textContent = `⚠️ ${res?.error || 'Tautkan Telegram dulu di menu Settings.'}`;
+      } else {
+        statusTxt.textContent = `⚠️ ${res?.error || 'Tautkan Telegram dulu di menu Settings.'}`;
+      }
+    } catch (err) {
+      if (msgEl) {
+        msgEl.style.color = '#c5221f';
+        msgEl.textContent = `Gagal mengirim ke Telegram: ${err.message}`;
+      }
+    }
+  }
+
+  if (tgVoiceSetupBtn) {
+    tgVoiceSetupBtn.onclick = () => {
+      const selectedRole = container.querySelector('#select-role').value;
+      handoffToTelegram(selectedRole, tgVoiceSetupMsg);
+    };
+  }
+
+  if (tgVoiceActiveBtn) {
+    tgVoiceActiveBtn.onclick = () => handoffToTelegram(currentRole, null);
+  }
+
   pocketBtn.onclick = () => {
-    if (isCallActive) pocketOverlay.style.display = 'flex';
+    if (isCallActive) {
+      pocketOverlay.style.display = 'flex';
+      acquireWakeLock();
+    }
   };
 
-  let lastTap = 0;
+  let tapCount = 0;
+  let tapResetTimer = null;
   const handleOverlayTap = (e) => {
-    const now = Date.now();
-    if (now - lastTap < 320 && now - lastTap > 0) {
-      if (e.type === 'touchend') e.preventDefault();
-      pocketOverlay.style.display = 'none';
-    }
-    lastTap = now;
+    if (e.type === 'touchend') e.preventDefault();
+    tapCount++;
+    clearTimeout(tapResetTimer);
+    tapResetTimer = setTimeout(() => {
+      if (tapCount === 2) {
+        pocketOverlay.style.display = 'none';
+      } else if (tapCount >= 3 && isCallActive && lastAiReply) {
+        speakTextWithWatchdog(lastAiReply);
+      }
+      tapCount = 0;
+    }, 320);
   };
   pocketOverlay.addEventListener('click', handleOverlayTap);
   pocketOverlay.addEventListener('touchend', handleOverlayTap);
@@ -396,11 +593,24 @@ export function renderSpeaking(container) {
       if (!isCallActive) return;
       isAISpeaking = false;
       statusTxt.textContent = `🎙️ Giliranmu! Jawab ${currentRole} dalam Bahasa Inggris.`;
+      updatePocketVisual('Giliranmu bicara...', '#1a5c38');
+      playChime('your_turn');
       startListeningSafely();
     };
 
     utterance.onend = finishSpeaking;
     utterance.onerror = finishSpeaking;
+
+    updatePocketVisual(`${currentRole} sedang bicara...`, '#4a3d1a');
+
+    // Keep mobile/desktop Chrome TTS from freezing on longer utterances
+    ttsResumeTimer = setInterval(() => {
+      try {
+        if (window.speechSynthesis.speaking && window.speechSynthesis.paused) {
+          window.speechSynthesis.resume();
+        }
+      } catch {}
+    }, 4000);
 
     // Watchdog guarantees UI NEVER hangs even if mobile browser drops utterance.onend!
     const words = String(text).split(/\s+/).length;
@@ -460,6 +670,7 @@ export function renderSpeaking(container) {
       chatHistory.push({ role: 'user', text: userText });
     }
     chatHistory.push({ role: 'model', text: aiReply });
+    lastAiReply = aiReply;
     appendTranscript('model', aiReply);
 
     statusTxt.textContent = `"${aiReply}"`;
@@ -469,6 +680,7 @@ export function renderSpeaking(container) {
   startBtn.onclick = async () => {
     chatHistory = [];
     userTurnCount = 0;
+    lastAiReply = '';
     pendingBuffer = '';
     transcriptBox.innerHTML = '';
     currentRole = container.querySelector('#select-role').value;
@@ -481,6 +693,8 @@ export function renderSpeaking(container) {
     activeDiv.style.display = 'block';
     isCallActive = true;
 
+    startAudioKeepAlive();
+    setupMediaSession();
     await acquireWakeLock();
     startTimer();
     await getAIResponse("Hello, let's start our conversation.", true);
@@ -490,6 +704,8 @@ export function renderSpeaking(container) {
     stopTimer();
     clearTimeout(silenceTimer);
     clearWatchdog();
+    stopAudioKeepAlive();
+    clearMediaSession();
     isCallActive = false;
     isAISpeaking = false;
     isRequestInFlight = false;
@@ -595,6 +811,8 @@ export function renderSpeaking(container) {
   return () => {
     window.removeEventListener('pagehide', onPageHide);
     unsubscribeStore();
+    stopAudioKeepAlive();
+    clearMediaSession();
     if (isCallActive) {
       flushStudyDelta(true);
       isCallActive = false;

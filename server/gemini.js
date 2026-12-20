@@ -175,3 +175,119 @@ export function extractJsonFromText(rawText) {
   }
   return JSON.parse(cleaned);
 }
+
+export async function transcribeAudioWithGemini({
+  base64Audio,
+  mimeType = 'audio/ogg',
+  timeoutMs = 15000
+}) {
+  const keys = getGeminiKeys();
+  if (keys.length === 0) {
+    throw new Error('GEMINI_API_KEY belum tersedia di environment server.');
+  }
+
+  let lastError = null;
+  for (const key of keys) {
+    let timerId = null;
+    try {
+      const audioAi = createGeminiClient(key, 'v1beta');
+      const interaction = await Promise.race([
+        audioAi.interactions.create({
+          model: 'gemini-3.5-transcribe',
+          input: [
+            {
+              type: 'audio',
+              data: base64Audio,
+              mime_type: mimeType
+            },
+            {
+              type: 'text',
+              text: 'Transcribe this audio accurately in its original language.'
+            }
+          ],
+          store: false
+        }),
+        new Promise((_, reject) => {
+          timerId = setTimeout(() => reject(new Error('Audio transcription timeout')), timeoutMs);
+        })
+      ]);
+      const text = (interaction?.output_text || '').trim();
+      if (text) {
+        preferredKeyValue = key;
+        return text;
+      }
+      throw new Error('Transkrip audio kosong.');
+    } catch (err) {
+      lastError = err;
+    } finally {
+      if (timerId) clearTimeout(timerId);
+    }
+  }
+  throw lastError || new Error('Gagal mentranskripsi audio.');
+}
+
+export async function synthesizeSpeechWithGemini({
+  text,
+  voice = 'Kore',
+  timeoutMs = 15000
+}) {
+  const keys = getGeminiKeys();
+  if (keys.length === 0) {
+    throw new Error('GEMINI_API_KEY belum tersedia di environment server.');
+  }
+  const cleanText = String(text || '').trim().slice(0, 1200);
+  if (!cleanText) throw new Error('Teks TTS kosong.');
+
+  let lastError = null;
+  for (const key of keys) {
+    let timerId = null;
+    try {
+      const audioAi = createGeminiClient(key, 'v1beta');
+      const interaction = await Promise.race([
+        audioAi.interactions.create({
+          model: 'gemini-3.8-flash-lite-tts',
+          input: [
+            {
+              type: 'text',
+              text: cleanText,
+              annotations: [
+                {
+                  type: 'speech_metadata',
+                  style: 'Warm, clear, friendly English conversation partner'
+                }
+              ]
+            }
+          ],
+          response_format: { type: 'audio' },
+          generation_config: {
+            speech_config: [
+              {
+                language: 'en-US',
+                voice
+              }
+            ]
+          },
+          store: false
+        }),
+        new Promise((_, reject) => {
+          timerId = setTimeout(() => reject(new Error('TTS timeout')), timeoutMs);
+        })
+      ]);
+      const audio = interaction?.output_audio;
+      if (audio?.data) {
+        preferredKeyValue = key;
+        return {
+          buffer: Buffer.from(audio.data, 'base64'),
+          mimeType: audio.mime_type || 'audio/wav'
+        };
+      }
+      throw new Error('Output audio TTS kosong.');
+    } catch (err) {
+      lastError = err;
+    } finally {
+      if (timerId) clearTimeout(timerId);
+    }
+  }
+  throw lastError || new Error('Gagal membuat suara TTS.');
+}
+

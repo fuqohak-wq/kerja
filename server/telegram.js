@@ -1,6 +1,11 @@
 import crypto from 'crypto';
 import { getDailyMotivation } from './handlers/motivation.js';
-import { generateTextWithGemini, extractJsonFromText } from './gemini.js';
+import {
+  generateTextWithGemini,
+  extractJsonFromText,
+  transcribeAudioWithGemini,
+  synthesizeSpeechWithGemini
+} from './gemini.js';
 
 // In-memory store for Telegram pairing, active quizzes, synced progress, and event ledger
 // Keyed by normalized linkCode (e.g. "IG-AB12CD")
@@ -8,8 +13,20 @@ const linksByCode = new Map();
 const codeByChatId = new Map();
 const pendingWritingByChatId = new Map();
 const activeQuizByChatId = new Map();
+const activeSpeakingByChatId = new Map();
 let cachedBotInfo = null;
+let cachedWebhookInfo = null;
+let cachedWebhookInfoAt = 0;
 let schedulerStarted = false;
+
+const SPEAKING_ROLES = [
+  'Guru Bahasa Inggris',
+  'Barista',
+  'Teman',
+  'Kasir',
+  'Guru Agama',
+  'Kitab Salaf'
+];
 
 function getBotToken() {
   return (process.env.TELEGRAM_BOT_TOKEN || '').trim();
@@ -144,9 +161,43 @@ export async function sendMessage(chatId, text, replyMarkup = null) {
   return telegramApi('sendMessage', payload);
 }
 
+export async function sendAudioBuffer(chatId, buffer, filename = 'reply.wav', caption = '', replyMarkup = null) {
+  const token = getBotToken();
+  if (!token) throw new Error('TELEGRAM_BOT_TOKEN belum disetel.');
+
+  const form = new FormData();
+  form.append('chat_id', String(chatId));
+  form.append('title', 'Inggrisku AI Reply');
+  form.append('performer', 'Inggrisku');
+  if (caption) form.append('caption', String(caption).slice(0, 1000));
+  if (replyMarkup) form.append('reply_markup', JSON.stringify(replyMarkup));
+  form.append('audio', new Blob([buffer], { type: 'audio/wav' }), filename);
+
+  const res = await fetch(`https://api.telegram.org/bot${token}/sendAudio`, {
+    method: 'POST',
+    body: form
+  });
+  const data = await res.json().catch(() => ({ ok: false, description: 'Invalid JSON response' }));
+  if (!data.ok) throw new Error(data.description || 'Telegram sendAudio error');
+  return data.result;
+}
+
+async function downloadTelegramFileBase64(fileId) {
+  const token = getBotToken();
+  const info = await telegramApi('getFile', { file_id: fileId });
+  if (!info?.file_path) throw new Error('File audio Telegram tidak ditemukan.');
+  const fileRes = await fetch(`https://api.telegram.org/file/bot${token}/${info.file_path}`);
+  if (!fileRes.ok) throw new Error('Gagal mengunduh voice note Telegram.');
+  const arrBuf = await fileRes.arrayBuffer();
+  return Buffer.from(arrBuf).toString('base64');
+}
+
 function mainMenuKeyboard() {
   return {
     inline_keyboard: [
+      [
+        { text: '🎤 Speaking (Voice/Chat)', callback_data: 'cmd:speaking' }
+      ],
       [
         { text: '🔥 Penyemangat', callback_data: 'cmd:semangat' },
         { text: '📊 Progres', callback_data: 'cmd:progress' }
@@ -164,6 +215,71 @@ function mainMenuKeyboard() {
       ]
     ]
   };
+}
+
+function speakingRoleKeyboard() {
+  return {
+    inline_keyboard: [
+      [
+        { text: '👨‍🏫 Guru Bahasa Inggris', callback_data: 'spkrole:Guru Bahasa Inggris' },
+        { text: '☕ Barista', callback_data: 'spkrole:Barista' }
+      ],
+      [
+        { text: '🧑‍🤝‍🧑 Teman', callback_data: 'spkrole:Teman' },
+        { text: '🛒 Kasir', callback_data: 'spkrole:Kasir' }
+      ],
+      [
+        { text: '🕌 Guru Agama', callback_data: 'spkrole:Guru Agama' },
+        { text: '📜 Kitab Salaf', callback_data: 'spkrole:Kitab Salaf' }
+      ]
+    ]
+  };
+}
+
+function speakingActiveKeyboard() {
+  return {
+    inline_keyboard: [
+      [
+        { text: '🛑 Akhiri & Simpan Speaking', callback_data: 'spk:stop' }
+      ]
+    ]
+  };
+}
+
+async function getWebhookInfoCached(force = false) {
+  if (!getBotToken()) return null;
+  if (!force && cachedWebhookInfo && Date.now() - cachedWebhookInfoAt < 15000) {
+    return cachedWebhookInfo;
+  }
+  try {
+    cachedWebhookInfo = await telegramApi('getWebhookInfo');
+    cachedWebhookInfoAt = Date.now();
+    return cachedWebhookInfo;
+  } catch {
+    return null;
+  }
+}
+
+function ensureAutoLinkedCode(chatId) {
+  const id = String(chatId || '');
+  if (!id) return '';
+  if (codeByChatId.has(id)) return codeByChatId.get(id);
+
+  // If this matches TELEGRAM_DEFAULT_CHAT_ID or any known link record, reuse it
+  for (const record of linksByCode.values()) {
+    if (record.chatId === id) {
+      codeByChatId.set(id, record.linkCode);
+      return record.linkCode;
+    }
+  }
+  const defaultChat = (process.env.TELEGRAM_DEFAULT_CHAT_ID || '').trim();
+  const fallbackCode = id === defaultChat && linksByCode.size > 0
+    ? linksByCode.keys().next().value
+    : 'IG-DEFAULT';
+  const record = getOrCreateLinkRecord(fallbackCode);
+  record.chatId = id;
+  codeByChatId.set(id, record.linkCode);
+  return record.linkCode;
 }
 
 function formatProgressText(record) {
@@ -571,12 +687,131 @@ export async function dispatchTelegramAction(chatId, linkCode, action, payload =
     return { sent: true };
   }
 
+  if (action === 'speaking') {
+    const requestedRole = String(payload.role || '').trim();
+    if (requestedRole && SPEAKING_ROLES.includes(requestedRole)) {
+      await startTelegramSpeakingRole(targetChatId, record.linkCode, requestedRole);
+      return { sent: true, role: requestedRole };
+    }
+    await sendMessage(
+      targetChatId,
+      '🎤 Mode Speaking Voice / Chat (Bisa Layar Mati!)\n\nPilih partner roleplay di bawah. Setelah memilih, cukup kirim Voice Note 🎙️ atau chat Bahasa Inggris — AI akan membalas dengan teks & suara audio, bahkan saat layar HP mati atau kamu buka aplikasi lain!',
+      speakingRoleKeyboard()
+    );
+    return { sent: true };
+  }
+
   if (action === 'custom') {
     await sendMessage(targetChatId, String(payload.message || 'Halo dari Inggrisku!'));
     return { sent: true };
   }
 
   throw new Error('Aksi Telegram tidak dikenali.');
+}
+
+async function startTelegramSpeakingRole(chatId, linkCode, role) {
+  const cleanRole = SPEAKING_ROLES.includes(role) ? role : 'Guru Bahasa Inggris';
+  const openers = {
+    'Guru Bahasa Inggris': 'Hello! Welcome to our voice speaking session. How is your day going? Reply with a voice note or text!',
+    'Barista': 'Welcome to Morning Brew Cafe! What can I get started for you today?',
+    'Teman': 'Hey friend! So good to talk to you! What have you been up to today?',
+    'Kasir': 'Hello! Did you find everything you were looking for today?',
+    'Guru Agama': 'Assalamu alaikum! It is wonderful to speak with you. What value or topic would you like to reflect on today?',
+    'Kitab Salaf': 'Assalamu alaikum! Which classical lesson or kitab topic would you like to discuss today?'
+  };
+  const opener = openers[cleanRole] || `Hello! I am your ${cleanRole} today. Let's start talking!`;
+
+  activeSpeakingByChatId.set(String(chatId), {
+    linkCode,
+    role: cleanRole,
+    history: [{ role: 'model', text: opener }],
+    startedAt: Date.now(),
+    turns: 0
+  });
+
+  await sendSpeakingTurnResponse(
+    chatId,
+    opener,
+    `🎤 Roleplay aktif: ${cleanRole}\nKirim Voice Note 🎙️ atau chat Bahasa Inggris (layar HP boleh mati!).\n\nPartner: "${opener}"`
+  );
+}
+
+async function sendSpeakingTurnResponse(chatId, englishText, captionText) {
+  try {
+    const { buffer } = await synthesizeSpeechWithGemini({ text: englishText, voice: 'Kore', timeoutMs: 12000 });
+    await sendAudioBuffer(chatId, buffer, 'inggrisku-reply.wav', captionText, speakingActiveKeyboard());
+  } catch (err) {
+    console.info('[Telegram TTS fallback to text]:', err?.message || err);
+    await sendMessage(chatId, captionText, speakingActiveKeyboard());
+  }
+}
+
+async function handleSpeakingTurn(chatId, linkCode, userText, transcribedFromVoice = false) {
+  const key = String(chatId);
+  let session = activeSpeakingByChatId.get(key);
+  if (!session) {
+    session = {
+      linkCode,
+      role: 'Guru Bahasa Inggris',
+      history: [],
+      startedAt: Date.now(),
+      turns: 0
+    };
+    activeSpeakingByChatId.set(key, session);
+  }
+
+  session.turns++;
+  const transcript = session.history
+    .slice(-8)
+    .map((h) => `${h.role === 'user' ? 'Student' : 'Partner'}: ${h.text}`)
+    .join('\n');
+
+  let aiReply = `Great effort! As your ${session.role}, could you tell me a bit more about that?`;
+  try {
+    aiReply = await generateTextWithGemini({
+      systemInstruction: `You are roleplaying as "${session.role}" speaking natural, warm, friendly English with an Indonesian learner. Reply in 1-2 short spoken sentences only (no markdown, no emojis) so it sounds great as audio.`,
+      input: `${transcript}\nStudent: ${userText}\nRespond naturally as ${session.role} in 1-2 short sentences.`,
+      thinkingLevel: 'minimal',
+      timeoutMs: 12000
+    });
+  } catch (err) {
+    console.info('[Telegram Speaking Reply Fallback]:', err?.message || err);
+  }
+
+  session.history.push({ role: 'user', text: userText });
+  session.history.push({ role: 'model', text: aiReply });
+  if (session.history.length > 16) session.history = session.history.slice(-16);
+
+  const prefix = transcribedFromVoice ? `🗣️ Kamu (VN): "${userText}"\n\n` : '';
+  await sendSpeakingTurnResponse(chatId, aiReply, `${prefix}${session.role}: "${aiReply}"`);
+}
+
+async function finishTelegramSpeaking(chatId, linkCode) {
+  const key = String(chatId);
+  const session = activeSpeakingByChatId.get(key);
+  activeSpeakingByChatId.delete(key);
+
+  if (!session) {
+    await sendMessage(chatId, 'Tidak ada sesi speaking yang aktif. Pilih menu di bawah untuk mulai latihan:', mainMenuKeyboard());
+    return;
+  }
+
+  const elapsedSec = Math.max(60, Math.min(3600, Math.round((Date.now() - session.startedAt) / 1000)));
+  const score = Math.min(100, Math.max(50, 55 + session.turns * 8));
+  recordTelegramEvent(session.linkCode || linkCode, {
+    skill: 'speaking',
+    seconds: elapsedSec,
+    score,
+    completed: elapsedSec >= 120 || session.turns >= 3,
+    note: `Speaking (${session.role}) via Telegram Voice/Chat (${session.turns} giliran)`
+  });
+
+  const mins = Math.max(1, Math.round(elapsedSec / 60));
+  await sendMessage(
+    chatId,
+    `🎉 Sesi Speaking (${session.role}) Selesai!\n⏱️ Durasi tercatat: ~${mins} menit (${session.turns} giliran)\n📊 Skor sementara: ${score}/100\n\n✅ Otomatis terakumulasi dengan waktu Speaking di Web App!`,
+    mainMenuKeyboard()
+  );
 }
 
 async function handleQuizAnswer(chatId, callbackQueryId, skill, qIndex, choiceIdx) {
@@ -693,9 +928,9 @@ export async function processTelegramWebhookUpdate(update) {
   // Inline button click
   if (update.callback_query) {
     const cq = update.callback_query;
-    const chatId = cq.message?.chat?.id;
+    const chatId = String(cq.message?.chat?.id || '');
     const data = String(cq.data || '');
-    const linkedCode = codeByChatId.get(String(chatId)) || '';
+    const linkedCode = ensureAutoLinkedCode(chatId);
 
     if (data.startsWith('ans:')) {
       const [, skill, qIdx, cIdx] = data.split(':');
@@ -707,11 +942,18 @@ export async function processTelegramWebhookUpdate(update) {
       await telegramApi('answerCallbackQuery', { callback_query_id: cq.id });
     } catch {}
 
+    if (data === 'spk:stop') {
+      await finishTelegramSpeaking(chatId, linkedCode);
+      return;
+    }
+
+    if (data.startsWith('spkrole:')) {
+      const role = data.slice(8);
+      await startTelegramSpeakingRole(chatId, linkedCode, role);
+      return;
+    }
+
     if (data.startsWith('cmd:')) {
-      if (!linkedCode) {
-        await sendMessage(chatId, 'Tautkan akun dulu dengan mengirim:\n/start KODE_DARI_WEB');
-        return;
-      }
       const cmd = data.slice(4);
       await dispatchTelegramAction(chatId, linkedCode, cmd);
     }
@@ -719,8 +961,36 @@ export async function processTelegramWebhookUpdate(update) {
   }
 
   const msg = update.message;
-  if (!msg || !msg.text) return;
+  if (!msg || !msg.chat?.id) return;
   const chatId = String(msg.chat.id);
+
+  // Handle Telegram Voice Note (true screen-off / background speaking practice!)
+  if (msg.voice?.file_id) {
+    const linkedCode = ensureAutoLinkedCode(chatId);
+    try {
+      const b64 = await downloadTelegramFileBase64(msg.voice.file_id);
+      const transcribed = await transcribeAudioWithGemini({
+        base64Audio: b64,
+        mimeType: msg.voice.mime_type || 'audio/ogg',
+        timeoutMs: 15000
+      });
+      if (/^(stop|end call|finish|selesai|akhiri)\b/i.test(transcribed.trim())) {
+        await finishTelegramSpeaking(chatId, linkedCode);
+        return;
+      }
+      await handleSpeakingTurn(chatId, linkedCode, transcribed, true);
+    } catch (err) {
+      console.warn('[Telegram Voice Warning]:', err?.message || err);
+      await sendMessage(
+        chatId,
+        '⚠️ Suara belum berhasil terbaca. Coba kirim ulang voice note yang lebih jelas atau ketik balasan Bahasa Inggris langsung ya!',
+        speakingActiveKeyboard()
+      );
+    }
+    return;
+  }
+
+  if (!msg.text) return;
   const text = msg.text.trim();
 
   // Handle /start or /link with code
@@ -733,23 +1003,26 @@ export async function processTelegramWebhookUpdate(update) {
       codeByChatId.set(chatId, record.linkCode);
       await sendMessage(
         chatId,
-        `✅ Berhasil terhubung dengan Inggrisku!\nKode Sinkron: ${record.linkCode}\n\nSetiap latihan Vocab, Reading, Grammar, Writing, Listening, atau /speaking <menit> yang kamu kerjakan di Telegram otomatis masuk ke Web App (Tablet, HP, Laptop)!`,
+        `✅ Berhasil terhubung dengan Inggrisku!\nKode Sinkron: ${record.linkCode}\n\nPilih latihan di bawah — termasuk 🎤 Speaking Voice Note yang bisa dipakai walaupun layar HP mati!`,
         mainMenuKeyboard()
       );
       return;
     }
 
+    ensureAutoLinkedCode(chatId);
     await sendMessage(
       chatId,
-      'Selamat datang di Bot Inggrisku! 🇮🇩🇬🇧\n\nUntuk menghubungkan ke Web App, salin Kode Sinkron dari menu Settings di web lalu kirim:\n/start IG-XXXXXX',
+      'Selamat datang di Bot Inggrisku! 🇮🇩🇬🇧\n\nBot sudah siap digunakan! Pilih menu di bawah — untuk sinkron ke Web App tertentu, tekan tombol "Buka Bot & Klik Start" di halaman Settings.',
       mainMenuKeyboard()
     );
     return;
   }
 
-  const linkedCode = codeByChatId.get(chatId);
-  if (!linkedCode) {
-    await sendMessage(chatId, 'Akun Telegram ini belum ditautkan ke Web App.\nKirim /start IG-XXXXXX (kode ada di tab Settings web Inggrisku).');
+  const linkedCode = ensureAutoLinkedCode(chatId);
+
+  // Stop active speaking session
+  if (/^\/speaking\s+(stop|end|selesai|akhiri)\b/i.test(text)) {
+    await finishTelegramSpeaking(chatId, linkedCode);
     return;
   }
 
@@ -780,6 +1053,7 @@ export async function processTelegramWebhookUpdate(update) {
     '/grammar': 'grammar',
     '/writing': 'writing',
     '/listening': 'listening',
+    '/speaking': 'speaking',
     '/progress': 'progress'
   };
 
@@ -797,7 +1071,17 @@ export async function processTelegramWebhookUpdate(update) {
   const handledWriting = await handleWritingReply(chatId, text);
   if (handledWriting) return;
 
-  await sendMessage(chatId, 'Ketik /menu untuk melihat daftar latihan harian, atau /speaking 5 untuk mencatat durasi speaking.', mainMenuKeyboard());
+  // If user is in an active speaking roleplay session, continue the conversation
+  if (activeSpeakingByChatId.has(chatId)) {
+    await handleSpeakingTurn(chatId, linkedCode, text, false);
+    return;
+  }
+
+  await sendMessage(
+    chatId,
+    'Ketik /menu untuk daftar latihan, kirim /speaking untuk latihan Voice Note (bisa layar mati), atau /speaking 5 untuk mencatat durasi.',
+    mainMenuKeyboard()
+  );
 }
 
 // =========================================================
@@ -807,13 +1091,23 @@ export async function handleTelegramStatus(req, res) {
   const code = normalizeCode(req.query?.linkCode || '');
   const record = code ? getOrCreateLinkRecord(code) : null;
   const configured = Boolean(getBotToken());
-  const botInfo = configured ? await getBotInfo() : null;
+  const [botInfo, webhookInfo] = configured
+    ? await Promise.all([getBotInfo(), getWebhookInfoCached()])
+    : [null, null];
+
+  const botUsername = botInfo?.username || '';
+  const deepLinkUrl = botUsername && code ? `https://t.me/${botUsername}?start=${encodeURIComponent(code)}` : '';
+  const defaultChatConfigured = Boolean((process.env.TELEGRAM_DEFAULT_CHAT_ID || '').trim());
 
   res.json({
     configured,
-    botUsername: botInfo?.username || '',
+    botUsername,
+    deepLinkUrl,
     linked: Boolean(record?.chatId),
+    defaultChatConfigured,
     chatIdMasked: record?.chatId ? maskChatId(record.chatId) : '',
+    webhookUrl: webhookInfo?.url || '',
+    webhookError: webhookInfo?.last_error_message || '',
     dailyTime: record?.dailyTime || '07:00',
     autoSend: record?.autoSend !== false,
     webhookSecretConfigured: Boolean(getWebhookSecret())
@@ -868,18 +1162,19 @@ export async function handleTelegramPushProgress(req, res) {
 }
 
 export async function handleTelegramSend(req, res) {
-  const { linkCode, action, quote, message, refresh } = req.body || {};
+  const { linkCode, action, quote, message, refresh, role } = req.body || {};
   if (!getBotToken()) {
     return res.status(400).json({
       ok: false,
-      error: 'TELEGRAM_BOT_TOKEN belum disetel di Settings > Secrets.'
+      error: 'TELEGRAM_BOT_TOKEN belum disetel di Settings > Secrets / Vercel Environment Variables.'
     });
   }
   try {
     const result = await dispatchTelegramAction(null, linkCode, action || 'semangat', {
       quote,
       message,
-      refresh
+      refresh,
+      role
     });
     return res.json({ ok: true, ...result });
   } catch (err) {
@@ -887,11 +1182,91 @@ export async function handleTelegramSend(req, res) {
   }
 }
 
+export async function handleTelegramDetect(req, res) {
+  if (!getBotToken()) {
+    return res.status(400).json({
+      ok: false,
+      error: 'TELEGRAM_BOT_TOKEN belum disetel di Settings > Secrets / Vercel Environment Variables.'
+    });
+  }
+
+  const code = normalizeCode(req.body?.linkCode || 'IG-DEFAULT');
+  const record = getOrCreateLinkRecord(code);
+  const botInfo = await getBotInfo();
+  const botUsername = botInfo?.username || '';
+  const deepLinkUrl = botUsername ? `https://t.me/${botUsername}?start=${encodeURIComponent(code)}` : '';
+
+  const defaultChat = (process.env.TELEGRAM_DEFAULT_CHAT_ID || '').trim();
+  if (defaultChat) {
+    record.chatId = defaultChat;
+    codeByChatId.set(defaultChat, record.linkCode);
+    try {
+      await sendMessage(
+        defaultChat,
+        `✅ Koneksi Inggrisku berhasil diverifikasi!\nKode Sinkron: ${record.linkCode}`,
+        mainMenuKeyboard()
+      );
+    } catch {}
+    return res.json({
+      ok: true,
+      linked: true,
+      source: 'env_default',
+      chatIdMasked: maskChatId(defaultChat),
+      deepLinkUrl
+    });
+  }
+
+  const webhookInfo = await getWebhookInfoCached(true);
+  if (webhookInfo?.url) {
+    return res.json({
+      ok: false,
+      linked: Boolean(record.chatId),
+      webhookActive: true,
+      deepLinkUrl,
+      error: 'Webhook sudah aktif. Cukup klik tombol "Buka Bot & Klik Start" di atas, lalu tekan Start di Telegram!'
+    });
+  }
+
+  try {
+    const updates = await telegramApi('getUpdates', { limit: 10, timeout: 0 });
+    const list = Array.isArray(updates) ? [...updates].reverse() : [];
+    const hit = list.find((u) => u.message?.chat?.id || u.callback_query?.message?.chat?.id);
+    const detectedChat = hit?.message?.chat || hit?.callback_query?.message?.chat;
+    if (!detectedChat?.id) {
+      return res.json({
+        ok: false,
+        linked: false,
+        deepLinkUrl,
+        error: 'Belum ada pesan masuk ke bot. Klik "Buka Bot & Klik Start" lalu kirim pesan apa saja, kemudian coba lagi.'
+      });
+    }
+
+    const chatIdStr = String(detectedChat.id);
+    record.chatId = chatIdStr;
+    codeByChatId.set(chatIdStr, record.linkCode);
+    await sendMessage(
+      chatIdStr,
+      `✅ Berhasil terdeteksi & terhubung dengan Inggrisku!\nKode Sinkron: ${record.linkCode}`,
+      mainMenuKeyboard()
+    );
+    return res.json({
+      ok: true,
+      linked: true,
+      source: 'getUpdates',
+      chatIdMasked: maskChatId(chatIdStr),
+      detectedName: detectedChat.first_name || detectedChat.username || '',
+      deepLinkUrl
+    });
+  } catch (err) {
+    return res.status(500).json({ ok: false, error: err?.message || 'Gagal mendeteksi chat Telegram.' });
+  }
+}
+
 export async function handleTelegramSetupWebhook(req, res) {
   if (!getBotToken()) {
     return res.status(400).json({
       ok: false,
-      error: 'TELEGRAM_BOT_TOKEN belum disetel di Settings > Secrets.'
+      error: 'TELEGRAM_BOT_TOKEN belum disetel di Settings > Secrets / Vercel Environment Variables.'
     });
   }
 
@@ -900,17 +1275,18 @@ export async function handleTelegramSetupWebhook(req, res) {
   if (!host || /localhost|127\.0\.0\.1/i.test(host)) {
     return res.status(400).json({
       ok: false,
-      error: 'Webhook Telegram membutuhkan URL HTTPS publik (buka lewat URL App AI Studio Anda).'
+      error: 'Webhook Telegram membutuhkan URL HTTPS publik (buka lewat domain Vercel/Publish Anda).'
     });
   }
 
   const webhookUrl = `${proto}://${host}/api/telegram/webhook`;
-  const payload = { url: webhookUrl };
+  const payload = { url: webhookUrl, drop_pending_updates: false };
   const secret = getWebhookSecret();
   if (secret) payload.secret_token = secret;
 
   try {
     await telegramApi('setWebhook', payload);
+    cachedWebhookInfo = null;
     return res.json({ ok: true, webhookUrl });
   } catch (err) {
     return res.status(500).json({ ok: false, error: err?.message || 'Gagal mengatur webhook.' });
@@ -926,13 +1302,53 @@ export async function handleTelegramWebhook(req, res) {
     }
   }
 
-  // Acknowledge Telegram immediately while processing asynchronously
-  res.status(200).json({ ok: true });
+  // CRITICAL: Await processing BEFORE returning 200 so Vercel serverless does not freeze/kill execution!
   try {
     await processTelegramWebhookUpdate(req.body);
   } catch (err) {
     console.error('[Telegram Webhook Error]:', err?.message || err);
   }
+  return res.status(200).json({ ok: true });
+}
+
+export async function handleTelegramCron(req, res) {
+  const cronSecret = (process.env.CRON_SECRET || '').trim();
+  if (cronSecret) {
+    const authHeader = String(req.headers.authorization || '');
+    if (authHeader !== `Bearer ${cronSecret}`) {
+      return res.status(401).json({ error: 'Unauthorized' });
+    }
+  }
+
+  if (!getBotToken()) {
+    return res.status(200).json({ ok: false, skipped: true, reason: 'TELEGRAM_BOT_TOKEN not set' });
+  }
+
+  const sentTargets = new Set();
+  const targets = [];
+  const defaultChat = (process.env.TELEGRAM_DEFAULT_CHAT_ID || '').trim();
+  if (defaultChat) {
+    targets.push({ chatId: defaultChat, linkCode: 'IG-DEFAULT' });
+    sentTargets.add(defaultChat);
+  }
+  for (const record of linksByCode.values()) {
+    if (record.chatId && record.autoSend !== false && !sentTargets.has(record.chatId)) {
+      targets.push({ chatId: record.chatId, linkCode: record.linkCode });
+      sentTargets.add(record.chatId);
+    }
+  }
+
+  const results = [];
+  for (const t of targets) {
+    try {
+      await dispatchTelegramAction(t.chatId, t.linkCode, 'semangat');
+      results.push({ chatIdMasked: maskChatId(t.chatId), ok: true });
+    } catch (err) {
+      results.push({ chatIdMasked: maskChatId(t.chatId), ok: false, error: err?.message });
+    }
+  }
+
+  return res.status(200).json({ ok: true, count: results.length, results });
 }
 
 export function startTelegramScheduler() {
