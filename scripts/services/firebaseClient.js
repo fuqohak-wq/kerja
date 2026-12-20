@@ -4,6 +4,8 @@ import {
   GoogleAuthProvider,
   onAuthStateChanged,
   signInWithPopup,
+  signInWithRedirect,
+  getRedirectResult,
   signOut
 } from 'https://www.gstatic.com/firebasejs/11.4.0/firebase-auth.js';
 import {
@@ -100,9 +102,16 @@ export async function initFirebase() {
     }
     authInstance = getAuth(appInstance);
     googleProvider = new GoogleAuthProvider();
+    googleProvider.setCustomParameters({ prompt: 'select_account' });
 
     if (typeof window !== 'undefined') {
       testConnection(dbInstance);
+      // Complete any pending Google redirect sign-in seamlessly
+      getRedirectResult(authInstance).catch((err) => {
+        if (err?.code && err.code !== 'auth/no-current-user') {
+          console.info('Redirect auth info:', err.code);
+        }
+      });
     }
 
     return { app: appInstance, auth: authInstance, db: dbInstance, googleProvider };
@@ -112,14 +121,39 @@ export async function initFirebase() {
 }
 
 export async function signInWithGoogle() {
-  const { auth, googleProvider: provider } = await initFirebase();
-  return signInWithPopup(auth, provider);
+  // Call signInWithPopup synchronously when already initialized so browsers preserve the click gesture!
+  let auth = authInstance;
+  let provider = googleProvider;
+  if (!auth || !provider) {
+    const inited = await initFirebase();
+    auth = inited.auth;
+    provider = inited.googleProvider;
+  }
+
+  try {
+    return await signInWithPopup(auth, provider);
+  } catch (err) {
+    const code = err?.code || '';
+    const canTryRedirect =
+      code === 'auth/popup-blocked' ||
+      code === 'auth/operation-not-supported-in-this-environment' ||
+      code === 'auth/cancelled-popup-request';
+
+    // Inside top-level tabs, automatically fall back to redirect when popup is blocked.
+    if (canTryRedirect && typeof window !== 'undefined' && window.self === window.top) {
+      await signInWithRedirect(auth, provider);
+      return null;
+    }
+    throw err;
+  }
 }
 
 export async function signOutUser() {
   const { auth } = await initFirebase();
   return signOut(auth);
 }
+
+export { signInWithRedirect };
 
 export {
   onAuthStateChanged,

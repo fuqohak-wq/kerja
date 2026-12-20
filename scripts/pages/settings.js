@@ -198,10 +198,23 @@ export function renderSettings(container) {
   refreshTelegramStatus();
 
   loginBtn.onclick = async () => {
+    authBox.style.color = '#5f6368';
+    authBox.textContent = 'Membuka jendela masuk Google...';
     try {
       await loginWithGoogle();
     } catch (err) {
-      authBox.textContent = `Gagal masuk Google: ${err.message}`;
+      const code = err?.code || '';
+      authBox.style.color = '#c5221f';
+      if (code === 'auth/popup-blocked') {
+        authBox.textContent = 'Popup diblokir browser. Izinkan popup untuk situs ini (ikon gembok/popup di address bar), atau buka aplikasi di tab baru lalu coba lagi.';
+      } else if (code === 'auth/unauthorized-domain') {
+        authBox.textContent = `Domain "${window.location.hostname}" belum terdaftar di Firebase Authentication → Settings → Authorized domains. Tambahkan domain ini di Firebase Console agar login Google aktif.`;
+      } else if (code === 'auth/popup-closed-by-user') {
+        authBox.style.color = '#5f6368';
+        authBox.textContent = 'Login Google dibatalkan.';
+      } else {
+        authBox.textContent = `Gagal masuk Google: ${err.message}`;
+      }
     }
   };
   logoutBtn.onclick = async () => {
