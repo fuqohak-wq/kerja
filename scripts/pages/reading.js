@@ -1,4 +1,4 @@
-import { getTodayKey, loadDailyLesson, saveDailyLesson } from '../services/progressStore.js';
+import { getTodayKey, loadDailyLesson, saveDailyLesson, balanceQuizOptions } from '../services/progressStore.js';
 
 export function renderReading(container) {
     const themes = [
@@ -365,11 +365,12 @@ export function renderReading(container) {
         }
     });
 
-    function setupQuiz(data) {
+    function setupQuiz(rawData) {
+        const [data] = balanceQuizOptions([rawData], `${today}:reading`);
         quizArticleBox.innerHTML = `
             <p style="font-size:1.1rem; margin-bottom:15px; font-weight:bold;">Pertanyaan Kuis:<br>${data.question}</p>
             <div style="display:flex; flex-direction:column; gap:10px;">
-                ${(data.options || []).map(opt => `<button class="option-btn read-opt" data-val="${opt.replace(/"/g, '&quot;')}" style="text-align:left; padding:12px; width:100%; border:1px solid #ccc; border-radius:8px; background:#fff; cursor:pointer;">${opt}</button>`).join('')}
+                ${(data.options || []).map((opt, oIdx) => `<button class="option-btn read-opt" data-val="${opt.replace(/"/g, '&quot;')}" style="text-align:left; padding:12px; width:100%; border:1px solid #ccc; border-radius:8px; background:#fff; cursor:pointer;"><strong style="color:#1a73e8; margin-right:6px;">${String.fromCharCode(65 + oIdx)}.</strong>${opt}</button>`).join('')}
             </div>
             <div id="read-quiz-explanation" style="margin-top:20px;"></div>
         `;

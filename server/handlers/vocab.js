@@ -1,3 +1,5 @@
+import { getJakartaDateKey, balanceQuizItems } from '../dailyLessonLock.js';
+
 export default async function handler(req, res) {
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
@@ -25,6 +27,7 @@ CRITICAL RULES:
 1. Avoid repeating past words. DO NOT generate: ${JSON.stringify(exclude)}.
 2. Provide an Indonesian-friendly phonetic pronunciation guide for each word.
 3. Questions MUST test those 5 words thoroughly (fill-in-the-blank, meaning lookup, definition match).
+4. Randomize and balance the correct answer evenly across positions A, B, C, and D (never put all correct answers in the same position).
 
 Output MUST be strictly valid JSON without markdown tags:
 {
@@ -85,6 +88,8 @@ Output MUST be strictly valid JSON without markdown tags:
 
                 const parsed = JSON.parse(rawText);
                 if (parsed.words && parsed.quizzes) {
+                    const todayKey = getJakartaDateKey();
+                    parsed.quizzes = balanceQuizItems(parsed.quizzes, `${todayKey}:vocab`);
                     return res.status(200).json(parsed);
                 }
 
@@ -103,10 +108,10 @@ Output MUST be strictly valid JSON without markdown tags:
             { word: "Encrypted", pronunciation: "engkripted", meaning: "Tersandi / Terenkripsi", example: "Messages are encrypted." },
             { word: "Milestone", pronunciation: "mailstoun", meaning: "Pencapaian penting", example: "Graduating was a big milestone." }
         ],
-        quizzes: [
+        quizzes: balanceQuizItems([
             { type: "fill-in-blank", question: "We need to _____ on this project.", options: ["collaborate", "resilient", "bandwidth", "encrypted"], answer: "collaborate", explanation: "'Collaborate' berarti bekerja sama." },
             { type: "definition", question: "Kata yang berarti 'tangguh' adalah...", options: ["resilient", "encrypted", "milestone", "bandwidth"], answer: "resilient", explanation: "'Resilient' menggambarkan sifat tangguh." },
             { type: "meaning", question: "Apa arti dari kata 'Milestone'?", options: ["Pencapaian penting", "Bekerja sama", "Kapasitas waktu", "Tersandi"], answer: "Pencapaian penting", explanation: "'Milestone' adalah tonggak pencapaian." }
-        ]
+        ], `${getJakartaDateKey()}:vocab`)
     });
 }

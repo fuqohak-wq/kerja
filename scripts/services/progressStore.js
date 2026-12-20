@@ -952,6 +952,63 @@ export async function saveDailyLesson(skill, payload) {
   }
 }
 
+export function balanceQuizOptions(items, seedKey = getTodayKey()) {
+  if (!Array.isArray(items) || items.length === 0) return items;
+
+  let h = 2166136261 >>> 0;
+  const seedStr = `quiz:${seedKey}`;
+  for (let i = 0; i < seedStr.length; i++) {
+    h ^= seedStr.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  let a = (h >>> 0) || 1;
+  const rng = () => {
+    a |= 0;
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  const shuffle = (arr) => {
+    const out = [...arr];
+    for (let i = out.length - 1; i > 0; i--) {
+      const j = Math.floor(rng() * (i + 1));
+      [out[i], out[j]] = [out[j], out[i]];
+    }
+    return out;
+  };
+
+  const firstLen = Math.max(2, Array.isArray(items[0]?.options) ? items[0].options.length : 4);
+  const slots = [];
+  let offset = Math.floor(rng() * firstLen);
+  while (slots.length < items.length) {
+    const batch = shuffle(Array.from({ length: firstLen }, (_, i) => (i + offset) % firstLen));
+    if (slots.length > 0 && batch.length > 1 && batch[0] === slots[slots.length - 1]) {
+      [batch[0], batch[1]] = [batch[1], batch[0]];
+    }
+    slots.push(...batch);
+    offset = (offset + 1) % firstLen;
+  }
+
+  return items.map((item, idx) => {
+    if (!item || !Array.isArray(item.options) || item.options.length < 2) return item;
+    const opts = item.options.map((o) => String(o ?? ''));
+    const rawAns = String(item.answer ?? '');
+    let correctIdx = opts.findIndex((o) => o === rawAns);
+    if (correctIdx === -1) {
+      const norm = rawAns.trim().toLowerCase();
+      correctIdx = opts.findIndex((o) => o.trim().toLowerCase() === norm);
+    }
+    if (correctIdx === -1) return item;
+
+    const correctText = opts[correctIdx];
+    const distractors = shuffle(opts.filter((_, i) => i !== correctIdx));
+    const reordered = [...distractors];
+    reordered.splice(slots[idx] % opts.length, 0, correctText);
+    return { ...item, options: reordered, answer: correctText };
+  });
+}
+
 // =========================================================
 // ACTIVE STUDY TIMER (AUTO-FLUSHES ACROSS DEVICES)
 // =========================================================

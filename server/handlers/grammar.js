@@ -1,3 +1,5 @@
+import { getJakartaDateKey, balanceQuizItems } from '../dailyLessonLock.js';
+
 export default async function handler(req, res) {
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
@@ -66,6 +68,7 @@ export default async function handler(req, res) {
 Target Focus: "${activeTheme}".
 
 Generate ONE SINGLE highly-detailed grammar lesson on this topic, followed by 6 quiz questions.
+Randomize and balance the correct answer evenly across positions A, B, C, and D (do NOT put all answers in the first or second slot).
 
 Output MUST be strictly valid JSON without markdown tags, matching this exact structure:
 {
@@ -81,8 +84,8 @@ Output MUST be strictly valid JSON without markdown tags, matching this exact st
   "quizzes": [
     {
       "question": "Question text in English?",
-      "options": ["Option A", "Option B", "Option C", "Option D"],
-      "answer": "Option A",
+      "options": ["Option 1", "Option 2", "Option 3", "Option 4"],
+      "answer": "Exact matching text of the correct option",
       "explanation": "Penjelasan detail kenapa jawaban ini benar."
     }
   ]
@@ -126,6 +129,8 @@ Output MUST be strictly valid JSON without markdown tags, matching this exact st
 
                 const parsed = JSON.parse(rawText);
                 if (parsed.topic && parsed.quizzes) {
+                    const todayKey = getJakartaDateKey();
+                    parsed.quizzes = balanceQuizItems(parsed.quizzes, `${todayKey}:grammar`);
                     return res.status(200).json(parsed);
                 }
 
@@ -146,7 +151,7 @@ Output MUST be strictly valid JSON without markdown tags, matching this exact st
             { en: "Under no circumstances should you leave the door unlocked.", id: "Dalam kondisi bagaimanapun Anda tidak boleh membiarkan pintu tidak terkunci." }
         ],
         usageNotes: "Ingat! Setelah adverb negatif, pola kalimat berubah seperti bentuk kalimat tanya (auxiliary ditaruh sebelum subjek).",
-        quizzes: [
+        quizzes: balanceQuizItems([
             {
                 question: "Hardly _____ the house when it started to rain heavily.",
                 options: ["had I left", "I had left", "did I left", "I left"],
@@ -159,6 +164,6 @@ Output MUST be strictly valid JSON without markdown tags, matching this exact st
                 answer: "do we hear",
                 explanation: "Kata 'Seldom' di awal kalimat mewajibkan pemakaian auxiliary verb 'do' sebelum subjek 'we'."
             }
-        ]
+        ], `${getJakartaDateKey()}:grammar`)
     });
 }

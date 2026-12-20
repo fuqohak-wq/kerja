@@ -1,4 +1,4 @@
-import { getTodayKey, loadDailyLesson, saveDailyLesson } from '../services/progressStore.js';
+import { getTodayKey, loadDailyLesson, saveDailyLesson, balanceQuizOptions } from '../services/progressStore.js';
 
 export function renderListening(container) {
     const themes = [
@@ -83,7 +83,7 @@ export function renderListening(container) {
     const resultZone = container.querySelector('#result-zone');
 
     function startPack(data, fallbackTheme) {
-        quizItems = data.items || [];
+        quizItems = balanceQuizOptions(data.items || [], `${today}:listening`);
         currentThemeLabel = data.theme || fallbackTheme || 'Materi Harian';
         currentRound = 0;
         score = 0;
@@ -186,11 +186,11 @@ export function renderListening(container) {
         quizBox.innerHTML = `
             <p style="font-size:1.1rem; margin-bottom:15px; font-weight:bold; color:#202124;">${item.question}</p>
             <div style="display:flex; flex-direction:column; gap:10px;">
-                ${item.options.map(opt => `
+                ${item.options.map((opt, oIdx) => `
                     <button class="option-btn listen-opt" data-val="${opt.replace(/"/g, '&quot;')}" style="
                         text-align:left; padding:12px 15px; width:100%; border:1px solid #ccc; 
                         border-radius:8px; background:#fff; cursor:pointer; font-size:0.95rem;
-                    ">${opt}</button>
+                    "><strong style="color:#1a73e8; margin-right:6px;">${String.fromCharCode(65 + oIdx)}.</strong>${opt}</button>
                 `).join('')}
             </div>
             <div id="quiz-explanation" style="margin-top:20px;"></div>

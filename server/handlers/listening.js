@@ -1,3 +1,5 @@
+import { getJakartaDateKey, balanceQuizItems } from '../dailyLessonLock.js';
+
 export default async function handler(req, res) {
     // 1. Header CORS
     res.setHeader('Access-Control-Allow-Origin', '*');
@@ -30,6 +32,7 @@ export default async function handler(req, res) {
 Generate 10 multiple-choice listening test items for students studying the topic "${selectedTheme}" (Seed: ${seed}).
 
 Keep transcript short (2 sentences each) to remain concise.
+Randomize and balance the position of the correct answer evenly across options A, B, C, and D (never put all correct answers in the same position).
 Respond strictly in JSON array format containing 10 objects with keys: "transcript", "question", "options" (array of 4 strings), "answer" (exact string from options), and "explanation" (in Indonesian).`;
 
     let lastError = "";
@@ -68,7 +71,8 @@ Respond strictly in JSON array format containing 10 objects with keys: "transcri
                 const items = JSON.parse(rawText);
 
                 if (Array.isArray(items) && items.length > 0) {
-                    return res.status(200).json({ items });
+                    const todayKey = getJakartaDateKey();
+                    return res.status(200).json({ items: balanceQuizItems(items, `${todayKey}:listening`) });
                 }
 
             } catch (err) {

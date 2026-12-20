@@ -1,4 +1,4 @@
-import { getTodayKey, loadDailyLesson, saveDailyLesson } from '../services/progressStore.js';
+import { getTodayKey, loadDailyLesson, saveDailyLesson, balanceQuizOptions } from '../services/progressStore.js';
 
 export function renderGrammar(container) {
     container.innerHTML = `
@@ -124,7 +124,7 @@ async function loadGrammarBatch(grammarContent) {
     `;
 
     grammarContent.innerHTML = html;
-    renderQuizSystem(localData.quizzes || [], 'grammar', grammarContent.querySelector('#quiz-area'));
+    renderQuizSystem(balanceQuizOptions(localData.quizzes || [], `${today}:grammar`), 'grammar', grammarContent.querySelector('#quiz-area'));
 }
 
 function renderQuizSystem(quizzes, scoreKey, container) {
@@ -144,7 +144,7 @@ function renderQuizSystem(quizzes, scoreKey, container) {
                 <p style="font-size:0.85rem; color:#34a853; font-weight:bold; margin:0 0 8px 0;">🎯 Uji Pemahaman (${currentIndex + 1}/${quizzes.length})</p>
                 <p style="margin:0 0 15px 0; font-weight:bold; font-size:1.05rem; color:#202124;">${q.question}</p>
                 <div style="display:flex; flex-direction:column; gap:10px;">
-                    ${q.options.map(o => `<button class="opt-btn" data-val="${o.replace(/"/g, '&quot;')}" style="text-align:left; padding:11px 14px; background:#fff; border:1px solid #ccc; border-radius:8px; cursor:pointer; font-size:0.95rem;">${o}</button>`).join('')}
+                    ${q.options.map((o, oIdx) => `<button class="opt-btn" data-val="${o.replace(/"/g, '&quot;')}" style="text-align:left; padding:11px 14px; background:#fff; border:1px solid #ccc; border-radius:8px; cursor:pointer; font-size:0.95rem;"><strong style="color:#137333; margin-right:6px;">${String.fromCharCode(65 + oIdx)}.</strong>${o}</button>`).join('')}
                 </div>
                 <div id="expl-box" style="margin-top:12px;"></div>
                 <button id="btn-next-q" style="display:none; margin-top:15px; background:#34a853; color:white; border:none; padding:10px 22px; border-radius:6px; cursor:pointer; float:right; font-weight:bold;">Soal Lanjutan ➡️</button>

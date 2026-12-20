@@ -41,3 +41,124 @@ export function setCachedDailyLesson(skill, payload, dateKey = getJakartaDateKey
   const key = buildKey(skill, dateKey, variant);
   dailyLessonStore.set(key, payload);
 }
+
+function hashSeed(str) {
+  let h = 2166136261 >>> 0;
+  const s = String(str || 'inggrisku');
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
+function createRng(seedStr) {
+  let a = hashSeed(seedStr) || 1;
+  return function next() {
+    a |= 0;
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function deterministicShuffle(arr, rng) {
+  const out = [...arr];
+  for (let i = out.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1));
+    [out[i], out[j]] = [out[j], out[i]];
+  }
+  return out;
+}
+
+function buildBalancedSlots(count, optionCount, rng) {
+  if (optionCount <= 1) return Array(count).fill(0);
+  const slots = [];
+  let offset = Math.floor(rng() * optionCount);
+  while (slots.length < count) {
+    const batch = deterministicShuffle(
+      Array.from({ length: optionCount }, (_, i) => (i + offset) % optionCount),
+      rng
+    );
+    // Avoid placing the exact same letter consecutively across batch boundaries when possible
+    if (slots.length > 0 && batch.length > 1 && batch[0] === slots[slots.length - 1]) {
+      [batch[0], batch[1]] = [batch[1], batch[0]];
+    }
+    slots.push(...batch);
+    offset = (offset + 1) % optionCount;
+  }
+  return slots.slice(0, count);
+}
+
+/**
+ * Deterministically balances quiz items ({ options: string[], answer: string })
+ * so correct answers are evenly spread across A, B, C, and D (never all B or all A),
+ * while remaining identical across all devices for the same seedKey (e.g. Jakarta date).
+ */
+export function balanceQuizItems(items, seedKey = getJakartaDateKey()) {
+  if (!Array.isArray(items) || items.length === 0) return items;
+  const rng = createRng(`quiz:${seedKey}`);
+  const firstLen = Array.isArray(items[0]?.options) ? items[0].options.length : 4;
+  const targetSlots = buildBalancedSlots(items.length, Math.max(2, firstLen), rng);
+
+  return items.map((item, idx) => {
+    if (!item || !Array.isArray(item.options) || item.options.length < 2) return item;
+    const opts = item.options.map((o) => String(o ?? ''));
+    const rawAnswer = String(item.answer ?? '');
+    let correctIdx = opts.findIndex((o) => o === rawAnswer);
+    if (correctIdx === -1) {
+      const normalized = rawAnswer.trim().toLowerCase();
+      correctIdx = opts.findIndex((o) => o.trim().toLowerCase() === normalized);
+    }
+    if (correctIdx === -1) return item;
+
+    const correctText = opts[correctIdx];
+    const distractors = deterministicShuffle(
+      opts.filter((_, i) => i !== correctIdx),
+      rng
+    );
+    const targetPos = targetSlots[idx] % opts.length;
+    const reordered = [...distractors];
+    reordered.splice(targetPos, 0, correctText);
+
+    return {
+      ...item,
+      options: reordered,
+      answer: correctText
+    };
+  });
+}
+
+/**
+ * Deterministically balances Telegram quiz items ({ options: string[], answerIndex: number })
+ * across A, B, C, and D.
+ */
+export function balanceAnswerIndexQuiz(items, seedKey = getJakartaDateKey()) {
+  if (!Array.isArray(items) || items.length === 0) return items;
+  const rng = createRng(`tgquiz:${seedKey}`);
+  const firstLen = Array.isArray(items[0]?.options) ? items[0].options.length : 4;
+  const targetSlots = buildBalancedSlots(items.length, Math.max(2, firstLen), rng);
+
+  return items.map((item, idx) => {
+    if (!item || !Array.isArray(item.options) || item.options.length < 2) return item;
+    const opts = item.options.map((o) => String(o ?? ''));
+    const origIdx = Number(item.answerIndex);
+    if (!Number.isInteger(origIdx) || origIdx < 0 || origIdx >= opts.length) return item;
+
+    const correctText = opts[origIdx];
+    const distractors = deterministicShuffle(
+      opts.filter((_, i) => i !== origIdx),
+      rng
+    );
+    const targetPos = targetSlots[idx] % opts.length;
+    const reordered = [...distractors];
+    reordered.splice(targetPos, 0, correctText);
+
+    return {
+      ...item,
+      options: reordered,
+      answerIndex: targetPos
+    };
+  });
+}

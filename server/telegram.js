@@ -9,7 +9,8 @@ import {
 import {
   getJakartaDateKey,
   getCachedDailyLesson,
-  setCachedDailyLesson
+  setCachedDailyLesson,
+  balanceAnswerIndexQuiz
 } from './dailyLessonLock.js';
 
 // In-memory store for Telegram pairing, active quizzes, synced progress, and event ledger
@@ -660,8 +661,10 @@ export async function dispatchTelegramAction(chatId, linkCode, action, payload =
   }
 
   if (action === 'vocab') {
+    const todayKey = getJakartaDateKey();
     const pack = await generateVocabPack();
-    setCachedDailyLesson('tg_vocab', pack, getJakartaDateKey());
+    pack.questions = balanceAnswerIndexQuiz(pack.questions || [], `${todayKey}:tg_vocab`);
+    setCachedDailyLesson('tg_vocab', pack, todayKey);
     const wordLines = pack.words.map((w, i) => `${i + 1}. ${w.word} — ${w.meaning}\n   Contoh: "${w.example}"`).join('\n');
     await sendMessage(targetChatId, `📚 Daily Vocab Hari Ini (Materi Tetap 1 Hari)\n\n${wordLines}\n\nSekarang jawab kuis singkat di bawah agar tugas Vocab di Web otomatis terpenuhi! ✅`);
     activeQuizByChatId.set(targetChatId, {
@@ -677,8 +680,10 @@ export async function dispatchTelegramAction(chatId, linkCode, action, payload =
   }
 
   if (action === 'reading') {
+    const todayKey = getJakartaDateKey();
     const pack = await generateReadingPack();
-    setCachedDailyLesson('tg_reading', pack, getJakartaDateKey());
+    pack.questions = balanceAnswerIndexQuiz(pack.questions || [], `${todayKey}:tg_reading`);
+    setCachedDailyLesson('tg_reading', pack, todayKey);
     await sendMessage(targetChatId, `📖 Mini Reading: ${pack.title} (Materi Tetap 1 Hari)\n\n${pack.passage}\n\nJawab pertanyaan berikut untuk menandai tugas Reading selesai di Web! ✅`);
     activeQuizByChatId.set(targetChatId, {
       skill: 'reading',
@@ -693,8 +698,10 @@ export async function dispatchTelegramAction(chatId, linkCode, action, payload =
   }
 
   if (action === 'grammar') {
+    const todayKey = getJakartaDateKey();
     const pack = await generateGrammarPack();
-    setCachedDailyLesson('tg_grammar', pack, getJakartaDateKey());
+    pack.questions = balanceAnswerIndexQuiz(pack.questions || [], `${todayKey}:tg_grammar`);
+    setCachedDailyLesson('tg_grammar', pack, todayKey);
     const examples = (pack.examples || []).map((e) => `• "${e}"`).join('\n');
     await sendMessage(targetChatId, `⚙️ Grammar Hari Ini: ${pack.topic} (Materi Tetap 1 Hari)\n\n${pack.explanation}\n\nRumus: ${pack.formula}\n${examples}\n\nJawab kuis singkat berikut agar tugas Grammar di Web terpenuhi! ✅`);
     activeQuizByChatId.set(targetChatId, {
@@ -710,8 +717,10 @@ export async function dispatchTelegramAction(chatId, linkCode, action, payload =
   }
 
   if (action === 'listening') {
+    const todayKey = getJakartaDateKey();
     const pack = await generateListeningPack();
-    setCachedDailyLesson('tg_listening', pack, getJakartaDateKey());
+    pack.questions = balanceAnswerIndexQuiz(pack.questions || [], `${todayKey}:tg_listening`);
+    setCachedDailyLesson('tg_listening', pack, todayKey);
     await sendMessage(targetChatId, `🎧 Mini Listening Practice (Materi Tetap 1 Hari)\n\nBaca/simak dialog singkat berikut:\n"${pack.transcript}"\n\nJawab kuis di bawah agar tugas Listening di Web ikut tercatat! ✅`);
     activeQuizByChatId.set(targetChatId, {
       skill: 'listening',

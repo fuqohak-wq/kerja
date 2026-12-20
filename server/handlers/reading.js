@@ -1,3 +1,5 @@
+import { getJakartaDateKey, balanceQuizItems } from '../dailyLessonLock.js';
+
 export default async function handler(req, res) {
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
@@ -96,7 +98,9 @@ Respond strictly in JSON format matching this schema:
                 }
 
                 const parsedData = JSON.parse(rawText);
-                return res.status(200).json(parsedData);
+                const todayKey = getJakartaDateKey();
+                const [balanced] = balanceQuizItems([parsedData], `${todayKey}:reading`);
+                return res.status(200).json(balanced || parsedData);
 
             } catch (err) {
                 lastError = err.message;
@@ -133,6 +137,8 @@ Respond strictly in JSON format matching this schema:
         }
     ];
 
+    const todayKey = getJakartaDateKey();
     const randomArticle = fallbackArticles[Math.floor(Math.random() * fallbackArticles.length)];
-    return res.status(200).json(randomArticle);
+    const [balancedFallback] = balanceQuizItems([randomArticle], `${todayKey}:reading`);
+    return res.status(200).json(balancedFallback || randomArticle);
 }

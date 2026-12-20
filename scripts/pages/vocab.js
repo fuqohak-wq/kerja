@@ -1,4 +1,4 @@
-import { getTodayKey, loadDailyLesson, saveDailyLesson } from '../services/progressStore.js';
+import { getTodayKey, loadDailyLesson, saveDailyLesson, balanceQuizOptions } from '../services/progressStore.js';
 
 export function renderVocab(container) {
     container.innerHTML = `
@@ -94,7 +94,7 @@ async function loadVocabBatch(vocabContent) {
     }
 
     const displayWords = localBatch.words;
-    const displayQuizzes = localBatch.quizzes || [];
+    const displayQuizzes = balanceQuizOptions(localBatch.quizzes || [], `${today}:vocab`);
 
     let html = `<div style="text-align:left; margin-bottom:20px;">`;
     html += `<div style="background:#e8f0fe; color:#185abc; font-size:0.8rem; font-weight:600; padding:6px 12px; border-radius:8px; margin-bottom:12px;">🔒 Materi hari ini (${today}) terkunci agar sama di semua perangkat &amp; Telegram.</div>`;
@@ -145,7 +145,7 @@ function renderQuizSystem(quizzes, scoreKey, container) {
                 <p style="margin:0 0 15px 0; font-weight:bold; font-size:1.05rem; color:#202124; line-height:1.5;">${q.question}</p>
                 
                 <div style="display:flex; flex-direction:column; gap:8px;">
-                    ${q.options.map(o => `<button class="opt-btn" data-val="${o.replace(/"/g, '&quot;')}" style="text-align:left; padding:11px 14px; background:#fff; border:1px solid #ccc; border-radius:8px; cursor:pointer; font-size:0.95rem; font-weight:500;">${o}</button>`).join('')}
+                    ${q.options.map((o, oIdx) => `<button class="opt-btn" data-val="${o.replace(/"/g, '&quot;')}" style="text-align:left; padding:11px 14px; background:#fff; border:1px solid #ccc; border-radius:8px; cursor:pointer; font-size:0.95rem; font-weight:500;"><strong style="color:#1a73e8; margin-right:6px;">${String.fromCharCode(65 + oIdx)}.</strong>${o}</button>`).join('')}
                 </div>
                 
                 <div id="expl-box" style="margin-top:12px;"></div>
