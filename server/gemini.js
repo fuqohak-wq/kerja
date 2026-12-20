@@ -3,7 +3,15 @@ import { GoogleGenAI } from '@google/genai';
 // Cache the last working key so we don't repeatedly hit a failing/placeholder key first
 let preferredKeyValue = '';
 const badKeyCooldownUntil = new Map();
-const COOLDOWN_MS = 10 * 60 * 1000;
+const COOLDOWN_MS = 30 * 60 * 1000;
+
+function formatGeminiError(err) {
+  const raw = String(err?.message || err || 'Unknown Gemini error');
+  if (err?.status === 400 || /\b400\b/.test(raw)) {
+    if (raw.includes('httpMeta')) return 'HTTP 400 (request or key rejected by Gemini API)';
+  }
+  return raw.slice(0, 140);
+}
 
 export function getGeminiKeys() {
   const candidates = [
@@ -34,7 +42,7 @@ export function getGeminiKeys() {
     }
   }
 
-  return [...active, ...cooled];
+  return active.length > 0 ? [...active, ...cooled] : cooled;
 }
 
 export function createGeminiClient(apiKey, apiVersion) {
@@ -105,29 +113,36 @@ export async function generateTextWithGemini({
   jsonSchema = null,
   expectJson = false,
   thinkingLevel = 'low',
-  timeoutMs = 15000
+  timeoutMs = 15000,
+  totalTimeoutMs = 0
 }) {
   const keys = getGeminiKeys();
   if (keys.length === 0) {
     throw new Error('GEMINI_API_KEY belum tersedia di environment server.');
   }
 
+  const deadline = Date.now() + (totalTimeoutMs > 0 ? totalTimeoutMs : Math.max(timeoutMs, 14000));
   let lastError = null;
 
   for (const key of keys) {
+    const remaining = deadline - Date.now();
+    if (remaining < 1500) break;
+
+    const perAttemptTimeout = Math.min(timeoutMs, remaining);
     // Ordered retry attempts for compatibility:
     // 1. Default API version with requested thinkingLevel
-    // 2. Default API version without generation_config (if 400)
-    // 3. v1beta API version without generation_config (if 400)
+    // 2. v1beta API version without generation_config (if 400)
     const attempts = [
       { apiVersion: undefined, tl: thinkingLevel },
-      ...(thinkingLevel ? [{ apiVersion: undefined, tl: '' }] : []),
       { apiVersion: 'v1beta', tl: '' }
     ];
 
     let keySucceeded = false;
 
     for (let i = 0; i < attempts.length; i++) {
+      const attemptRemaining = deadline - Date.now();
+      if (attemptRemaining < 1500) break;
+
       const { apiVersion, tl } = attempts[i];
       try {
         const text = await runSingleAttempt({
@@ -139,7 +154,7 @@ export async function generateTextWithGemini({
           jsonSchema,
           expectJson,
           thinkingLevel: tl,
-          timeoutMs
+          timeoutMs: Math.min(perAttemptTimeout, attemptRemaining)
         });
         preferredKeyValue = key;
         badKeyCooldownUntil.delete(key);
@@ -159,7 +174,9 @@ export async function generateTextWithGemini({
     }
   }
 
-  throw lastError || new Error('Gagal menghubungi Gemini.');
+  const cleanErr = new Error(formatGeminiError(lastError));
+  cleanErr.status = lastError?.status;
+  throw cleanErr;
 }
 
 export function extractJsonFromText(rawText) {

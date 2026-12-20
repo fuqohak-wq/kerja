@@ -8,6 +8,7 @@ import {
 } from 'https://www.gstatic.com/firebasejs/11.4.0/firebase-auth.js';
 import {
   getFirestore,
+  initializeFirestore,
   doc,
   getDoc,
   getDocFromServer,
@@ -67,8 +68,9 @@ async function testConnection(db) {
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
   } catch (error) {
+    // permission-denied proves backend is reachable; offline means network/iframe delay
     if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Please check your Firebase configuration.');
+      console.info('Firestore sedang dalam mode offline sementara; akan otomatis tersinkron saat koneksi stabil.');
     }
   }
 }
@@ -81,9 +83,21 @@ export async function initFirebase() {
     if (!res.ok) throw new Error('Gagal memuat konfigurasi Firebase.');
     const cfg = await res.json();
 
+    if (!cfg?.projectId || !cfg?.apiKey) {
+      throw new Error('Konfigurasi Firebase tidak lengkap.');
+    }
+
     appInstance = getApps().length ? getApp() : initializeApp(cfg);
-    // CRITICAL: Pass explicit firestoreDatabaseId (never rely on '(default)')
-    dbInstance = getFirestore(appInstance, cfg.firestoreDatabaseId);
+    // Auto-detect long polling avoids 10s WebChannel timeouts in preview iframes / mobile proxies.
+    try {
+      dbInstance = initializeFirestore(
+        appInstance,
+        { experimentalAutoDetectLongPolling: true },
+        cfg.firestoreDatabaseId
+      );
+    } catch {
+      dbInstance = getFirestore(appInstance, cfg.firestoreDatabaseId);
+    }
     authInstance = getAuth(appInstance);
     googleProvider = new GoogleAuthProvider();
 

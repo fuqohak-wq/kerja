@@ -11,6 +11,8 @@ export const FALLBACK_QUOTES = [
 ];
 
 const dailyQuoteCache = new Map();
+const AI_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+const FALLBACK_CACHE_TTL_MS = 10 * 60 * 1000;
 
 export function pickFallbackQuote(dateKey = '') {
   const seed = String(dateKey || new Date().toISOString().slice(0, 10))
@@ -31,7 +33,10 @@ export async function getDailyMotivation({ level = 'B1', refresh = false } = {})
   const cacheKey = `${today}:${cleanLevel}`;
 
   if (!refresh && dailyQuoteCache.has(cacheKey)) {
-    return dailyQuoteCache.get(cacheKey);
+    const entry = dailyQuoteCache.get(cacheKey);
+    if (entry.expiresAt > Date.now()) {
+      return entry.value;
+    }
   }
 
   try {
@@ -45,24 +50,29 @@ export async function getDailyMotivation({ level = 'B1', refresh = false } = {})
       input: prompt,
       model: 'gemini-helium',
       thinkingLevel: 'minimal',
-      timeoutMs: 12000
+      timeoutMs: 9000,
+      totalTimeoutMs: 10000
     });
 
     const cleaned = text.replace(/[*_`#]/g, '').trim();
     if (cleaned.length >= 15) {
       const result = { date: today, quote: cleaned.slice(0, 400), source: 'ai' };
-      dailyQuoteCache.set(cacheKey, result);
+      dailyQuoteCache.set(cacheKey, { value: result, expiresAt: Date.now() + AI_CACHE_TTL_MS });
       return result;
     }
   } catch (err) {
-    const shortMsg = String(err?.message || err).slice(0, 120);
-    console.info('[Motivation] Fallback active:', shortMsg);
+    // Gracefully fall back without noisy raw metadata dumps
+    console.info('[Motivation] Using curated daily quote:', String(err?.message || err).slice(0, 100));
   }
 
   const fallbackQuote = refresh
     ? FALLBACK_QUOTES[Math.floor(Math.random() * FALLBACK_QUOTES.length)]
     : pickFallbackQuote(today);
-  return { date: today, quote: fallbackQuote, source: 'fallback' };
+  const result = { date: today, quote: fallbackQuote, source: 'fallback' };
+  if (!refresh) {
+    dailyQuoteCache.set(cacheKey, { value: result, expiresAt: Date.now() + FALLBACK_CACHE_TTL_MS });
+  }
+  return result;
 }
 
 export default async function handler(req, res) {
