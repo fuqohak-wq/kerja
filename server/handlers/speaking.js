@@ -1,4 +1,4 @@
-import { generateTextWithGemini, extractJsonFromText } from '../gemini.js';
+import { generateTextWithGemini, extractJsonFromText, transcribeAudioWithGemini } from '../gemini.js';
 
 const ROLEPLAY_PROFILES = {
   'Guru Bahasa Inggris': {
@@ -284,9 +284,34 @@ export default async function handler(req, res) {
   }
 
   // ==========================================
-  // 2. DIALOG INTERAKTIF ANTI-ERROR
+  // 2. DIALOG INTERAKTIF ANTI-ERROR (+ AUDIO RECORD FALLBACK FOR HUAWEI / NON-GMS)
   // ==========================================
-  const currentMessage = String(message || '').trim().slice(0, 1000);
+  let currentMessage = String(message || '').trim().slice(0, 1000);
+  let transcribedFromAudio = '';
+  const { audioBase64, audioMimeType } = req.body || {};
+
+  if (!currentMessage && audioBase64 && typeof audioBase64 === 'string') {
+    const cleanB64 = audioBase64.replace(/^data:[^;]+;base64,/, '').trim();
+    if (cleanB64.length > 100 && cleanB64.length < 1_800_000) {
+      try {
+        const mime = String(audioMimeType || 'audio/webm').split(';')[0].trim() || 'audio/webm';
+        transcribedFromAudio = (await transcribeAudioWithGemini({
+          base64Audio: cleanB64,
+          mimeType: mime,
+          timeoutMs: 6500
+        })).trim();
+        currentMessage = transcribedFromAudio.slice(0, 1000);
+      } catch (err) {
+        console.warn('[Speaking Audio Transcribe Fallback]:', err?.message || err);
+        return res.status(200).json({
+          transcript: '',
+          reply: 'Sorry, I could not hear that clip clearly. Please try recording again a little closer to the microphone!',
+          fallback: true
+        });
+      }
+    }
+  }
+
   if (!currentMessage) {
     return res.status(200).json({
       reply: profile.openers[0],
@@ -335,7 +360,12 @@ Rules:
         .trim();
 
       if (cleanedReply) {
-        return res.status(200).json({ reply: cleanedReply, fallback: false, model: cfg.model });
+        return res.status(200).json({
+          reply: cleanedReply,
+          transcript: transcribedFromAudio || undefined,
+          fallback: false,
+          model: cfg.model
+        });
       }
     } catch (err) {
       console.warn(`[Speaking Chat Retry] (${cleanRoleplay} / ${cfg.model}):`, err?.message || err);
@@ -349,6 +379,7 @@ Rules:
     : buildSmartFallback(cleanRoleplay, currentMessage, history, idx);
   return res.status(200).json({
     reply: fallbackReply,
+    transcript: transcribedFromAudio || undefined,
     fallback: true
   });
 }

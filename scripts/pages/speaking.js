@@ -91,12 +91,13 @@ export function renderSpeaking(container) {
 
         <div style="display:flex; flex-direction:column; gap:10px; align-items:center;">
           <div style="display:flex; gap:8px; flex-wrap:wrap; justify-content:center;">
-            <button id="btn-toggle-mic" type="button" style="background:#e8f0fe; color:#185abc; border:1px solid #b4cffc; padding:9px 16px; border-radius:30px; font-weight:600; cursor:pointer; font-size:0.85rem;">🎙️ Aktifkan Mic</button>
-            <button id="btn-repeat-ai" type="button" style="background:#f1f3f4; color:#3c4043; border:1px solid #dadce0; padding:9px 16px; border-radius:30px; font-weight:600; cursor:pointer; font-size:0.85rem;">🔁 Ulangi</button>
-            <button id="btn-pocket-mode" type="button" style="background:#202124; color:#fff; border:1px solid #202124; padding:9px 16px; border-radius:30px; font-weight:600; cursor:pointer; font-size:0.85rem;">🕶️ Mode Saku</button>
-            <button id="btn-tg-voice-active" type="button" style="background:#e8f4fd; color:#01579b; border:1px solid #81d4fa; padding:9px 16px; border-radius:30px; font-weight:600; cursor:pointer; font-size:0.85rem;">✈️ Pindah ke TG</button>
+            <button id="btn-toggle-mic" type="button" style="background:#e8f0fe; color:#185abc; border:1px solid #b4cffc; padding:9px 14px; border-radius:30px; font-weight:600; cursor:pointer; font-size:0.84rem;">🎙️ Aktifkan Mic</button>
+            <button id="btn-record-clip" type="button" style="background:#fff3e0; color:#b45309; border:1px solid #fcd34d; padding:9px 14px; border-radius:30px; font-weight:700; cursor:pointer; font-size:0.84rem;">⏺️ Rekam &amp; Kirim</button>
+            <button id="btn-repeat-ai" type="button" style="background:#f1f3f4; color:#3c4043; border:1px solid #dadce0; padding:9px 14px; border-radius:30px; font-weight:600; cursor:pointer; font-size:0.84rem;">🔁 Ulangi</button>
+            <button id="btn-pocket-mode" type="button" style="background:#202124; color:#fff; border:1px solid #202124; padding:9px 14px; border-radius:30px; font-weight:600; cursor:pointer; font-size:0.84rem;">🕶️ Mode Saku</button>
+            <button id="btn-tg-voice-active" type="button" style="background:#e8f4fd; color:#01579b; border:1px solid #81d4fa; padding:9px 14px; border-radius:30px; font-weight:600; cursor:pointer; font-size:0.84rem;">✈️ Pindah ke TG</button>
           </div>
-          <p style="font-size:0.74rem; color:#5f6368; margin:0;">Tanpa lihat layar: ucapkan <em>"repeat that"</em> untuk mengulang AI, atau <em>"end call"</em> untuk mengakhiri. Bunyi <em>beep</em> ganda menandakan giliranmu bicara.</p>
+          <p id="mic-compat-hint" style="font-size:0.74rem; color:#5f6368; margin:0;">Di tablet Huawei / browser tanpa layanan Google, gunakan tombol <strong>⏺️ Rekam &amp; Kirim</strong> (tekan untuk rekam, tekan lagi untuk kirim). Timer &amp; poin mulai berjalan setelah interaksi pertama Anda.</p>
           <button id="btn-end-call" type="button" style="background:#ea4335; color:white; border:none; padding:12px 26px; border-radius:30px; font-weight:bold; cursor:pointer; font-size:0.95rem; width:100%; max-width:340px;">🛑 Akhiri &amp; Simpan Rapor</button>
         </div>
       </div>
@@ -120,6 +121,8 @@ export function renderSpeaking(container) {
   const startBtn = container.querySelector('#btn-start-call');
   const endBtn = container.querySelector('#btn-end-call');
   const toggleMicBtn = container.querySelector('#btn-toggle-mic');
+  const recordClipBtn = container.querySelector('#btn-record-clip');
+  const micCompatHint = container.querySelector('#mic-compat-hint');
   const repeatBtn = container.querySelector('#btn-repeat-ai');
   const pocketBtn = container.querySelector('#btn-pocket-mode');
   const pocketOverlay = container.querySelector('#pocket-overlay');
@@ -163,6 +166,12 @@ export function renderSpeaking(container) {
   let sessionSeconds = 0;
   let lastFlushedSecond = 0;
   let userTurnCount = 0;
+  let timerStarted = false;
+  let speechServiceBlocked = false;
+  let mediaRecorder = null;
+  let mediaStream = null;
+  let recordedChunks = [];
+  let isRecordingClip = false;
   let baseAccumulatedSeconds = initSpk.seconds;
   let targetMinutes = initSpk.targetMinutes;
   const SILENCE_DELAY = 1100;
@@ -451,7 +460,7 @@ export function renderSpeaking(container) {
     rec.onend = () => {
       isListening = false;
       toggleMicBtn.textContent = '🎙️ Aktifkan Mic';
-      if (isCallActive && !isAISpeaking && !isRequestInFlight) {
+      if (isCallActive && !isAISpeaking && !isRequestInFlight && !speechServiceBlocked && !isRecordingClip) {
         setTimeout(startListeningSafely, 300);
       }
     };
@@ -481,9 +490,19 @@ export function renderSpeaking(container) {
       console.warn('Speech Recognition warning:', e.error);
       isListening = false;
       toggleMicBtn.textContent = '🎙️ Aktifkan Mic';
-      if (e.error === 'not-allowed' || e.error === 'service-not-allowed') {
-        statusTxt.textContent = 'ℹ️ Izin mic ditolak. Anda tetap bisa mengetik jawaban di kotak bawah!';
-      } else if (isCallActive && !isAISpeaking && !isRequestInFlight && e.error !== 'no-speech' && e.error !== 'aborted') {
+      if (e.error === 'not-allowed' || e.error === 'service-not-allowed' || e.error === 'network') {
+        speechServiceBlocked = true;
+        const msg = e.error === 'network'
+          ? '⚠️ Layanan suara Google tidak tersedia di browser ini (umum di tablet Huawei tanpa GMS). Klik tombol "⏺️ Rekam & Kirim" atau ketik di bawah!'
+          : e.error === 'service-not-allowed'
+            ? '⚠️ Pengenalan suara otomatis diblokir browser. Gunakan tombol "⏺️ Rekam & Kirim" atau ketik balasan!'
+            : 'ℹ️ Izin mic ditolak browser. Izinkan mikrofon di pengaturan browser, atau ketik balasan di bawah.';
+        statusTxt.textContent = msg;
+        if (micCompatHint) {
+          micCompatHint.style.color = '#b45309';
+          micCompatHint.innerHTML = msg;
+        }
+      } else if (isCallActive && !isAISpeaking && !isRequestInFlight && !speechServiceBlocked && !isRecordingClip && e.error !== 'no-speech' && e.error !== 'aborted') {
         setTimeout(startListeningSafely, 500);
       }
     };
@@ -494,7 +513,7 @@ export function renderSpeaking(container) {
   recognition = initRecognition();
 
   function startListeningSafely() {
-    if (!isCallActive || isAISpeaking || isRequestInFlight || !recognition || isListening) return;
+    if (!isCallActive || isAISpeaking || isRequestInFlight || !recognition || isListening || speechServiceBlocked || isRecordingClip) return;
     try {
       recognition.start();
     } catch {}
@@ -504,6 +523,29 @@ export function renderSpeaking(container) {
     if (!recognition) return;
     try { recognition.stop(); } catch {}
     isListening = false;
+  }
+
+  function stopMediaRecordingSafely(forceRelease = true) {
+    if (mediaRecorder && mediaRecorder.state !== 'inactive') {
+      try { mediaRecorder.stop(); } catch {}
+    }
+    if (forceRelease && mediaStream) {
+      try { mediaStream.getTracks().forEach((t) => t.stop()); } catch {}
+      mediaStream = null;
+    }
+    isRecordingClip = false;
+    if (recordClipBtn) {
+      recordClipBtn.textContent = '⏺️ Rekam & Kirim';
+      recordClipBtn.style.background = '#fff3e0';
+      recordClipBtn.style.color = '#b45309';
+    }
+  }
+
+  function ensureTimerStarted() {
+    if (!timerStarted && isCallActive) {
+      timerStarted = true;
+      startTimer();
+    }
   }
 
   function submitUserSpeech(text) {
@@ -528,10 +570,134 @@ export function renderSpeaking(container) {
     stopListeningSafely();
     playChime('sent');
     updatePocketVisual('AI sedang berpikir...', '#1e3a5f');
+    ensureTimerStarted();
     userTurnCount++;
     turnsTxt.textContent = `💬 Interaksi: ${userTurnCount} kali`;
     appendTranscript('user', cleaned);
     getAIResponse(cleaned, false);
+  }
+
+  async function sendRecordedAudioClip(blob) {
+    if (!isCallActive || isRequestInFlight || !blob || blob.size < 400) {
+      statusTxt.textContent = 'ℹ️ Rekaman terlalu singkat. Coba tekan rekam lalu bicara minimal 1–2 detik.';
+      return;
+    }
+
+    isRequestInFlight = true;
+    isAISpeaking = true;
+    clearWatchdog();
+    statusTxt.textContent = '⏳ Memproses suara Anda (Mode Huawei/Tablet)...';
+
+    let transcript = '';
+    let aiReply = '';
+    try {
+      const base64Audio = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onloadend = () => resolve(String(reader.result || ''));
+        reader.onerror = () => reject(new Error('Gagal membaca rekaman'));
+        reader.readAsDataURL(blob);
+      });
+
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 9500);
+      const res = await fetch('/api/speaking', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          audioBase64: base64Audio,
+          audioMimeType: blob.type || 'audio/webm',
+          history: chatHistory.slice(-8),
+          roleplay: currentRole,
+          level: getSnapshot().profile.level || 'B1',
+          isFinalReport: false,
+          turnIndex: userTurnCount + 1
+        }),
+        signal: controller.signal
+      });
+      clearTimeout(timeoutId);
+
+      if (res.ok) {
+        const data = await res.json().catch(() => ({}));
+        transcript = String(data.transcript || '').trim();
+        aiReply = String(data.reply || '').trim();
+      }
+    } catch (err) {
+      console.warn('Audio clip send warning:', err?.message || err);
+    }
+
+    isRequestInFlight = false;
+    if (!isCallActive) return;
+
+    if (transcript) {
+      ensureTimerStarted();
+      userTurnCount++;
+      turnsTxt.textContent = `💬 Interaksi: ${userTurnCount} kali`;
+      chatHistory.push({ role: 'user', text: transcript });
+      appendTranscript('user', transcript);
+    }
+
+    if (!aiReply) {
+      aiReply = 'Maaf, audio belum terbaca jelas. Coba rekam ulang sedikit lebih dekat ke mic atau ketik di kotak bawah!';
+    }
+    chatHistory.push({ role: 'model', text: aiReply });
+    lastAiReply = aiReply;
+    appendTranscript('model', aiReply);
+    statusTxt.textContent = `"${aiReply}"`;
+    speakTextWithWatchdog(aiReply);
+  }
+
+  if (recordClipBtn) {
+    recordClipBtn.onclick = async () => {
+      if (!isCallActive || isRequestInFlight) return;
+
+      if (isRecordingClip && mediaRecorder && mediaRecorder.state === 'recording') {
+        stopMediaRecordingSafely(false);
+        return;
+      }
+
+      if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+        statusTxt.textContent = 'ℹ️ Browser tidak mendukung perekam suara. Gunakan kotak ketik di bawah atau Voice Note Telegram.';
+        return;
+      }
+
+      stopListeningSafely();
+      clearWatchdog();
+      if ('speechSynthesis' in window) {
+        try { window.speechSynthesis.cancel(); } catch {}
+      }
+
+      try {
+        mediaStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        recordedChunks = [];
+        const preferredTypes = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg'];
+        const chosenType = preferredTypes.find((t) => MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(t)) || '';
+        mediaRecorder = chosenType ? new MediaRecorder(mediaStream, { mimeType: chosenType }) : new MediaRecorder(mediaStream);
+
+        mediaRecorder.ondataavailable = (e) => {
+          if (e.data && e.data.size > 0) recordedChunks.push(e.data);
+        };
+        mediaRecorder.onstop = () => {
+          const blob = new Blob(recordedChunks, { type: mediaRecorder?.mimeType || 'audio/webm' });
+          if (mediaStream) {
+            try { mediaStream.getTracks().forEach((t) => t.stop()); } catch {}
+            mediaStream = null;
+          }
+          recordedChunks = [];
+          sendRecordedAudioClip(blob);
+        };
+
+        mediaRecorder.start();
+        isRecordingClip = true;
+        isAISpeaking = false;
+        recordClipBtn.textContent = '⏹️ Stop & Kirim';
+        recordClipBtn.style.background = '#fee2e2';
+        recordClipBtn.style.color = '#b91c1c';
+        statusTxt.textContent = '🔴 Merekam suara... Bicara Bahasa Inggris lalu klik "⏹️ Stop & Kirim".';
+      } catch (err) {
+        console.warn('MediaRecorder error:', err?.message || err);
+        statusTxt.textContent = 'ℹ️ Izin mikrofon ditolak/gagal dibuka. Periksa izin mic browser Anda atau gunakan kotak ketik di bawah.';
+      }
+    };
   }
 
   manualForm.addEventListener('submit', (e) => {
@@ -544,12 +710,14 @@ export function renderSpeaking(container) {
 
   toggleMicBtn.onclick = () => {
     if (!recognition) {
-      statusTxt.textContent = 'ℹ️ Browser ini tidak mendukung pengenalan suara. Gunakan kotak ketik di bawah.';
+      speechServiceBlocked = true;
+      statusTxt.textContent = '⚠️ Mic otomatis tidak didukung di browser tablet ini. Klik "⏺️ Rekam & Kirim" atau ketik di bawah!';
       return;
     }
     if (isListening) {
       stopListeningSafely();
     } else {
+      speechServiceBlocked = false;
       isAISpeaking = false;
       clearWatchdog();
       if ('speechSynthesis' in window) window.speechSynthesis.cancel();
@@ -753,6 +921,8 @@ export function renderSpeaking(container) {
   startBtn.onclick = async () => {
     chatHistory = [];
     userTurnCount = 0;
+    timerStarted = false;
+    speechServiceBlocked = !recognition;
     lastAiReply = '';
     pendingBuffer = '';
     transcriptBox.innerHTML = '';
@@ -761,6 +931,7 @@ export function renderSpeaking(container) {
 
     roleLabel.textContent = `Terhubung dengan: ${currentRole}`;
     turnsTxt.textContent = '💬 Interaksi: 0 kali';
+    timerTxt.textContent = '⏱️ Sesi Ini: 00:00 (mulai saat Anda bicara/kirim)';
     setupDiv.style.display = 'none';
     reportDiv.style.display = 'none';
     activeDiv.style.display = 'block';
@@ -769,7 +940,11 @@ export function renderSpeaking(container) {
     startAudioKeepAlive();
     setupMediaSession();
     acquireWakeLock().catch(() => {});
-    startTimer();
+
+    if (!recognition && micCompatHint) {
+      micCompatHint.style.color = '#b45309';
+      micCompatHint.innerHTML = '⚠️ Browser tablet ini tidak mendukung mic otomatis Google. Gunakan tombol <strong>⏺️ Rekam &amp; Kirim</strong> (lancar di Huawei), ketik di bawah, atau <strong>Pindah ke TG</strong>.';
+    }
 
     // Instant pickup (0ms latency) so the call feels natural immediately!
     const opener = INSTANT_OPENERS[currentRole] || `Hello! I am your ${currentRole}. How can we start practicing today?`;
@@ -784,6 +959,7 @@ export function renderSpeaking(container) {
     stopTimer();
     clearTimeout(silenceTimer);
     clearWatchdog();
+    stopMediaRecordingSafely();
     stopAudioKeepAlive();
     clearMediaSession();
     isCallActive = false;
@@ -899,6 +1075,7 @@ export function renderSpeaking(container) {
       stopTimer();
       clearTimeout(silenceTimer);
       clearWatchdog();
+      stopMediaRecordingSafely();
       stopListeningSafely();
       if ('speechSynthesis' in window) {
         try { window.speechSynthesis.cancel(); } catch {}
