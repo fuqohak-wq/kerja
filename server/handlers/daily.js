@@ -1,4 +1,4 @@
-import { generateTextWithGemini, extractJsonFromText } from '../server/gemini.js';
+import { generateTextWithGemini, extractJsonFromText } from '../gemini.js';
 
 export default async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Origin', '*');

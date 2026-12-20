@@ -1,5 +1,5 @@
 import crypto from 'crypto';
-import { getDailyMotivation } from '../api/motivation.js';
+import { getDailyMotivation } from './handlers/motivation.js';
 import { generateTextWithGemini, extractJsonFromText } from './gemini.js';
 
 // In-memory store for Telegram pairing, active quizzes, synced progress, and event ledger

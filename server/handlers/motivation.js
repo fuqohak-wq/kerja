@@ -1,4 +1,4 @@
-import { generateTextWithGemini } from '../server/gemini.js';
+import { generateTextWithGemini } from '../gemini.js';
 
 export const FALLBACK_QUOTES = [
   'Sedikit demi sedikit setiap hari jauh lebih kuat daripada belajar keras hanya sesekali. 5 menit hari ini adalah kemenangan besar!',

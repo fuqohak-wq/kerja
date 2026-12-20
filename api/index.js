@@ -1,0 +1,157 @@
+import dailyHandler from '../server/handlers/daily.js';
+import evaluateHandler from '../server/handlers/evaluate.js';
+import grammarHandler from '../server/handlers/grammar.js';
+import listeningHandler from '../server/handlers/listening.js';
+import motivationHandler from '../server/handlers/motivation.js';
+import readingHandler from '../server/handlers/reading.js';
+import speakingHandler from '../server/handlers/speaking.js';
+import submitScoreHandler from '../server/handlers/submit-score.js';
+import vocabHandler from '../server/handlers/vocab.js';
+import writingHandler from '../server/handlers/writing.js';
+import {
+  handleTelegramStatus,
+  handleTelegramSync,
+  handleTelegramPushProgress,
+  handleTelegramSend,
+  handleTelegramSetupWebhook,
+  handleTelegramWebhook
+} from '../server/telegram.js';
+
+const ROUTES = {
+  daily: { handler: dailyHandler },
+  evaluate: { handler: evaluateHandler },
+  grammar: { handler: grammarHandler },
+  listening: { handler: listeningHandler },
+  motivation: { handler: motivationHandler },
+  reading: { handler: readingHandler },
+  speaking: { handler: speakingHandler },
+  'submit-score': { handler: submitScoreHandler },
+  vocab: { handler: vocabHandler },
+  writing: { handler: writingHandler },
+  'telegram/status': { handler: handleTelegramStatus, methods: ['GET'] },
+  'telegram/sync': { handler: handleTelegramSync, methods: ['GET'] },
+  'telegram/push-progress': { handler: handleTelegramPushProgress, methods: ['POST'] },
+  'telegram/send': { handler: handleTelegramSend, methods: ['POST'] },
+  'telegram/setup-webhook': { handler: handleTelegramSetupWebhook, methods: ['POST'] },
+  'telegram/webhook': { handler: handleTelegramWebhook, methods: ['POST'] }
+};
+
+function enhanceResponse(res) {
+  if (typeof res.status !== 'function') {
+    res.status = (code) => {
+      res.statusCode = code;
+      return res;
+    };
+  }
+  if (typeof res.json !== 'function') {
+    res.json = (data) => {
+      if (!res.headersSent) {
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      }
+      res.end(JSON.stringify(data));
+      return res;
+    };
+  }
+  return res;
+}
+
+function normalizeRouteKey(raw) {
+  if (!raw) return '';
+  let str = Array.isArray(raw) ? raw.join('/') : String(raw);
+  try {
+    str = decodeURIComponent(str);
+  } catch {
+    // ignore malformed URI component
+  }
+  return str.replace(/^\/+/, '').replace(/\/+$/, '').replace(/^api\/+/, '');
+}
+
+function ensureQuery(req) {
+  const urlStr = req.originalUrl || req.url || '/';
+  const parsed = new URL(urlStr, 'http://localhost');
+
+  if (!req.query || typeof req.query !== 'object') {
+    req.query = Object.fromEntries(parsed.searchParams.entries());
+  }
+
+  let routeKey = '';
+  if (req.query.__path !== undefined) {
+    routeKey = normalizeRouteKey(req.query.__path);
+    delete req.query.__path;
+  } else {
+    routeKey = normalizeRouteKey(parsed.pathname);
+  }
+
+  return routeKey;
+}
+
+async function ensureBody(req) {
+  const method = (req.method || 'GET').toUpperCase();
+  if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') return;
+
+  if (req.body !== undefined) {
+    if (typeof req.body === 'string') {
+      const trimmed = req.body.trim();
+      req.body = trimmed ? JSON.parse(trimmed) : {};
+    }
+    return;
+  }
+
+  const MAX_BYTES = 2 * 1024 * 1024;
+  const chunks = [];
+  let size = 0;
+
+  await new Promise((resolve, reject) => {
+    req.on('data', (chunk) => {
+      size += chunk.length;
+      if (size > MAX_BYTES) {
+        reject(Object.assign(new Error('Payload too large'), { statusCode: 413 }));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', resolve);
+    req.on('error', reject);
+  });
+
+  if (chunks.length === 0) {
+    req.body = {};
+    return;
+  }
+
+  const raw = Buffer.concat(chunks).toString('utf8').trim();
+  req.body = raw ? JSON.parse(raw) : {};
+}
+
+export default async function handler(req, res) {
+  enhanceResponse(res);
+
+  try {
+    const routeKey = ensureQuery(req);
+    const entry = ROUTES[routeKey];
+
+    if (!entry) {
+      return res.status(404).json({ error: 'API endpoint not found.' });
+    }
+
+    const method = (req.method || 'GET').toUpperCase();
+    if (entry.methods && !entry.methods.includes(method)) {
+      return res.status(405).json({ error: 'Metode tidak diizinkan.' });
+    }
+
+    try {
+      await ensureBody(req);
+    } catch (parseErr) {
+      const status = parseErr?.statusCode || 400;
+      return res.status(status).json({ error: status === 413 ? 'Ukuran data terlalu besar.' : 'Format JSON tidak valid.' });
+    }
+
+    return await entry.handler(req, res);
+  } catch (err) {
+    console.error(`[API Error] ${req.method} ${req.originalUrl || req.url}:`, err);
+    if (!res.headersSent) {
+      return res.status(500).json({ error: err?.message || 'Internal server error' });
+    }
+  }
+}

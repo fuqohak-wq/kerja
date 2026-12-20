@@ -1,4 +1,4 @@
-import { generateTextWithGemini, extractJsonFromText } from '../server/gemini.js';
+import { generateTextWithGemini, extractJsonFromText } from '../gemini.js';
 
 const ROLEPLAY_PROFILES = {
   'Guru Bahasa Inggris': {
