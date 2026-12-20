@@ -110,7 +110,81 @@ function buildNormalizedTranscript(history, currentMessage) {
       turns.push({ role: 'Student', text: latest });
     }
   }
-  return turns.slice(-14).map((t) => `${t.role}: ${t.text}`).join('\n');
+  return turns.slice(-8).map((t) => `${t.role}: ${t.text}`).join('\n');
+}
+
+function buildSmartFallback(roleplay, userMessage, history, turnIndex) {
+  const profile = getRoleProfile(roleplay);
+  const text = String(userMessage || '').toLowerCase();
+  const prevModel = (Array.isArray(history) ? history : [])
+    .filter((h) => h?.role === 'model')
+    .slice(-1)[0]?.text || '';
+
+  const pickFresh = (candidates) => {
+    const filtered = candidates.filter((c) => c !== prevModel);
+    const pool = filtered.length > 0 ? filtered : candidates;
+    return pool[Math.abs(Number(turnIndex) || 0) % pool.length];
+  };
+
+  // Check role/domain-specific topics BEFORE generic words like "meaning" or "explain"!
+  if (/kitab|nahwu|shorof|fiqih|fikih|salaf|adab|hadith|quran|prayer|gratitude|patience|sabr|ikhlas/.test(text) || /kitab salaf|guru agama/i.test(roleplay)) {
+    if (/nahwu/.test(text)) {
+      return pickFresh([
+        'Nahwu is the study of Arabic sentence structure and word endings, which helps us understand classical texts clearly. Which part of Nahwu are you studying right now?',
+        'In simple English, Nahwu teaches how words connect in a sentence so the meaning stays accurate. Can you share one example like mubtada and khabar?'
+      ]);
+    }
+    if (/patience|sabr/.test(text)) {
+      return pickFresh([
+        'Patience is important because it keeps our heart calm during tests and helps us stay consistent in good deeds. How do you practice patience in your daily life?',
+        'With patience, we make wiser choices instead of reacting in anger. What situation usually challenges your patience the most?'
+      ]);
+    }
+    return pickFresh([
+      'MashaAllah, that is an important lesson. In simple English, how would you teach that value to a younger student?',
+      'Very thoughtful question! Classical scholars always remind us to combine sincere intention with steady practice. What part speaks to you most?'
+    ]);
+  }
+  if (/coffee|tea|latte|drink|order|cup|menu|iced|hot|sugar|milk/.test(text) || /barista/i.test(roleplay)) {
+    return pickFresh([
+      'Sure, we can make that right away! Would you like it hot or iced, and how sweet do you want it?',
+      'Great order! Would you prefer oat milk or regular milk, and can I grab your name for the cup?'
+    ]);
+  }
+  if (/price|cost|pay|cash|card|total|change|bag|bread|buy|receipt/.test(text) || /kasir/i.test(roleplay)) {
+    return pickFresh([
+      'That comes to five dollars total, and yes, cash is totally fine. Would you like a bag and a receipt today?',
+      'Of course! Would you like to add anything else, or are you ready to pay with cash or card?'
+    ]);
+  }
+  if (/tired|sleep|work|stress|rest|weekend|movie|food|dinner/.test(text) && /teman/i.test(roleplay)) {
+    return pickFresh([
+      'Sorry to hear you are tired! You should grab a warm drink, rest early, and do something relaxing tonight. What sounds best to you?',
+      'Long days can really drain your energy! Maybe take a short break and watch something light tonight. How was work overall?'
+    ]);
+  }
+  if (/vocab|word|idiom|phrase/.test(text)) {
+    return pickFresh([
+      'Great word topic! Try using the word "consistent" in a sentence today — it means doing something regularly. How can you use it in your routine?',
+      'A useful everyday phrase is "keep it up," which means continue doing great work. Which new English word do you want to practice right now?',
+      'Try learning words in short pairs like "make a decision" or "take a break." Which of those do you use most often?'
+    ]);
+  }
+  if (/grammar|tense|past|present|future|sentence|correct/.test(text)) {
+    return pickFresh([
+      'Good grammar question! Focus on matching your verb tense with the time word — like "yesterday I went" and "tomorrow I will go." Want to try one sentence?',
+      'To sound natural, keep sentences short: Subject, Verb, Object. Can you make one quick sentence about your morning?'
+    ]);
+  }
+  if (/\?|why|how|what|can you|could you|tell me|explain|opinion|think/.test(text)) {
+    return pickFresh([
+      `Good question! From my side as your ${roleplay}, the key is to stay clear, simple, and practice step by step. What do you think about that?`,
+      `I hear your question clearly! My opinion is that small daily practice builds real confidence. Would you like to try giving your own example?`,
+      `That is a smart point to ask! I agree it helps when we connect the topic to real life. How would you handle that situation yourself?`
+    ]);
+  }
+
+  return pickFresh(profile.fallbacks);
 }
 
 function buildLocalEvaluation(history) {
@@ -184,8 +258,10 @@ export default async function handler(req, res) {
           },
           required: ['overall', 'fluency', 'grammar', 'pronunciation', 'vocabulary', 'mistakes']
         },
-        thinkingLevel: 'low',
-        timeoutMs: 16000
+        thinkingLevel: 'minimal',
+        maxOutputTokens: 320,
+        timeoutMs: 7500,
+        totalTimeoutMs: 8500
       });
 
       const parsed = extractJsonFromText(raw);
@@ -226,43 +302,53 @@ export default async function handler(req, res) {
   const systemInstruction = `You are roleplaying as ${profile.persona}.
 Student CEFR level: ${cleanLevel}.
 Rules:
-1. Stay warmly in character as "${cleanRoleplay}" the entire time.
-2. Reply ONLY in natural, clear English (no Indonesian, no markdown formatting, no asterisks, no emojis).
-3. Keep each reply short and phone-call friendly: 1-2 short sentences.
-4. Always end with a simple, natural follow-up question so the conversation keeps flowing.
-5. Do not output speaker labels like "Partner:" or "Tutor:".`;
+1. Stay naturally in character as "${cleanRoleplay}" the entire time.
+2. FIRST, directly answer the student's question or react specifically to their opinion/details — NEVER give a generic filler reply.
+3. Reply ONLY in natural, clear English (no Indonesian, no markdown, no asterisks, no emojis, no speaker labels).
+4. Keep each reply fast and phone-call friendly: 1-2 short, crisp sentences (max ~35 words).
+5. End with one natural, specific follow-up question tied to what the student just said.`;
 
-  try {
-    const prompt = isOpening
-      ? `Start the phone call warmly in character as ${cleanRoleplay}. Say hello and ask a friendly opening question.`
-      : `Here is the conversation so far:\n${transcript}\n\nRespond naturally as ${cleanRoleplay} to the Student's latest line.`;
+  const modelChain = [
+    { model: 'gemini-3.5-flash-lite', thinkingLevel: '', timeoutMs: 4200, totalTimeoutMs: 4400 },
+    { model: 'gemini-helium', thinkingLevel: 'minimal', timeoutMs: 3800, totalTimeoutMs: 4000 }
+  ];
 
-    const reply = await generateTextWithGemini({
-      systemInstruction,
-      input: prompt,
-      model: 'gemini-helium',
-      thinkingLevel: 'minimal',
-      timeoutMs: 12000
-    });
+  const prompt = isOpening
+    ? `Start the phone call warmly in character as ${cleanRoleplay}. Say hello and ask a friendly opening question.`
+    : `Conversation so far:\n${transcript}\n\nReply directly to the Student's latest line as ${cleanRoleplay}.`;
 
-    const cleanedReply = reply
-      .replace(/^(Partner|Tutor|AI|Barista|Cashier|Teacher|Friend)\s*:\s*/i, '')
-      .replace(/[*_`#]/g, '')
-      .replace(/^["']|["']$/g, '')
-      .trim();
+  for (const cfg of modelChain) {
+    try {
+      const reply = await generateTextWithGemini({
+        systemInstruction,
+        input: prompt,
+        model: cfg.model,
+        thinkingLevel: cfg.thinkingLevel,
+        timeoutMs: cfg.timeoutMs,
+        totalTimeoutMs: cfg.totalTimeoutMs
+      });
 
-    if (cleanedReply) {
-      return res.status(200).json({ reply: cleanedReply, fallback: false });
+      const cleanedReply = reply
+        .replace(/^(Partner|Tutor|AI|Barista|Cashier|Teacher|Friend)\s*:\s*/i, '')
+        .replace(/[*_`#]/g, '')
+        .replace(/^["']|["']$/g, '')
+        .trim();
+
+      if (cleanedReply) {
+        return res.status(200).json({ reply: cleanedReply, fallback: false, model: cfg.model });
+      }
+    } catch (err) {
+      console.warn(`[Speaking Chat Retry] (${cleanRoleplay} / ${cfg.model}):`, err?.message || err);
     }
-  } catch (err) {
-    console.warn(`[Speaking Chat Fallback] (${cleanRoleplay}):`, err?.message || err);
   }
 
-  // Graceful anti-error fallback so phone calls NEVER crash or freeze
+  // Context-aware anti-fail fallback so phone calls NEVER freeze or repeat robotic lines
   const idx = Math.abs(Number(turnIndex) || (Array.isArray(history) ? history.length : 0));
-  const fallbackPool = isOpening ? profile.openers : profile.fallbacks;
+  const fallbackReply = isOpening
+    ? profile.openers[idx % profile.openers.length]
+    : buildSmartFallback(cleanRoleplay, currentMessage, history, idx);
   return res.status(200).json({
-    reply: fallbackPool[idx % fallbackPool.length],
+    reply: fallbackReply,
     fallback: true
   });
 }

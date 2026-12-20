@@ -65,6 +65,7 @@ async function runSingleAttempt({
   jsonSchema,
   expectJson,
   thinkingLevel,
+  maxOutputTokens,
   timeoutMs
 }) {
   const ai = createGeminiClient(key, apiVersion);
@@ -76,8 +77,11 @@ async function runSingleAttempt({
   if (systemInstruction) {
     request.system_instruction = systemInstruction;
   }
-  if (thinkingLevel) {
-    request.generation_config = { thinking_level: thinkingLevel };
+  const genCfg = {};
+  if (thinkingLevel) genCfg.thinking_level = thinkingLevel;
+  if (Number(maxOutputTokens) > 0) genCfg.max_output_tokens = Math.round(Number(maxOutputTokens));
+  if (Object.keys(genCfg).length > 0) {
+    request.generation_config = genCfg;
   }
   if (expectJson || jsonSchema) {
     request.response_format = jsonSchema
@@ -113,6 +117,7 @@ export async function generateTextWithGemini({
   jsonSchema = null,
   expectJson = false,
   thinkingLevel = 'low',
+  maxOutputTokens = 0,
   timeoutMs = 15000,
   totalTimeoutMs = 0
 }) {
@@ -126,24 +131,24 @@ export async function generateTextWithGemini({
 
   for (const key of keys) {
     const remaining = deadline - Date.now();
-    if (remaining < 1500) break;
+    if (remaining < 1200) break;
 
     const perAttemptTimeout = Math.min(timeoutMs, remaining);
     // Ordered retry attempts for compatibility:
     // 1. Default API version with requested thinkingLevel
     // 2. v1beta API version without generation_config (if 400)
     const attempts = [
-      { apiVersion: undefined, tl: thinkingLevel },
-      { apiVersion: 'v1beta', tl: '' }
+      { apiVersion: undefined, tl: thinkingLevel, mot: maxOutputTokens },
+      { apiVersion: 'v1beta', tl: '', mot: 0 }
     ];
 
     let keySucceeded = false;
 
     for (let i = 0; i < attempts.length; i++) {
       const attemptRemaining = deadline - Date.now();
-      if (attemptRemaining < 1500) break;
+      if (attemptRemaining < 1200) break;
 
-      const { apiVersion, tl } = attempts[i];
+      const { apiVersion, tl, mot } = attempts[i];
       try {
         const text = await runSingleAttempt({
           key,
@@ -154,6 +159,7 @@ export async function generateTextWithGemini({
           jsonSchema,
           expectJson,
           thinkingLevel: tl,
+          maxOutputTokens: mot,
           timeoutMs: Math.min(perAttemptTimeout, attemptRemaining)
         });
         preferredKeyValue = key;

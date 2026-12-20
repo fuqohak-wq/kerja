@@ -165,7 +165,72 @@ export function renderSpeaking(container) {
   let userTurnCount = 0;
   let baseAccumulatedSeconds = initSpk.seconds;
   let targetMinutes = initSpk.targetMinutes;
-  const SILENCE_DELAY = 2600;
+  const SILENCE_DELAY = 1100;
+
+  const INSTANT_OPENERS = {
+    'Guru Bahasa Inggris': 'Hello! Welcome to our English call today. What would you like to talk about or practice right now?',
+    'Teman': 'Hey! So good to hear from you! What have you been up to today?',
+    'Barista': 'Welcome to Morning Brew Cafe! What can I get started for you today?',
+    'Kasir': 'Hello! Did you find everything you were looking for today?',
+    'Guru Agama': 'Assalamu alaikum! It is great to talk with you today. Which value or topic would you like to discuss?',
+    'Kitab Salaf': 'Assalamu alaikum! Which classical book or concept would you like to explore in English today?'
+  };
+
+  function buildClientFallback(userText, turnIdx) {
+    const t = String(userText || '').toLowerCase();
+    const pick = (arr) => {
+      const filtered = arr.filter((x) => x !== lastAiReply);
+      const pool = filtered.length > 0 ? filtered : arr;
+      return pool[Math.abs(turnIdx) % pool.length];
+    };
+    if (/kitab|nahwu|shorof|fiqih|fikih|salaf|adab|hadith|quran|patience|sabr/.test(t) || /guru agama|kitab salaf/i.test(currentRole)) {
+      if (/nahwu/.test(t)) {
+        return pick([
+          'Nahwu teaches Arabic sentence structure so we understand classical texts accurately. Which topic in Nahwu are you learning?',
+          'In simple English, Nahwu shows how words connect in a sentence. Want to try explaining one rule like mubtada and khabar?'
+        ]);
+      }
+      return pick([
+        'MashaAllah, great reflection! How can we apply that lesson in our daily routine?',
+        'Very thoughtful point! Can you share a simple example from your own experience?'
+      ]);
+    }
+    if (/barista/i.test(currentRole) || /coffee|tea|latte|drink|order|iced|hot/.test(t)) {
+      return pick([
+        'Got it! Would you like that hot or iced, and what size works best for you?',
+        'Sounds delicious! Would you like to add a snack with your drink today?'
+      ]);
+    }
+    if (/kasir/i.test(currentRole) || /price|cost|pay|cash|card|bread|receipt/.test(t)) {
+      return pick([
+        'That comes to five dollars total. Will you be paying with cash, card, or e-wallet?',
+        'Alright! Would you like a bag and a receipt for your items today?'
+      ]);
+    }
+    if (/vocab|word|idiom|phrase/.test(t)) {
+      return pick([
+        'Great question about vocabulary! Try using the word "confident" in your own sentence today. What does it mean to you?',
+        'One handy English expression is "step by step," meaning little by little. Which new word do you want to learn next?'
+      ]);
+    }
+    if (/grammar|tense|correct|sentence/.test(t)) {
+      return pick([
+        'Nice grammar question! Remember to match the verb with the time, like "yesterday I studied." Want to try one sentence?',
+        'Keeping sentences short and clear helps your grammar sound natural. Can you tell me one thing you did this morning?'
+      ]);
+    }
+    if (/\?|why|how|what|can you|opinion|think|tell me/.test(t)) {
+      return pick([
+        `Good question! As your ${currentRole}, I think practicing real-life topics works best. What is your own opinion about it?`,
+        'I hear your question! Start with one simple idea and add one example. How would you explain it in your own words?'
+      ]);
+    }
+    return pick([
+      'That sounds really interesting! Can you tell me a little more about it?',
+      'Nice job speaking English! What happened next, or how did you feel about it?',
+      'I like that idea! What do you enjoy most about that topic?'
+    ]);
+  }
 
   function ensureAudioCtx() {
     try {
@@ -387,7 +452,7 @@ export function renderSpeaking(container) {
       isListening = false;
       toggleMicBtn.textContent = '🎙️ Aktifkan Mic';
       if (isCallActive && !isAISpeaking && !isRequestInFlight) {
-        setTimeout(startListeningSafely, 700);
+        setTimeout(startListeningSafely, 300);
       }
     };
 
@@ -419,7 +484,7 @@ export function renderSpeaking(container) {
       if (e.error === 'not-allowed' || e.error === 'service-not-allowed') {
         statusTxt.textContent = 'ℹ️ Izin mic ditolak. Anda tetap bisa mengetik jawaban di kotak bawah!';
       } else if (isCallActive && !isAISpeaking && !isRequestInFlight && e.error !== 'no-speech' && e.error !== 'aborted') {
-        setTimeout(startListeningSafely, 1200);
+        setTimeout(startListeningSafely, 500);
       }
     };
 
@@ -575,7 +640,7 @@ export function renderSpeaking(container) {
 
     const utterance = new SpeechSynthesisUtterance(text);
     utterance.lang = 'en-US';
-    utterance.rate = 0.96;
+    utterance.rate = 1.03;
 
     const voices = window.speechSynthesis.getVoices() || [];
     const selectedVoice = voices.find((voice) => {
@@ -634,33 +699,41 @@ export function renderSpeaking(container) {
     statusTxt.textContent = `⚡ ${currentRole} sedang menjawab...`;
 
     let aiReply = '';
-    try {
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 14000);
+    const maxAttempts = 2;
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      try {
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), attempt === 1 ? 8500 : 6500);
 
-      const res = await fetch('/api/speaking', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          message: userText,
-          history: chatHistory,
-          roleplay: currentRole,
-          level: getSnapshot().profile.level || 'B1',
-          isFinalReport: false,
-          turnIndex: userTurnCount
-        }),
-        signal: controller.signal
-      });
-      clearTimeout(timeoutId);
+        const res = await fetch('/api/speaking', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            message: userText,
+            history: chatHistory.slice(-8),
+            roleplay: currentRole,
+            level: getSnapshot().profile.level || 'B1',
+            isFinalReport: false,
+            turnIndex: userTurnCount
+          }),
+          signal: controller.signal
+        });
+        clearTimeout(timeoutId);
 
-      const data = await res.json().catch(() => ({}));
-      aiReply = data.reply || '';
-    } catch (err) {
-      console.warn('Speaking request warning:', err?.message || err);
+        if (res.ok) {
+          const data = await res.json().catch(() => ({}));
+          if (data && typeof data.reply === 'string' && data.reply.trim()) {
+            aiReply = data.reply.trim();
+            break;
+          }
+        }
+      } catch (err) {
+        console.warn(`Speaking attempt ${attempt} warning:`, err?.message || err);
+      }
     }
 
     if (!aiReply) {
-      aiReply = `I'm right here with you as your ${currentRole}. Please keep speaking — tell me more about your day!`;
+      aiReply = buildClientFallback(userText, userTurnCount);
     }
 
     isRequestInFlight = false;
@@ -695,9 +768,16 @@ export function renderSpeaking(container) {
 
     startAudioKeepAlive();
     setupMediaSession();
-    await acquireWakeLock();
+    acquireWakeLock().catch(() => {});
     startTimer();
-    await getAIResponse("Hello, let's start our conversation.", true);
+
+    // Instant pickup (0ms latency) so the call feels natural immediately!
+    const opener = INSTANT_OPENERS[currentRole] || `Hello! I am your ${currentRole}. How can we start practicing today?`;
+    chatHistory.push({ role: 'model', text: opener });
+    lastAiReply = opener;
+    appendTranscript('model', opener);
+    statusTxt.textContent = `"${opener}"`;
+    speakTextWithWatchdog(opener);
   };
 
   endBtn.onclick = async () => {
