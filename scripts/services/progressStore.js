@@ -278,26 +278,42 @@ export function computeDailySummary(progress = state.progress, targets = state.p
   let totalPct = 0;
   let totalSeconds = 0;
   let completedCount = 0;
+  let durationPoints = 0;
   let challengePoints = 0;
   let bonusPoints = 0;
 
   SKILLS.forEach((skill) => {
+    const isDurationSkill = skill === 'speaking';
     const seconds = Math.max(0, Number(progress[`${skill}Seconds`] || 0));
     const targetMinutes = Math.max(1, Number(targets?.[skill] || SKILL_META[skill].defaultTargetMin));
     const targetSeconds = targetMinutes * 60;
     const score = Math.min(100, Math.max(0, Number(progress[`${skill}Score`] || 0)));
-    const completed = Boolean(progress[`${skill}Completed`]) || seconds >= targetSeconds;
-    const timePct = Math.min(100, Math.round((seconds / targetSeconds) * 100));
-    const effectivePct = completed ? Math.max(timePct, 100) : timePct;
 
-    const skillDurationPts = Math.floor(seconds / 30); // +2 pts per minute
-    const skillChallengePts = Math.round(score / 2); // up to +50 pts from challenge score
-    const skillBonusPts = completed ? 20 : 0;
+    let completed = false;
+    let timePct = 0;
+    let effectivePct = 0;
+    let skillDurationPts = 0;
+    let skillChallengePts = 0;
+    let skillBonusPts = 0;
 
-    challengePoints += skillChallengePts;
-    bonusPoints += skillBonusPts;
+    if (isDurationSkill) {
+      timePct = Math.min(100, Math.round((seconds / targetSeconds) * 100));
+      completed = Boolean(progress.speakingCompleted) || seconds >= targetSeconds;
+      effectivePct = completed ? 100 : timePct;
+      skillDurationPts = Math.floor(seconds / 30); // +2 poin per menit latihan bicara
+      skillBonusPts = completed ? 20 : 0; // +20 bonus jika target durasi bicara tercapai
+      durationPoints += skillDurationPts;
+      bonusPoints += skillBonusPts;
+    } else {
+      // Listening, Reading, Writing, Vocab, Grammar: murni berbasis ketepatan menjawab soal (bukan durasi!)
+      completed = Boolean(progress[`${skill}Completed`]) && score > 0;
+      effectivePct = score;
+      skillChallengePts = score; // 0–100 poin sesuai ketepatan jawaban
+      challengePoints += skillChallengePts;
+    }
 
     skills[skill] = {
+      isDurationSkill,
       seconds,
       minutes: +(seconds / 60).toFixed(1),
       targetMinutes,
@@ -314,7 +330,6 @@ export function computeDailySummary(progress = state.progress, targets = state.p
     if (completed) completedCount++;
   });
 
-  const durationPoints = Math.floor(totalSeconds / 30); // +2 pts per minute overall
   const allCompleteBonus = completedCount === SKILLS.length ? 50 : 0;
   const totalPoints = durationPoints + challengePoints + bonusPoints + allCompleteBonus;
   const overallPct = Math.round(totalPct / SKILLS.length);
@@ -604,7 +619,7 @@ function maybeNotifyPointsGain({ reason, force = false, previousTotalPoints = 0 
   const deltaTotal = summary.totalPoints - Math.max(tracker.lastTotalPts || 0, previousTotalPoints);
   const deltaDuration = summary.durationPoints - (tracker.lastDurationPts || 0);
 
-  // Send automatically on any challenge/completion gain (force), or every +4 duration points (~2 minutes)
+  // Notify automatically on any accuracy/completion gain (force), or every +4 Speaking duration points (~2 minutes bicara)
   if ((force && deltaTotal > 0) || deltaDuration >= 4) {
     const reportDelta = Math.max(1, deltaTotal > 0 ? deltaTotal : deltaDuration);
     saveNotifiedPointsState({
@@ -632,6 +647,7 @@ export async function addStudySeconds(skill, deltaSeconds, options = {}) {
     state.progress = createEmptyProgress(today, state.user?.uid || '');
   }
 
+  const isDurationSkill = skill === 'speaking';
   const prevSummary = computeDailySummary(state.progress, state.profile.dailyTargets);
   const device = String(options.device || detectDeviceLabel()).slice(0, 40);
   const source = options.source === 'telegram' ? 'telegram' : 'web';
@@ -641,7 +657,8 @@ export async function addStudySeconds(skill, deltaSeconds, options = {}) {
 
   const nextSeconds = Math.min(86400, (Number(state.progress[secKey]) || 0) + delta);
   const devices = Array.from(new Set([...(state.progress.devicesUsed || []), device])).slice(0, 10);
-  const becameCompleted = nextSeconds >= targetSeconds && !state.progress[`${skill}Completed`];
+  // Only Speaking can be marked completed by duration!
+  const becameCompleted = isDurationSkill && nextSeconds >= targetSeconds && !state.progress.speakingCompleted;
 
   state.progress[secKey] = nextSeconds;
   state.progress.devicesUsed = devices;
@@ -697,16 +714,19 @@ export async function addStudySeconds(skill, deltaSeconds, options = {}) {
   pushProgressToTelegram({
     silent: !becameCompleted,
     notifyMessage: becameCompleted
-      ? `🎉 Mantap! Target harian ${SKILL_META[skill].label} (${Math.round(targetSeconds / 60)} menit) tercapai 100%! (+20 Poin bonus)`
+      ? `🎉 Mantap! Target harian Speaking (${Math.round(targetSeconds / 60)} menit) tercapai 100%! (+20 Poin bonus)`
       : ''
   });
-  maybeNotifyPointsGain({
-    reason: becameCompleted
-      ? `Target ${SKILL_META[skill].label} tercapai di ${device}`
-      : `Durasi belajar ${SKILL_META[skill].label} di ${device}`,
-    force: becameCompleted,
-    previousTotalPoints: prevSummary.totalPoints
-  });
+  // Only Speaking earns points from duration
+  if (isDurationSkill) {
+    maybeNotifyPointsGain({
+      reason: becameCompleted
+        ? `Target durasi Speaking tercapai di ${device}`
+        : `Durasi latihan Speaking di ${device}`,
+      force: becameCompleted,
+      previousTotalPoints: prevSummary.totalPoints
+    });
+  }
 }
 
 export async function recordSkillScore(skill, scoreValue, options = {}) {

@@ -328,7 +328,11 @@ function formatProgressText(record) {
   Object.keys(labels).forEach((skill) => {
     const s = sum.skills[skill] || {};
     const status = s.completed ? '✅' : '⏳';
-    lines.push(`${status} ${labels[skill]}: ${s.minutes || 0}/${s.targetMinutes || 15} mnt (${s.effectivePct || 0}%) | Skor: ${s.score || 0}`);
+    if (skill === 'speaking') {
+      lines.push(`${status} ${labels[skill]}: ${s.minutes || 0}/${s.targetMinutes || 20} mnt (${s.effectivePct || 0}%) • ⭐ ${s.points || 0} Poin`);
+    } else {
+      lines.push(`${status} ${labels[skill]}: Skor ${s.score || 0}/100 • ⭐ ${s.points || 0} Poin`);
+    }
   });
 
   lines.push('────────────────────');

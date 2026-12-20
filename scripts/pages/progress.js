@@ -50,7 +50,7 @@ export function renderProgress(container) {
       </div>
 
       <div id="prog-points-breakdown" style="background: #fff8e1; border: 1px solid #ffe082; border-radius: 10px; padding: 9px 14px; font-size: 0.78rem; color: #5c4300; margin-bottom: 16px; display:flex; justify-content:space-between; flex-wrap:wrap; gap:6px;">
-        <span>Rincian Poin: Durasi <strong>+${snap.summary.durationPoints || 0}</strong> • Tantangan <strong>+${snap.summary.challengePoints || 0}</strong> • Bonus <strong>+${snap.summary.bonusPoints || 0}</strong></span>
+        <span>Rincian Poin: Durasi Speaking <strong>+${snap.summary.durationPoints || 0}</strong> • Ketepatan Soal <strong>+${snap.summary.challengePoints || 0}</strong> • Bonus <strong>+${snap.summary.bonusPoints || 0}</strong></span>
         <span>Reset otomatis ke 0 setiap pukul 00:00 WIB</span>
       </div>
 
@@ -85,7 +85,7 @@ export function renderProgress(container) {
 
     if (ptsEl) ptsEl.textContent = `${cur.summary.totalPoints || 0}`;
     if (breakdownEl) {
-      breakdownEl.innerHTML = `<span>Rincian Poin: Durasi <strong>+${cur.summary.durationPoints || 0}</strong> • Tantangan <strong>+${cur.summary.challengePoints || 0}</strong> • Bonus <strong>+${cur.summary.bonusPoints || 0}</strong></span><span>Reset otomatis ke 0 setiap pukul 00:00 WIB</span>`;
+      breakdownEl.innerHTML = `<span>Rincian Poin: Durasi Speaking <strong>+${cur.summary.durationPoints || 0}</strong> • Ketepatan Soal <strong>+${cur.summary.challengePoints || 0}</strong> • Bonus <strong>+${cur.summary.bonusPoints || 0}</strong></span><span>Reset otomatis ke 0 setiap pukul 00:00 WIB</span>`;
     }
     if (overallEl) overallEl.textContent = `${cur.summary.overallPct}%`;
     if (totalEl) totalEl.textContent = `${cur.summary.totalMinutes} mnt`;
@@ -95,11 +95,14 @@ export function renderProgress(container) {
       skillsList.innerHTML = SKILLS.map((skill) => {
         const meta = SKILL_META[skill];
         const s = cur.summary.skills[skill];
+        const detailText = skill === 'speaking'
+          ? `Durasi ${formatMinutesSeconds(s.seconds)} / ${s.targetMinutes}:00 (${s.effectivePct}%)`
+          : `Ketepatan: Skor ${s.score}/100 (${s.effectivePct}%)`;
         return `
           <div>
             <div style="display:flex; justify-content:space-between; align-items:center; font-size:0.86rem; margin-bottom:4px; gap:8px; flex-wrap:wrap;">
               <strong>${meta.icon} ${meta.label} ${s.completed ? '✅' : ''}</strong>
-              <span style="color:#5f6368;">${formatMinutesSeconds(s.seconds)} / ${s.targetMinutes}:00 (${s.effectivePct}%) • Skor ${s.score}/100 • <strong style="color:#b06000;">⭐ ${s.points || 0} Poin</strong></span>
+              <span style="color:#5f6368;">${detailText} • <strong style="color:#b06000;">⭐ ${s.points || 0} Poin</strong></span>
             </div>
             <div style="height:9px; background:#f1f3f4; border-radius:999px; overflow:hidden;">
               <div style="height:100%; width:${s.effectivePct}%; background:${s.completed ? '#34a853' : meta.color}; transition:width 0.3s ease;"></div>

@@ -42,7 +42,7 @@ export function renderHome(container, { onNavigate } = {}) {
         </div>
         <div id="home-points-row" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; font-size:0.78rem; color:#fff59d; margin-top:7px;">
           <strong>⭐ Poin Hari Ini: ${snap.summary.totalPoints || 0} Poin</strong>
-          <span style="color:#e8f0fe; font-size:0.72rem;">Durasi ${snap.summary.durationPoints || 0} • Tantangan ${snap.summary.challengePoints || 0} • Bonus ${snap.summary.bonusPoints || 0}</span>
+          <span style="color:#e8f0fe; font-size:0.72rem;">Speaking ${snap.summary.durationPoints || 0} • Ketepatan Soal ${snap.summary.challengePoints || 0} • Bonus ${snap.summary.bonusPoints || 0}</span>
         </div>
         <div id="home-devices-row" style="font-size:0.74rem; color:#e8f0fe; margin-top:5px;">
           Total hari ini: <strong>${snap.summary.totalMinutes} menit</strong> • Perangkat: <strong>${escapeHtml((snap.progress.devicesUsed?.length ? snap.progress.devicesUsed : [snap.device]).join(', '))}</strong>
@@ -80,7 +80,9 @@ export function renderHome(container, { onNavigate } = {}) {
             </div>
             <span class="menu-title" style="font-size:0.98rem;">${meta.label}</span>
             <div data-time="${skill}" style="font-size:0.76rem; color:#5f6368; margin-top:2px;">
-              ${formatMinutesSeconds(s.seconds)} / ${s.targetMinutes}:00 • Skor ${s.score} • ⭐ ${s.points || 0} Poin
+              ${skill === 'speaking'
+                ? `Durasi ${formatMinutesSeconds(s.seconds)} / ${s.targetMinutes}:00 • ⭐ ${s.points || 0} Poin`
+                : `Ketepatan: Skor ${s.score}/100 • ⭐ ${s.points || 0} Poin`}
             </div>
             <div style="height:6px; background:#e8eaed; border-radius:999px; overflow:hidden; margin-top:7px;">
               <div data-bar="${skill}" style="height:100%; width:${s.effectivePct}%; background:${s.completed ? '#34a853' : meta.color}; transition:width 0.3s ease;"></div>
@@ -125,7 +127,7 @@ export function renderHome(container, { onNavigate } = {}) {
     if (barEl) barEl.style.width = `${cur.summary.overallPct}%`;
     const pointsRow = container.querySelector('#home-points-row');
     if (pointsRow) {
-      pointsRow.innerHTML = `<strong>⭐ Poin Hari Ini: ${cur.summary.totalPoints || 0} Poin</strong><span style="color:#e8f0fe; font-size:0.72rem;">Durasi ${cur.summary.durationPoints || 0} • Tantangan ${cur.summary.challengePoints || 0} • Bonus ${cur.summary.bonusPoints || 0}</span>`;
+      pointsRow.innerHTML = `<strong>⭐ Poin Hari Ini: ${cur.summary.totalPoints || 0} Poin</strong><span style="color:#e8f0fe; font-size:0.72rem;">Speaking ${cur.summary.durationPoints || 0} • Ketepatan Soal ${cur.summary.challengePoints || 0} • Bonus ${cur.summary.bonusPoints || 0}</span>`;
     }
     if (devRow) {
       const list = cur.progress.devicesUsed?.length ? cur.progress.devicesUsed : [cur.device];
@@ -146,7 +148,9 @@ export function renderHome(container, { onNavigate } = {}) {
         badge.style.color = s.completed ? '#137333' : '#185abc';
       }
       if (time) {
-        time.textContent = `${formatMinutesSeconds(s.seconds)} / ${s.targetMinutes}:00 • Skor ${s.score} • ⭐ ${s.points || 0} Poin`;
+        time.textContent = skill === 'speaking'
+          ? `Durasi ${formatMinutesSeconds(s.seconds)} / ${s.targetMinutes}:00 • ⭐ ${s.points || 0} Poin`
+          : `Ketepatan: Skor ${s.score}/100 • ⭐ ${s.points || 0} Poin`;
       }
       if (bar) {
         bar.style.width = `${s.effectivePct}%`;
