@@ -1,185 +1,268 @@
-// Fungsi pembantu untuk membatasi waktu tunggu fetch eksternal
-async function fetchWithTimeout(url, options, timeout = 7000) {
-    const controller = new AbortController();
-    const id = setTimeout(() => controller.abort(), timeout);
-    try {
-        const response = await fetch(url, { ...options, signal: controller.signal });
-        clearTimeout(id);
-        return response;
-    } catch (error) {
-        clearTimeout(id);
-        throw error;
+import { generateTextWithGemini, extractJsonFromText } from '../server/gemini.js';
+
+const ROLEPLAY_PROFILES = {
+  'Guru Bahasa Inggris': {
+    persona: 'a warm, patient, encouraging native English teacher helping an Indonesian learner practice natural everyday conversation',
+    openers: [
+      'Hello! Welcome to our English session today. How is your day going so far?',
+      'Hi there! Ready to practice your English speaking? Tell me one thing you did this morning.'
+    ],
+    fallbacks: [
+      'Great effort! That sounds interesting. Could you tell me a little more about it in one or two sentences?',
+      'I really like how you expressed that. What do you enjoy most about it?',
+      'Nice job speaking English! How does that make you feel, and what will you do next?'
+    ]
+  },
+  'Teman': {
+    persona: 'a friendly, casual English-speaking best friend catching up over the phone',
+    openers: [
+      'Hey! So good to hear from you! What have you been up to today?',
+      'Hi friend! How are things going on your side?'
+    ],
+    fallbacks: [
+      'Oh really? That sounds cool! What happened after that?',
+      'Haha, I totally get what you mean! Do you do that often?',
+      'Nice! Tell me more, I want to hear all the details!'
+    ]
+  },
+  'Barista': {
+    persona: 'a cheerful coffee shop barista taking the customer order, suggesting drinks/pastries, and making friendly small talk',
+    openers: [
+      'Welcome to Morning Brew Cafe! What can I get started for you today?',
+      'Hi there! Would you like something hot or iced today?'
+    ],
+    fallbacks: [
+      'Awesome choice! Would you like that hot or iced, and what size works best for you?',
+      'Got it! Would you like to add a croissant or a muffin with your drink today?',
+      'Sounds delicious! May I get your name for the cup while I prepare that?'
+    ]
+  },
+  'Kasir': {
+    persona: 'a polite supermarket or retail cashier helping the customer check out items, asking about bags and payment',
+    openers: [
+      'Hello! Did you find everything you were looking for today?',
+      'Hi there! Welcome to the register. Ready to check out?'
+    ],
+    fallbacks: [
+      'Alright! Would you like a reusable bag for your items today?',
+      'Sure thing! How would you like to pay — cash, card, or e-wallet?',
+      'Thank you! Do you have a member card with us today?'
+    ]
+  },
+  'Guru Agama': {
+    persona: 'a wise, respectful Islamic studies teacher discussing daily manners (akhlak), gratitude, patience, and good deeds in clear English',
+    openers: [
+      'Assalamu alaikum! It is wonderful to speak with you today. Which value or topic would you like to reflect on?',
+      'Assalamu alaikum! How can we bring more gratitude and kindness into our day today?'
+    ],
+    fallbacks: [
+      'MashaAllah, that is a thoughtful reflection. How can we practice that in our daily routine?',
+      'Barakallahu fiik, that is a great reminder. What inspires you to stay consistent with good deeds?',
+      'Very well said. Can you share a small example from your own life about this?'
+    ]
+  },
+  'Kitab Salaf': {
+    persona: 'a knowledgeable pesantren scholar explaining classical Islamic texts (Kitab Kuning / Salaf) such as Nahwu, Shorof, Fikih, and Akhlak in simple, accessible English',
+    openers: [
+      'Assalamu alaikum! Which classical book or concept — like Nahwu, Fikih, or Ta\'lim al-Muta\'allim — would you like to discuss today?',
+      'Welcome to our study circle! Tell me what chapter or lesson you are currently reading.'
+    ],
+    fallbacks: [
+      'Interesting point! How would you explain that principle in your own simple English words?',
+      'Very good! Why do you think classical scholars emphasize adab before knowledge?',
+      'MashaAllah, nice summary. Which example from the kitab stands out to you the most?'
+    ]
+  }
+};
+
+function getRoleProfile(roleplay) {
+  const clean = String(roleplay || 'Guru Bahasa Inggris').trim();
+  if (ROLEPLAY_PROFILES[clean]) return ROLEPLAY_PROFILES[clean];
+  return {
+    persona: `a friendly, helpful native English speaker roleplaying as "${clean}"`,
+    openers: [`Hello! I am your ${clean} today. How can I help you get started?`],
+    fallbacks: [
+      `I see what you mean! As your ${clean}, could you tell me a bit more about that?`,
+      'That is really interesting. What would you like to say or ask next?'
+    ]
+  };
+}
+
+function buildNormalizedTranscript(history, currentMessage) {
+  const turns = [];
+  if (Array.isArray(history)) {
+    for (const item of history) {
+      const text = String(item?.text || '').replace(/\s+/g, ' ').trim();
+      if (!text) continue;
+      const role = item?.role === 'user' ? 'Student' : 'Partner';
+      if (turns.length > 0 && turns[turns.length - 1].role === role) {
+        turns[turns.length - 1].text += ` ${text}`;
+      } else {
+        turns.push({ role, text });
+      }
     }
+  }
+  const latest = String(currentMessage || '').replace(/\s+/g, ' ').trim();
+  if (latest) {
+    if (turns.length > 0 && turns[turns.length - 1].role === 'Student') {
+      turns[turns.length - 1].text += ` ${latest}`;
+    } else {
+      turns.push({ role: 'Student', text: latest });
+    }
+  }
+  return turns.slice(-14).map((t) => `${t.role}: ${t.text}`).join('\n');
+}
+
+function buildLocalEvaluation(history) {
+  const userLines = (Array.isArray(history) ? history : [])
+    .filter((h) => h?.role === 'user' && String(h.text || '').trim().length > 0)
+    .map((h) => String(h.text).trim());
+  const words = userLines.join(' ').split(/\s+/).filter(Boolean).length;
+  const fluency = Math.min(92, Math.max(58, 60 + Math.floor(words / 2)));
+  return {
+    overall: fluency,
+    fluency,
+    grammar: Math.max(60, fluency - 3),
+    pronunciation: Math.max(62, fluency - 1),
+    vocabulary: Math.max(60, fluency - 2),
+    mistakes: [],
+    summary: userLines.length > 0
+      ? 'Latihanmu tercatat dengan baik! Terus praktikkan kalimat lengkap dan percaya diri saat berbicara.'
+      : 'Belum cukup dialog untuk dianalisis. Coba bicara lebih lama pada sesi berikutnya.'
+  };
 }
 
 export default async function handler(req, res) {
-    res.setHeader('Access-Control-Allow-Origin', '*');
-    res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
 
-    if (req.method === 'OPTIONS') return res.status(200).end();
-    if (req.method !== 'POST') return res.status(405).json({ error: 'Metode tidak diizinkan.' });
+  if (req.method === 'OPTIONS') return res.status(200).end();
+  if (req.method !== 'POST') return res.status(405).json({ error: 'Metode tidak diizinkan.' });
 
-    // Mengumpulkan semua API Key yang tersedia
-    const keys = [
-        process.env.GEMINI_KEY_1,
-        process.env.GEMINI_KEY_2,
-        process.env.GEMINI_KEY_3,
-        process.env.GEMINI_API_KEY
-    ].filter(Boolean);
+  const { message, history, roleplay, level, isFinalReport, turnIndex } = req.body || {};
+  const cleanRoleplay = String(roleplay || 'Guru Bahasa Inggris').trim().slice(0, 80);
+  const cleanLevel = ['A1', 'A2', 'B1', 'B2', 'C1'].includes(level) ? level : 'B1';
+  const profile = getRoleProfile(cleanRoleplay);
 
-    if (keys.length === 0) {
-        return res.status(500).json({ error: "API Key tidak ditemukan di environment variables." });
+  // ==========================================
+  // 1. RAPOR EVALUASI AKHIR
+  // ==========================================
+  if (isFinalReport) {
+    const transcript = buildNormalizedTranscript(history, '');
+    if (!transcript) {
+      return res.status(200).json(buildLocalEvaluation(history));
     }
 
-    const models = ["gemini-3.5-flash", "gemini-2.5-flash"];
-    const { message, history, roleplay, isFinalReport } = req.body || {};
-    const currentMessage = String(message || "").trim();
-    const cleanRoleplay = String(roleplay || "English Partner").trim();
-
-    // ==========================================
-    // JALUR 1: RAPOR EVALUASI AKHIR (SMART ROTATION)
-    // ==========================================
-    if (isFinalReport) {
-        const formattedHistory = (history || []).map(h => `${h.role === 'user' ? 'Student' : 'Tutor'}: "${h.text}"`).join('\n');
-
-        const systemInstruction = `You are an expert English teacher evaluating a student's conversation practice.
-Analyze the conversation history provided and output ONLY a valid JSON object with no markdown formatting:
-{
-  "overall": 80,
-  "fluency": 80,
-  "grammar": 80,
-  "pronunciation": 80,
-  "vocabulary": 80,
-  "mistakes": [
-    {
-      "user": "<incorrect sentence>",
-      "correct": "<corrected sentence>",
-      "explanation": "<explanation in Indonesian>"
-    }
-  ]
-}`;
-
-        // Smart Failover: Mencoba setiap Key x Model
-        for (const apiKey of keys) {
-            for (const modelName of models) {
-                const GEMINI_API_URL = `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${apiKey}`;
-                try {
-                    const response = await fetchWithTimeout(GEMINI_API_URL, {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({
-                            contents: [{
-                                role: 'user',
-                                parts: [{ text: `Evaluate this conversation:\n\n${formattedHistory}` }]
-                            }],
-                            systemInstruction: { parts: [{ text: systemInstruction }] },
-                            generationConfig: { responseMimeType: "application/json" }
-                        })
-                    }, 8000); // Timeout 8 detik untuk laporan evaluasi
-
-                    if (response.ok) {
-                        const data = await response.json();
-                        let text = data.candidates?.[0]?.content?.parts?.[0]?.text;
-                        if (text) {
-                            text = text.replace(/```json/gi, "").replace(/```/g, "").trim();
-                            const firstBrace = text.indexOf('{');
-                            const lastBrace = text.lastIndexOf('}');
-                            if (firstBrace !== -1 && lastBrace !== -1) {
-                                text = text.substring(firstBrace, lastBrace + 1);
-                            }
-                            return res.status(200).json(JSON.parse(text));
-                        }
-                    }
-                } catch (err) {
-                    console.warn(`[Report Failover] Key ...${apiKey.slice(-4)} (${modelName}) error:`, err.message);
-                }
+    try {
+      const raw = await generateTextWithGemini({
+        systemInstruction:
+          'You are a kind, accurate English speaking coach evaluating an Indonesian learner. Output ONLY valid JSON.',
+        input: `Evaluate this ${cleanRoleplay} roleplay conversation (Target CEFR: ${cleanLevel}):\n\n${transcript}\n\nProvide JSON matching the schema with explanations in Indonesian.`,
+        expectJson: true,
+        jsonSchema: {
+          type: 'object',
+          properties: {
+            overall: { type: 'number' },
+            fluency: { type: 'number' },
+            grammar: { type: 'number' },
+            pronunciation: { type: 'number' },
+            vocabulary: { type: 'number' },
+            summary: { type: 'string' },
+            mistakes: {
+              type: 'array',
+              items: {
+                type: 'object',
+                properties: {
+                  user: { type: 'string' },
+                  correct: { type: 'string' },
+                  explanation: { type: 'string' }
+                },
+                required: ['user', 'correct', 'explanation']
+              }
             }
-        }
+          },
+          required: ['overall', 'fluency', 'grammar', 'pronunciation', 'vocabulary', 'mistakes']
+        },
+        thinkingLevel: 'low',
+        timeoutMs: 16000
+      });
 
-        // Fallback jika semua API Key limit atau terputus
+      const parsed = extractJsonFromText(raw);
+      if (parsed && typeof parsed === 'object') {
         return res.status(200).json({
-            overall: 80, fluency: 80, grammar: 80, pronunciation: 80, vocabulary: 80,
-            mistakes: []
+          overall: Math.min(100, Math.max(0, Number(parsed.overall) || 75)),
+          fluency: Math.min(100, Math.max(0, Number(parsed.fluency) || 75)),
+          grammar: Math.min(100, Math.max(0, Number(parsed.grammar) || 75)),
+          pronunciation: Math.min(100, Math.max(0, Number(parsed.pronunciation) || 75)),
+          vocabulary: Math.min(100, Math.max(0, Number(parsed.vocabulary) || 75)),
+          summary: String(parsed.summary || '').slice(0, 800),
+          mistakes: Array.isArray(parsed.mistakes) ? parsed.mistakes.slice(0, 10) : []
         });
+      }
+    } catch (err) {
+      console.warn('[Speaking Report Fallback]:', err?.message || err);
     }
 
-    // ==========================================
-    // JALUR 2: DIALOG INTERAKTIF REAL-TIME (SMART ROTATION)
-    // ==========================================
-    if (!currentMessage) {
-        return res.status(400).json({ error: "Pesan tidak boleh kosong." });
-    }
+    return res.status(200).json(buildLocalEvaluation(history));
+  }
 
-    let chatContents = [];
-
-    // Normalisasi Riwayat Obrolan
-    if (history && Array.isArray(history)) {
-        history.forEach(item => {
-            const normalizedRole = item.role === 'user' ? 'user' : 'model';
-            const textVal = String(item.text || "").trim();
-            if (textVal) {
-                chatContents.push({
-                    role: normalizedRole,
-                    parts: [{ text: textVal }]
-                });
-            }
-        });
-    }
-
-    chatContents.push({
-        role: 'user',
-        parts: [{ text: currentMessage }]
+  // ==========================================
+  // 2. DIALOG INTERAKTIF ANTI-ERROR
+  // ==========================================
+  const currentMessage = String(message || '').trim().slice(0, 1000);
+  if (!currentMessage) {
+    return res.status(200).json({
+      reply: profile.openers[0],
+      fallback: true
     });
+  }
 
-    const systemPrompt = `You are roleplaying as a native English speaker acting as a "${cleanRoleplay}".
+  const isOpening =
+    (!Array.isArray(history) || history.length === 0) &&
+    /^hello,?\s*let'?s start/i.test(currentMessage);
+
+  const transcript = buildNormalizedTranscript(history, currentMessage);
+  const systemInstruction = `You are roleplaying as ${profile.persona}.
+Student CEFR level: ${cleanLevel}.
 Rules:
-1. Stay in character as a ${cleanRoleplay}.
-2. Keep your answers conversational, friendly, and brief (1-2 short sentences max).
-3. ALWAYS ask a quick follow-up question at the end to keep the phone call conversation going naturally.
-4. Reply ONLY in English.`;
+1. Stay warmly in character as "${cleanRoleplay}" the entire time.
+2. Reply ONLY in natural, clear English (no Indonesian, no markdown formatting, no asterisks, no emojis).
+3. Keep each reply short and phone-call friendly: 1-2 short sentences.
+4. Always end with a simple, natural follow-up question so the conversation keeps flowing.
+5. Do not output speaker labels like "Partner:" or "Tutor:".`;
 
-    let apiErrorDetail = "";
+  try {
+    const prompt = isOpening
+      ? `Start the phone call warmly in character as ${cleanRoleplay}. Say hello and ask a friendly opening question.`
+      : `Here is the conversation so far:\n${transcript}\n\nRespond naturally as ${cleanRoleplay} to the Student's latest line.`;
 
-    // Smart Rotation dengan batas timeout lebih cepat (6 detik) per kunci
-    for (const apiKey of keys) {
-        for (const modelName of models) {
-            const GEMINI_API_URL = `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${apiKey}`;
-
-            try {
-                const response = await fetchWithTimeout(GEMINI_API_URL, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({
-                        contents: chatContents,
-                        systemInstruction: { parts: [{ text: systemPrompt }] },
-                        generationConfig: { temperature: 0.7 }
-                    })
-                }, 6000); // 6 detik batas timeout respon obrolan
-
-                if (!response.ok) {
-                    const errJson = await response.json().catch(() => ({}));
-                    apiErrorDetail = errJson.error?.message || `HTTP ${response.status}`;
-                    console.warn(`[Chat Failover] Key ...${apiKey.slice(-4)} (${modelName}) gagal: ${apiErrorDetail}`);
-                    continue; 
-                }
-
-                const data = await response.json();
-                const replyText = data.candidates?.[0]?.content?.parts?.[0]?.text;
-
-                if (replyText) {
-                    return res.status(200).json({ reply: replyText });
-                }
-            } catch (err) {
-                apiErrorDetail = err.message;
-                console.error(`Gagal menggunakan key ...${apiKey.slice(-4)} (${modelName}):`, err.message);
-            }
-        }
-    }
-
-    // Jika seluruh skenario cadangan API gagal, berikan respon ramah secara lokal
-    return res.status(500).json({ 
-        error: `Gagal terhubung ke AI Gemini: ${apiErrorDetail}`,
-        reply: "I see what you mean. That is quite interesting, could you share a bit more about it?" 
+    const reply = await generateTextWithGemini({
+      systemInstruction,
+      input: prompt,
+      model: 'gemini-helium',
+      thinkingLevel: 'minimal',
+      timeoutMs: 12000
     });
+
+    const cleanedReply = reply
+      .replace(/^(Partner|Tutor|AI|Barista|Cashier|Teacher|Friend)\s*:\s*/i, '')
+      .replace(/[*_`#]/g, '')
+      .replace(/^["']|["']$/g, '')
+      .trim();
+
+    if (cleanedReply) {
+      return res.status(200).json({ reply: cleanedReply, fallback: false });
+    }
+  } catch (err) {
+    console.warn(`[Speaking Chat Fallback] (${cleanRoleplay}):`, err?.message || err);
+  }
+
+  // Graceful anti-error fallback so phone calls NEVER crash or freeze
+  const idx = Math.abs(Number(turnIndex) || (Array.isArray(history) ? history.length : 0));
+  const fallbackPool = isOpening ? profile.openers : profile.fallbacks;
+  return res.status(200).json({
+    reply: fallbackPool[idx % fallbackPool.length],
+    fallback: true
+  });
 }

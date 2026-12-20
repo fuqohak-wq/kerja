@@ -8,9 +8,12 @@
     "dev": "node server.js",
     "build": "echo \"No build step required\"",
     "start": "node server.js",
-    "lint": "node --check server.js && node --check api/daily.js && node --check api/evaluate.js && node --check api/grammar.js && node --check api/listening.js && node --check api/reading.js && node --check api/speaking.js && node --check api/submit-score.js && node --check api/vocab.js && node --check api/writing.js"
+    "lint": "node --check server.js && node --check server/gemini.js && node --check server/telegram.js && node --check api/daily.js && node --check api/evaluate.js && node --check api/grammar.js && node --check api/listening.js && node --check api/motivation.js && node --check api/reading.js && node --check api/speaking.js && node --check api/submit-score.js && node --check api/vocab.js && node --check api/writing.js && node --check scripts/app.js && node --check scripts/services/progressStore.js && node --check scripts/services/wakeLock.js && node --check scripts/services/firebaseClient.js"
   },
   "dependencies": {
+    "@firebase/eslint-plugin-security-rules": "^0.0.2",
+    "@google/genai": "^3.12.0",
+    "eslint": "^10.17.0",
     "express": "^4.21.2"
   }
 }

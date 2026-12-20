@@ -1,0 +1,971 @@
+import {
+  initFirebase,
+  signInWithGoogle,
+  signOutUser,
+  onAuthStateChanged,
+  handleFirestoreError,
+  OperationType,
+  doc,
+  getDoc,
+  getDocs,
+  setDoc,
+  updateDoc,
+  addDoc,
+  collection,
+  query,
+  where,
+  orderBy,
+  limit,
+  onSnapshot,
+  increment,
+  arrayUnion,
+  serverTimestamp
+} from './firebaseClient.js';
+
+export const SKILLS = ['speaking', 'listening', 'reading', 'writing', 'vocab', 'grammar'];
+
+export const SKILL_META = {
+  speaking: { label: 'Speaking', icon: '🎤', color: '#1a73e8', defaultTargetMin: 20 },
+  listening: { label: 'Listening', icon: '🎧', color: '#e91e63', defaultTargetMin: 20 },
+  reading: { label: 'Reading', icon: '📖', color: '#ff9800', defaultTargetMin: 15 },
+  writing: { label: 'Writing', icon: '✍️', color: '#9c27b0', defaultTargetMin: 15 },
+  vocab: { label: 'Daily Vocab', icon: '📚', color: '#185abc', defaultTargetMin: 10 },
+  grammar: { label: 'Grammar', icon: '⚙️', color: '#137333', defaultTargetMin: 10 }
+};
+
+const STORAGE_PROFILE_KEY = 'inggrisku_profile_v2';
+const STORAGE_PROGRESS_KEY = 'inggrisku_daily_progress_v2';
+const STORAGE_SESSIONS_KEY = 'inggrisku_sessions_v2';
+const STORAGE_LEGACY_SCORES_KEY = 'inggrisku_global_scores';
+const STORAGE_DEVICE_LABEL_KEY = 'inggrisku_device_label';
+
+export function getTodayKey() {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+export function detectDeviceLabel() {
+  const saved = localStorage.getItem(STORAGE_DEVICE_LABEL_KEY);
+  if (saved && saved.trim()) return saved.trim().slice(0, 40);
+
+  const ua = navigator.userAgent || '';
+  const width = window.innerWidth || 0;
+  if (/iPad|Tablet|PlayBook|Silk/i.test(ua) || (/Android/i.test(ua) && !/Mobile/i.test(ua)) || (width >= 600 && width <= 1024 && navigator.maxTouchPoints > 1)) {
+    return 'Tablet';
+  }
+  if (/Mobi|iPhone|iPod|Android/i.test(ua)) {
+    return 'HP';
+  }
+  return 'Laptop';
+}
+
+export function setCustomDeviceLabel(label) {
+  const cleaned = String(label || '').trim().slice(0, 40);
+  if (cleaned) {
+    localStorage.setItem(STORAGE_DEVICE_LABEL_KEY, cleaned);
+  } else {
+    localStorage.removeItem(STORAGE_DEVICE_LABEL_KEY);
+  }
+}
+
+function generateLinkCode() {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let out = 'IG-';
+  for (let i = 0; i < 6; i++) {
+    out += chars[Math.floor(Math.random() * chars.length)];
+  }
+  return out;
+}
+
+function defaultTargets() {
+  return {
+    speaking: 20,
+    listening: 20,
+    reading: 15,
+    writing: 15,
+    vocab: 10,
+    grammar: 10
+  };
+}
+
+function createEmptyProgress(dateKey = getTodayKey(), ownerId = '') {
+  return {
+    ownerId,
+    date: dateKey,
+    speakingSeconds: 0,
+    listeningSeconds: 0,
+    readingSeconds: 0,
+    writingSeconds: 0,
+    vocabSeconds: 0,
+    grammarSeconds: 0,
+    speakingScore: 0,
+    listeningScore: 0,
+    readingScore: 0,
+    writingScore: 0,
+    vocabScore: 0,
+    grammarScore: 0,
+    speakingCompleted: false,
+    listeningCompleted: false,
+    readingCompleted: false,
+    writingCompleted: false,
+    vocabCompleted: false,
+    grammarCompleted: false,
+    devicesUsed: [],
+    mergedTelegramEvents: [],
+    dailyQuote: ''
+  };
+}
+
+function createDefaultProfile(uid = '', displayName = 'Pelajar') {
+  return {
+    uid,
+    displayName: String(displayName || 'Pelajar').slice(0, 100),
+    level: 'B1',
+    streak: 1,
+    lastActiveDate: getTodayKey(),
+    dailyTargets: defaultTargets(),
+    telegramLinkCode: generateLinkCode(),
+    telegramChatId: '',
+    telegramLinked: false,
+    telegramDailyTime: '07:00',
+    telegramAutoSend: true,
+    wakeLockEnabled: true
+  };
+}
+
+function loadLocalProfile() {
+  try {
+    const raw = localStorage.getItem(STORAGE_PROFILE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      return {
+        ...createDefaultProfile(parsed.uid || '', parsed.displayName || 'Pelajar'),
+        ...parsed,
+        dailyTargets: { ...defaultTargets(), ...(parsed.dailyTargets || {}) }
+      };
+    }
+  } catch {}
+  const fresh = createDefaultProfile();
+  saveLocalProfile(fresh);
+  return fresh;
+}
+
+function saveLocalProfile(profile) {
+  localStorage.setItem(STORAGE_PROFILE_KEY, JSON.stringify(profile));
+}
+
+function loadLocalProgress() {
+  const today = getTodayKey();
+  try {
+    const raw = localStorage.getItem(STORAGE_PROGRESS_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed.date === today) {
+        return { ...createEmptyProgress(today, parsed.ownerId || ''), ...parsed };
+      }
+    }
+  } catch {}
+
+  const fresh = createEmptyProgress(today);
+  // Carry over legacy scores for same day if any
+  try {
+    const legacy = JSON.parse(localStorage.getItem(STORAGE_LEGACY_SCORES_KEY) || '{}');
+    SKILLS.forEach((s) => {
+      if (legacy[s]) fresh[`${s}Score`] = Math.min(100, Math.max(0, Number(legacy[s]) || 0));
+    });
+  } catch {}
+  saveLocalProgress(fresh);
+  return fresh;
+}
+
+function saveLocalProgress(progress) {
+  localStorage.setItem(STORAGE_PROGRESS_KEY, JSON.stringify(progress));
+  const legacyScores = {};
+  SKILLS.forEach((s) => {
+    legacyScores[s] = Number(progress[`${s}Score`] || 0);
+  });
+  localStorage.setItem(STORAGE_LEGACY_SCORES_KEY, JSON.stringify(legacyScores));
+  window.globalScores = legacyScores;
+}
+
+function loadLocalSessions() {
+  const today = getTodayKey();
+  try {
+    const raw = localStorage.getItem(STORAGE_SESSIONS_KEY);
+    if (raw) {
+      const arr = JSON.parse(raw);
+      if (Array.isArray(arr)) return arr.filter((s) => s.date === today).slice(0, 50);
+    }
+  } catch {}
+  return [];
+}
+
+function saveLocalSessions(sessions) {
+  localStorage.setItem(STORAGE_SESSIONS_KEY, JSON.stringify(sessions.slice(0, 50)));
+}
+
+// =========================================================
+// STORE STATE
+// =========================================================
+const state = {
+  authReady: false,
+  user: null,
+  db: null,
+  profile: loadLocalProfile(),
+  progress: loadLocalProgress(),
+  sessions: loadLocalSessions(),
+  unsubscribeProgress: null,
+  syncingTelegram: false,
+  lastTelegramSyncAt: null,
+  telegramServerConfigured: false
+};
+
+const listeners = new Set();
+
+function notify() {
+  const snapshot = getSnapshot();
+  listeners.forEach((cb) => {
+    try { cb(snapshot); } catch {}
+  });
+}
+
+export function subscribeStore(cb) {
+  listeners.add(cb);
+  cb(getSnapshot());
+  return () => listeners.delete(cb);
+}
+
+export function getSnapshot() {
+  const today = getTodayKey();
+  if (state.progress.date !== today) {
+    state.progress = createEmptyProgress(today, state.user?.uid || '');
+    saveLocalProgress(state.progress);
+  }
+  return {
+    authReady: state.authReady,
+    user: state.user,
+    profile: state.profile,
+    progress: state.progress,
+    sessions: state.sessions,
+    device: detectDeviceLabel(),
+    summary: computeDailySummary(state.progress, state.profile.dailyTargets),
+    telegramServerConfigured: state.telegramServerConfigured,
+    syncingTelegram: state.syncingTelegram,
+    lastTelegramSyncAt: state.lastTelegramSyncAt
+  };
+}
+
+export function computeDailySummary(progress = state.progress, targets = state.profile.dailyTargets) {
+  const skills = {};
+  let totalPct = 0;
+  let totalSeconds = 0;
+  let completedCount = 0;
+
+  SKILLS.forEach((skill) => {
+    const seconds = Math.max(0, Number(progress[`${skill}Seconds`] || 0));
+    const targetMinutes = Math.max(1, Number(targets?.[skill] || SKILL_META[skill].defaultTargetMin));
+    const targetSeconds = targetMinutes * 60;
+    const score = Math.min(100, Math.max(0, Number(progress[`${skill}Score`] || 0)));
+    const completed = Boolean(progress[`${skill}Completed`]) || seconds >= targetSeconds;
+    const timePct = Math.min(100, Math.round((seconds / targetSeconds) * 100));
+    const effectivePct = completed ? Math.max(timePct, 100) : timePct;
+
+    skills[skill] = {
+      seconds,
+      minutes: +(seconds / 60).toFixed(1),
+      targetMinutes,
+      targetSeconds,
+      score,
+      completed,
+      timePct,
+      effectivePct
+    };
+
+    totalPct += effectivePct;
+    totalSeconds += seconds;
+    if (completed) completedCount++;
+  });
+
+  const overallPct = Math.round(totalPct / SKILLS.length);
+  return {
+    skills,
+    overallPct,
+    totalSeconds,
+    totalMinutes: +(totalSeconds / 60).toFixed(1),
+    completedCount,
+    totalSkills: SKILLS.length
+  };
+}
+
+export function formatMinutesSeconds(totalSeconds) {
+  const s = Math.max(0, Math.floor(Number(totalSeconds) || 0));
+  const mins = Math.floor(s / 60);
+  const secs = s % 60;
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+}
+
+// =========================================================
+// FIREBASE SYNC HELPERS
+// =========================================================
+function sanitizeProfileForFirestore(profile, uid) {
+  const targets = { ...defaultTargets(), ...(profile.dailyTargets || {}) };
+  SKILLS.forEach((s) => {
+    targets[s] = Math.min(180, Math.max(1, Math.round(Number(targets[s]) || SKILL_META[s].defaultTargetMin)));
+  });
+
+  return {
+    uid,
+    displayName: String(profile.displayName || 'Pelajar').slice(0, 100),
+    level: ['A1', 'A2', 'B1', 'B2', 'C1'].includes(profile.level) ? profile.level : 'B1',
+    streak: Math.min(10000, Math.max(0, Math.round(Number(profile.streak) || 1))),
+    lastActiveDate: /^\d{4}-\d{2}-\d{2}$/.test(profile.lastActiveDate || '') ? profile.lastActiveDate : getTodayKey(),
+    dailyTargets: targets,
+    telegramLinkCode: /^[A-Z0-9\-]{4,20}$/.test(profile.telegramLinkCode || '') ? profile.telegramLinkCode : generateLinkCode(),
+    telegramChatId: String(profile.telegramChatId || '').slice(0, 40),
+    telegramLinked: Boolean(profile.telegramLinked),
+    telegramDailyTime: /^[0-2][0-9]:[0-5][0-9]$/.test(profile.telegramDailyTime || '') ? profile.telegramDailyTime : '07:00',
+    telegramAutoSend: Boolean(profile.telegramAutoSend),
+    wakeLockEnabled: profile.wakeLockEnabled !== false
+  };
+}
+
+async function ensureUserDocAndProgress(db, user) {
+  const userRef = doc(db, 'users', user.uid);
+  const today = getTodayKey();
+
+  try {
+    const userSnap = await getDoc(userRef);
+    if (!userSnap.exists()) {
+      const merged = sanitizeProfileForFirestore(
+        { ...state.profile, displayName: user.displayName || state.profile.displayName },
+        user.uid
+      );
+      await setDoc(userRef, {
+        ...merged,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp()
+      });
+      state.profile = merged;
+    } else {
+      const remote = userSnap.data();
+      state.profile = {
+        ...createDefaultProfile(user.uid, user.displayName || 'Pelajar'),
+        ...remote,
+        dailyTargets: { ...defaultTargets(), ...(remote.dailyTargets || {}) }
+      };
+    }
+    saveLocalProfile(state.profile);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, `users/${user.uid}`);
+  }
+
+  // Ensure today's dailyProgress doc exists (merge any local seconds earned before sign-in)
+  const progPath = `users/${user.uid}/dailyProgress/${today}`;
+  const progRef = doc(db, 'users', user.uid, 'dailyProgress', today);
+  try {
+    const progSnap = await getDoc(progRef);
+    if (!progSnap.exists()) {
+      const initData = {
+        ...createEmptyProgress(today, user.uid),
+        ...state.progress,
+        ownerId: user.uid,
+        date: today,
+        devicesUsed: Array.from(new Set([...(state.progress.devicesUsed || []), detectDeviceLabel()])).slice(0, 10),
+        mergedTelegramEvents: (state.progress.mergedTelegramEvents || []).slice(0, 50),
+        dailyQuote: String(state.progress.dailyQuote || '').slice(0, 500)
+      };
+      await setDoc(progRef, {
+        ...initData,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp()
+      });
+      state.progress = initData;
+      saveLocalProgress(state.progress);
+    } else {
+      const remote = progSnap.data();
+      state.progress = { ...createEmptyProgress(today, user.uid), ...remote };
+      saveLocalProgress(state.progress);
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, progPath);
+  }
+
+  // Load recent study sessions for today
+  try {
+    const sessQuery = query(
+      collection(db, 'users', user.uid, 'sessions'),
+      where('ownerId', '==', user.uid),
+      where('date', '==', today),
+      orderBy('createdAt', 'desc'),
+      limit(30)
+    );
+    const snap = await getDocs(sessQuery);
+    state.sessions = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+    saveLocalSessions(state.sessions);
+  } catch (err) {
+    // Fallback without orderBy if composite index isn't built yet
+    try {
+      const fallbackQ = query(
+        collection(db, 'users', user.uid, 'sessions'),
+        where('ownerId', '==', user.uid),
+        limit(30)
+      );
+      const snap = await getDocs(fallbackQ);
+      state.sessions = snap.docs
+        .map((d) => ({ id: d.id, ...d.data() }))
+        .filter((s) => s.date === today);
+      saveLocalSessions(state.sessions);
+    } catch (innerErr) {
+      console.warn('Sessions list fallback warning:', innerErr?.message || innerErr);
+    }
+  }
+
+  // Attach live listener for cross-device accumulation (Tablet + HP + Laptop!)
+  if (state.unsubscribeProgress) {
+    state.unsubscribeProgress();
+    state.unsubscribeProgress = null;
+  }
+
+  state.unsubscribeProgress = onSnapshot(
+    progRef,
+    (snap) => {
+      if (snap.exists()) {
+        state.progress = { ...createEmptyProgress(today, user.uid), ...snap.data() };
+        saveLocalProgress(state.progress);
+        notify();
+      }
+    },
+    (error) => {
+      handleFirestoreError(error, OperationType.GET, progPath);
+    }
+  );
+
+  // Sync with Telegram bridge right after connecting
+  await syncFromTelegram();
+  await pushProgressToTelegram({ silent: true });
+  notify();
+}
+
+export async function initProgressStore() {
+  // Check server Telegram config status right away
+  fetchTelegramStatus();
+
+  try {
+    const { auth, db } = await initFirebase();
+    state.db = db;
+
+    onAuthStateChanged(auth, async (user) => {
+      state.authReady = true;
+      state.user = user || null;
+
+      if (user) {
+        try {
+          await ensureUserDocAndProgress(db, user);
+        } catch (err) {
+          console.warn('Firebase sync init warning:', err?.message || err);
+        }
+      } else {
+        if (state.unsubscribeProgress) {
+          state.unsubscribeProgress();
+          state.unsubscribeProgress = null;
+        }
+      }
+
+      // Sync Telegram even when not signed in via Google yet (using local linkCode)
+      await syncFromTelegram();
+      notify();
+    });
+  } catch (err) {
+    console.warn('Firebase init fallback to local:', err?.message || err);
+    state.authReady = true;
+    notify();
+  }
+
+  // Periodically check for Telegram completions while the app stays open
+  setInterval(() => {
+    if (document.visibilityState === 'visible') {
+      syncFromTelegram();
+    }
+  }, 30000);
+
+  window.addEventListener('focus', () => {
+    syncFromTelegram();
+  });
+
+  // Expose legacy global score hook backed by Firestore + Telegram
+  window.updateGlobalScore = (skillName, scoreValue, options = {}) => {
+    if (SKILLS.includes(skillName)) {
+      recordSkillScore(skillName, scoreValue, options);
+    }
+  };
+}
+
+export async function loginWithGoogle() {
+  return signInWithGoogle();
+}
+
+export async function logoutGoogle() {
+  if (state.unsubscribeProgress) {
+    state.unsubscribeProgress();
+    state.unsubscribeProgress = null;
+  }
+  await signOutUser();
+  state.user = null;
+  notify();
+}
+
+// =========================================================
+// CORE MUTATIONS (CUMULATIVE ACROSS DEVICES!)
+// =========================================================
+export async function addStudySeconds(skill, deltaSeconds, options = {}) {
+  if (!SKILLS.includes(skill)) return;
+  const delta = Math.max(0, Math.min(3600, Math.round(Number(deltaSeconds) || 0)));
+  if (delta <= 0) return;
+
+  const today = getTodayKey();
+  if (state.progress.date !== today) {
+    state.progress = createEmptyProgress(today, state.user?.uid || '');
+  }
+
+  const device = String(options.device || detectDeviceLabel()).slice(0, 40);
+  const source = options.source === 'telegram' ? 'telegram' : 'web';
+  const note = String(options.note || `Belajar ${SKILL_META[skill].label}`).slice(0, 200);
+  const secKey = `${skill}Seconds`;
+  const targetSeconds = Math.max(1, Number(state.profile.dailyTargets?.[skill] || SKILL_META[skill].defaultTargetMin)) * 60;
+
+  const nextSeconds = Math.min(86400, (Number(state.progress[secKey]) || 0) + delta);
+  const devices = Array.from(new Set([...(state.progress.devicesUsed || []), device])).slice(0, 10);
+  const becameCompleted = nextSeconds >= targetSeconds && !state.progress[`${skill}Completed`];
+
+  state.progress[secKey] = nextSeconds;
+  state.progress.devicesUsed = devices;
+  if (becameCompleted) {
+    state.progress[`${skill}Completed`] = true;
+  }
+  saveLocalProgress(state.progress);
+
+  if (options.logSession !== false) {
+    const entry = {
+      date: today,
+      skill,
+      device,
+      source,
+      seconds: delta,
+      score: Math.min(100, Math.max(0, Number(options.score || 0))),
+      note
+    };
+    state.sessions = [entry, ...state.sessions].slice(0, 30);
+    saveLocalSessions(state.sessions);
+
+    if (state.user && state.db) {
+      const sessPath = `users/${state.user.uid}/sessions`;
+      addDoc(collection(state.db, 'users', state.user.uid, 'sessions'), {
+        ...entry,
+        ownerId: state.user.uid,
+        createdAt: serverTimestamp()
+      }).catch((err) => handleFirestoreError(err, OperationType.CREATE, sessPath));
+    }
+  }
+
+  notify();
+
+  // Persist atomically to Firestore with increment() so simultaneous tablet+HP+laptop sessions NEVER overwrite each other!
+  if (state.user && state.db) {
+    const progRef = doc(state.db, 'users', state.user.uid, 'dailyProgress', today);
+    const progPath = `users/${state.user.uid}/dailyProgress/${today}`;
+    try {
+      const patch = {
+        [secKey]: increment(delta),
+        devicesUsed: devices,
+        updatedAt: serverTimestamp()
+      };
+      if (becameCompleted) {
+        patch[`${skill}Completed`] = true;
+      }
+      await updateDoc(progRef, patch);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, progPath);
+    }
+  }
+
+  pushProgressToTelegram({
+    silent: !becameCompleted,
+    notifyMessage: becameCompleted
+      ? `🎉 Mantap! Target harian ${SKILL_META[skill].label} (${Math.round(targetSeconds / 60)} menit) hari ini sudah tercapai 100%!`
+      : ''
+  });
+}
+
+export async function recordSkillScore(skill, scoreValue, options = {}) {
+  if (!SKILLS.includes(skill)) return;
+  const today = getTodayKey();
+  if (state.progress.date !== today) {
+    state.progress = createEmptyProgress(today, state.user?.uid || '');
+  }
+
+  const score = Math.min(100, Math.max(0, Math.round(Number(scoreValue) || 0)));
+  const device = String(options.device || detectDeviceLabel()).slice(0, 40);
+  const source = options.source === 'telegram' ? 'telegram' : 'web';
+  const note = String(options.note || `Menyelesaikan latihan ${SKILL_META[skill].label}`).slice(0, 200);
+  const scoreKey = `${skill}Score`;
+  const completedKey = `${skill}Completed`;
+  const markCompleted = options.completed !== false;
+
+  const bestScore = Math.max(Number(state.progress[scoreKey] || 0), score);
+  const devices = Array.from(new Set([...(state.progress.devicesUsed || []), device])).slice(0, 10);
+
+  state.progress[scoreKey] = bestScore;
+  if (markCompleted) state.progress[completedKey] = true;
+  state.progress.devicesUsed = devices;
+  saveLocalProgress(state.progress);
+
+  const entry = {
+    date: today,
+    skill,
+    device,
+    source,
+    seconds: Math.max(0, Math.round(Number(options.seconds) || 0)),
+    score,
+    note
+  };
+  state.sessions = [entry, ...state.sessions].slice(0, 30);
+  saveLocalSessions(state.sessions);
+  notify();
+
+  if (state.user && state.db) {
+    const progRef = doc(state.db, 'users', state.user.uid, 'dailyProgress', today);
+    const progPath = `users/${state.user.uid}/dailyProgress/${today}`;
+    try {
+      const patch = {
+        [scoreKey]: bestScore,
+        [completedKey]: Boolean(state.progress[completedKey]),
+        devicesUsed: devices,
+        updatedAt: serverTimestamp()
+      };
+      await updateDoc(progRef, patch);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, progPath);
+    }
+
+    try {
+      await addDoc(collection(state.db, 'users', state.user.uid, 'sessions'), {
+        ...entry,
+        ownerId: state.user.uid,
+        createdAt: serverTimestamp()
+      });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, `users/${state.user.uid}/sessions`);
+    }
+  }
+
+  pushProgressToTelegram({
+    silent: true,
+    notifyMessage: ''
+  });
+}
+
+export async function updateProfileSettings(partial) {
+  const next = {
+    ...state.profile,
+    ...partial,
+    dailyTargets: { ...defaultTargets(), ...(state.profile.dailyTargets || {}), ...(partial.dailyTargets || {}) }
+  };
+  state.profile = next;
+  saveLocalProfile(next);
+  notify();
+
+  if (state.user && state.db) {
+    const userRef = doc(state.db, 'users', state.user.uid);
+    try {
+      await updateDoc(userRef, {
+        displayName: String(next.displayName || 'Pelajar').slice(0, 100),
+        level: next.level,
+        dailyTargets: next.dailyTargets,
+        telegramDailyTime: next.telegramDailyTime,
+        telegramAutoSend: Boolean(next.telegramAutoSend),
+        wakeLockEnabled: next.wakeLockEnabled !== false,
+        updatedAt: serverTimestamp()
+      });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `users/${state.user.uid}`);
+    }
+  }
+
+  pushProgressToTelegram({ silent: true });
+}
+
+export async function saveDailyQuote(quoteText) {
+  const cleaned = String(quoteText || '').trim().slice(0, 500);
+  if (!cleaned) return;
+  state.progress.dailyQuote = cleaned;
+  saveLocalProgress(state.progress);
+  notify();
+
+  if (state.user && state.db) {
+    const today = getTodayKey();
+    const progRef = doc(state.db, 'users', state.user.uid, 'dailyProgress', today);
+    try {
+      await updateDoc(progRef, {
+        dailyQuote: cleaned,
+        updatedAt: serverTimestamp()
+      });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `users/${state.user.uid}/dailyProgress/${today}`);
+    }
+  }
+}
+
+export async function resetTodayProgress() {
+  const today = getTodayKey();
+  state.progress = createEmptyProgress(today, state.user?.uid || '');
+  state.sessions = [];
+  saveLocalProgress(state.progress);
+  saveLocalSessions([]);
+  notify();
+
+  if (state.user && state.db) {
+    const progRef = doc(state.db, 'users', state.user.uid, 'dailyProgress', today);
+    try {
+      await updateDoc(progRef, {
+        speakingSeconds: 0, listeningSeconds: 0, readingSeconds: 0,
+        writingSeconds: 0, vocabSeconds: 0, grammarSeconds: 0,
+        speakingScore: 0, listeningScore: 0, readingScore: 0,
+        writingScore: 0, vocabScore: 0, grammarScore: 0,
+        speakingCompleted: false, listeningCompleted: false, readingCompleted: false,
+        writingCompleted: false, vocabCompleted: false, grammarCompleted: false,
+        devicesUsed: [],
+        mergedTelegramEvents: [],
+        updatedAt: serverTimestamp()
+      });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `users/${state.user.uid}/dailyProgress/${today}`);
+    }
+  }
+  pushProgressToTelegram({ silent: true });
+}
+
+// =========================================================
+// ACTIVE STUDY TIMER (AUTO-FLUSHES ACROSS DEVICES)
+// =========================================================
+let activeTimer = null;
+
+export function startActiveStudyTimer(skill, note = '') {
+  stopActiveStudyTimer();
+  if (!SKILLS.includes(skill)) return;
+
+  let lastFlush = Date.now();
+  const flush = (logSession = false) => {
+    const now = Date.now();
+    const deltaSec = Math.floor((now - lastFlush) / 1000);
+    if (deltaSec >= 1) {
+      lastFlush = now;
+      addStudySeconds(skill, deltaSec, {
+        note: note || `Sesi ${SKILL_META[skill].label} (${detectDeviceLabel()})`,
+        logSession
+      });
+    }
+  };
+
+  const intervalId = setInterval(() => {
+    if (document.visibilityState === 'visible') {
+      flush(false);
+    }
+  }, 15000);
+
+  const onVisibility = () => {
+    if (document.visibilityState === 'hidden') {
+      flush(false);
+    } else {
+      lastFlush = Date.now();
+    }
+  };
+
+  const onPageHide = () => flush(true);
+
+  document.addEventListener('visibilitychange', onVisibility);
+  window.addEventListener('pagehide', onPageHide);
+
+  activeTimer = {
+    skill,
+    stop: () => {
+      clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('pagehide', onPageHide);
+      flush(true);
+    }
+  };
+}
+
+export function stopActiveStudyTimer() {
+  if (activeTimer) {
+    activeTimer.stop();
+    activeTimer = null;
+  }
+}
+
+// =========================================================
+// TWO-WAY TELEGRAM BRIDGE SYNC
+// =========================================================
+export async function fetchTelegramStatus() {
+  try {
+    const res = await fetch(`/api/telegram/status?linkCode=${encodeURIComponent(state.profile.telegramLinkCode)}`);
+    if (!res.ok) return null;
+    const data = await res.json();
+    state.telegramServerConfigured = Boolean(data.configured);
+    if (data.linked && !state.profile.telegramLinked) {
+      state.profile.telegramLinked = true;
+      state.profile.telegramChatId = String(data.chatIdMasked || '');
+      saveLocalProfile(state.profile);
+      if (state.user && state.db) {
+        updateDoc(doc(state.db, 'users', state.user.uid), {
+          telegramLinked: true,
+          telegramChatId: state.profile.telegramChatId,
+          updatedAt: serverTimestamp()
+        }).catch(() => {});
+      }
+    }
+    notify();
+    return data;
+  } catch {
+    return null;
+  }
+}
+
+export async function syncFromTelegram() {
+  if (state.syncingTelegram || !state.profile.telegramLinkCode) return { merged: 0 };
+  state.syncingTelegram = true;
+  try {
+    const today = getTodayKey();
+    const res = await fetch(
+      `/api/telegram/sync?linkCode=${encodeURIComponent(state.profile.telegramLinkCode)}&date=${encodeURIComponent(today)}`
+    );
+    if (!res.ok) return { merged: 0 };
+    const data = await res.json();
+    state.telegramServerConfigured = Boolean(data.configured);
+    state.lastTelegramSyncAt = new Date().toISOString();
+
+    if (data.linked && !state.profile.telegramLinked) {
+      state.profile.telegramLinked = true;
+      state.profile.telegramChatId = String(data.chatIdMasked || '');
+      saveLocalProfile(state.profile);
+      if (state.user && state.db) {
+        updateDoc(doc(state.db, 'users', state.user.uid), {
+          telegramLinked: true,
+          telegramChatId: state.profile.telegramChatId,
+          updatedAt: serverTimestamp()
+        }).catch(() => {});
+      }
+    }
+
+    const events = Array.isArray(data.events) ? data.events : [];
+    const seen = new Set(state.progress.mergedTelegramEvents || []);
+    const newEvents = events.filter((ev) => ev && ev.id && !seen.has(ev.id) && SKILLS.includes(ev.skill));
+
+    if (newEvents.length === 0) {
+      notify();
+      return { merged: 0 };
+    }
+
+    const patch = {};
+    const devices = new Set(state.progress.devicesUsed || []);
+    devices.add('Telegram');
+
+    newEvents.forEach((ev) => {
+      seen.add(ev.id);
+      const sec = Math.max(0, Math.min(14400, Math.round(Number(ev.seconds) || 0)));
+      const sc = Math.max(0, Math.min(100, Math.round(Number(ev.score) || 0)));
+      if (sec > 0) {
+        state.progress[`${ev.skill}Seconds`] = Math.min(86400, Number(state.progress[`${ev.skill}Seconds`] || 0) + sec);
+        patch[`${ev.skill}Seconds`] = state.progress[`${ev.skill}Seconds`];
+      }
+      if (sc > 0) {
+        state.progress[`${ev.skill}Score`] = Math.max(Number(state.progress[`${ev.skill}Score`] || 0), sc);
+        patch[`${ev.skill}Score`] = state.progress[`${ev.skill}Score`];
+      }
+      if (ev.completed) {
+        state.progress[`${ev.skill}Completed`] = true;
+        patch[`${ev.skill}Completed`] = true;
+      }
+
+      const sessEntry = {
+        date: today,
+        skill: ev.skill,
+        device: 'Telegram',
+        source: 'telegram',
+        seconds: sec,
+        score: sc,
+        note: String(ev.note || `Selesai via Telegram (${SKILL_META[ev.skill].label})`).slice(0, 200)
+      };
+      state.sessions = [sessEntry, ...state.sessions].slice(0, 30);
+
+      if (state.user && state.db) {
+        addDoc(collection(state.db, 'users', state.user.uid, 'sessions'), {
+          ...sessEntry,
+          ownerId: state.user.uid,
+          createdAt: serverTimestamp()
+        }).catch(() => {});
+      }
+    });
+
+    state.progress.devicesUsed = Array.from(devices).slice(0, 10);
+    state.progress.mergedTelegramEvents = Array.from(seen).slice(-50);
+    saveLocalProgress(state.progress);
+    saveLocalSessions(state.sessions);
+
+    if (state.user && state.db) {
+      const progRef = doc(state.db, 'users', state.user.uid, 'dailyProgress', today);
+      await updateDoc(progRef, {
+        ...patch,
+        devicesUsed: state.progress.devicesUsed,
+        mergedTelegramEvents: state.progress.mergedTelegramEvents,
+        updatedAt: serverTimestamp()
+      }).catch((err) => handleFirestoreError(err, OperationType.UPDATE, `users/${state.user.uid}/dailyProgress/${today}`));
+    }
+
+    notify();
+    return { merged: newEvents.length };
+  } catch (err) {
+    console.warn('Telegram sync warning:', err?.message || err);
+    return { merged: 0 };
+  } finally {
+    state.syncingTelegram = false;
+  }
+}
+
+export async function pushProgressToTelegram(options = {}) {
+  if (!state.profile.telegramLinkCode) return;
+  try {
+    const summary = computeDailySummary(state.progress, state.profile.dailyTargets);
+    await fetch('/api/telegram/push-progress', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        linkCode: state.profile.telegramLinkCode,
+        date: getTodayKey(),
+        displayName: state.profile.displayName,
+        dailyTargets: state.profile.dailyTargets,
+        telegramDailyTime: state.profile.telegramDailyTime,
+        telegramAutoSend: state.profile.telegramAutoSend,
+        progress: state.progress,
+        summary,
+        notifyMessage: options.silent ? '' : (options.notifyMessage || '')
+      })
+    });
+  } catch {}
+}
+
+export async function sendTelegramAction(action, payload = {}) {
+  const res = await fetch('/api/telegram/send', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      linkCode: state.profile.telegramLinkCode,
+      action,
+      ...payload
+    })
+  });
+  return res.json();
+}

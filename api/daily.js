@@ -1,92 +1,114 @@
+import { generateTextWithGemini, extractJsonFromText } from '../server/gemini.js';
+
 export default async function handler(req, res) {
-    res.setHeader('Access-Control-Allow-Origin', '*');
-    res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
 
-    if (req.method === 'OPTIONS') return res.status(200).end();
-    if (req.method !== 'POST') return res.status(405).json({ error: 'Metode tidak diizinkan.' });
+  if (req.method === 'OPTIONS') return res.status(200).end();
+  if (req.method !== 'POST') return res.status(405).json({ error: 'Metode tidak diizinkan.' });
 
-    const keys = [
-        process.env.GEMINI_KEY_1,
-        process.env.GEMINI_KEY_2,
-        process.env.GEMINI_KEY_3,
-        process.env.GEMINI_API_KEY
-    ].filter(Boolean);
-    if (keys.length === 0) return res.status(500).json({ error: "API Keys tidak ditemukan." });
+  const { action, type, currentMaterial } = req.body || {};
 
-    const activeKey = keys[Math.floor(Math.random() * keys.length)];
-    const models = ["gemini-3.5-flash", "gemini-2.5-flash"];
-
-    const { action, type, currentMaterial } = req.body || {};
-    let prompt = "";
-
+  try {
     if (action === 'get-quizzes') {
-        prompt = `Based on this learning material: ${JSON.stringify(currentMaterial || {})}, generate EXACTLY 5 multiple choice quiz questions.
-Output MUST be strictly in valid JSON format matching:
-{
-  "quizzes": [
-    {
-      "question": "Question text in English?",
-      "options": ["Option A", "Option B", "Option C", "Option D"],
-      "answer": "Exact matching string of correct option",
-      "explanation": "Penjelasan singkat dalam Bahasa Indonesia."
-    }
-  ]
-}`;
-    } else {
-        if (type === 'vocab') {
-            prompt = `Generate 5 daily English vocabulary items.
-Output MUST be strictly a valid JSON array:
-[
-  { "theme": "General", "word": "Word", "meaning": "Arti Indonesia", "example": "Example sentence." }
-]`;
-        } else {
-            prompt = `Generate 5 essential English grammar topics.
-Output MUST be strictly a valid JSON array:
-[
-  { "topic": "Topic Name", "explanation": "Penjelasan Indonesia", "formula": "Subject + ..." }
-]`;
-        }
-    }
-
-    let lastError = null;
-
-    for (const modelName of models) {
-        const GEMINI_API_URL = `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${activeKey}`;
-
-        try {
-            const response = await fetch(GEMINI_API_URL, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    contents: [{ parts: [{ text: prompt }] }],
-                    generationConfig: { responseMimeType: "application/json" }
-                })
-            });
-
-            if (!response.ok) throw new Error("Gagal dari Google API");
-
-            const data = await response.json();
-            let rawText = data.candidates?.[0]?.content?.parts?.[0]?.text;
-            if (!rawText) throw new Error("Respons AI kosong.");
-
-            rawText = rawText.replace(/```json/gi, "").replace(/```/g, "").trim();
-
-            const isArrayReq = action !== 'get-quizzes';
-            const firstOpen = rawText.indexOf(isArrayReq ? '[' : '{');
-            const lastClose = rawText.lastIndexOf(isArrayReq ? ']' : '}');
-            if (firstOpen !== -1 && lastClose !== -1) {
-                rawText = rawText.substring(firstOpen, lastClose + 1);
+      const raw = await generateTextWithGemini({
+        systemInstruction: 'Generate EXACTLY 5 multiple choice English quiz questions strictly in JSON.',
+        input: `Based on this learning material: ${JSON.stringify(currentMaterial || {})}, generate 5 multiple choice quiz questions with Indonesian explanations.`,
+        model: 'gemini-helium',
+        expectJson: true,
+        jsonSchema: {
+          type: 'object',
+          properties: {
+            quizzes: {
+              type: 'array',
+              items: {
+                type: 'object',
+                properties: {
+                  question: { type: 'string' },
+                  options: { type: 'array', items: { type: 'string' } },
+                  answer: { type: 'string' },
+                  explanation: { type: 'string' }
+                },
+                required: ['question', 'options', 'answer', 'explanation']
+              }
             }
-
-            return res.status(200).json(JSON.parse(rawText));
-
-        } catch (err) {
-            lastError = err.message;
-            console.warn(`Daily API (${modelName}) warning:`, err.message);
-        }
+          },
+          required: ['quizzes']
+        },
+        timeoutMs: 14000
+      });
+      const parsed = extractJsonFromText(raw);
+      if (parsed?.quizzes?.length) return res.status(200).json(parsed);
+    } else if (type === 'vocab') {
+      const raw = await generateTextWithGemini({
+        systemInstruction: 'Generate 5 daily English vocabulary items for Indonesian learners strictly in JSON array format.',
+        input: 'Create 5 useful daily English vocabulary items with theme, word, Indonesian meaning, and example sentence.',
+        model: 'gemini-helium',
+        expectJson: true,
+        jsonSchema: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              theme: { type: 'string' },
+              word: { type: 'string' },
+              meaning: { type: 'string' },
+              example: { type: 'string' }
+            },
+            required: ['theme', 'word', 'meaning', 'example']
+          }
+        },
+        timeoutMs: 14000
+      });
+      const parsed = extractJsonFromText(raw);
+      if (Array.isArray(parsed) && parsed.length > 0) return res.status(200).json(parsed);
+    } else {
+      const raw = await generateTextWithGemini({
+        systemInstruction: 'Generate 5 essential English grammar topics for Indonesian learners strictly in JSON array format.',
+        input: 'Create 5 essential English grammar topics with Indonesian explanation and formula.',
+        model: 'gemini-helium',
+        expectJson: true,
+        jsonSchema: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              topic: { type: 'string' },
+              explanation: { type: 'string' },
+              formula: { type: 'string' }
+            },
+            required: ['topic', 'explanation', 'formula']
+          }
+        },
+        timeoutMs: 14000
+      });
+      const parsed = extractJsonFromText(raw);
+      if (Array.isArray(parsed) && parsed.length > 0) return res.status(200).json(parsed);
     }
+  } catch (err) {
+    console.warn('[Daily Fallback]:', err?.message || err);
+  }
 
-    console.error("Error Daily API:", lastError);
-    return res.status(500).json({ error: lastError });
+  if (action === 'get-quizzes') {
+    return res.status(200).json({
+      quizzes: [
+        {
+          question: 'Choose the best meaning of "Consistent":',
+          options: ['Konsisten', 'Terlambat', 'Acak', 'Lelah'],
+          answer: 'Konsisten',
+          explanation: '"Consistent" berarti konsisten dan terus berlanjut secara teratur.'
+        }
+      ]
+    });
+  }
+  if (type === 'vocab') {
+    return res.status(200).json([
+      { theme: 'Daily Habit', word: 'Consistent', meaning: 'Konsisten', example: 'Stay consistent every day.' },
+      { theme: 'Daily Habit', word: 'Improve', meaning: 'Meningkatkan', example: 'Practice helps you improve faster.' }
+    ]);
+  }
+  return res.status(200).json([
+    { topic: 'Present Simple', explanation: 'Menyatakan kebiasaan sehari-hari.', formula: 'Subject + V1(s/es)' }
+  ]);
 }

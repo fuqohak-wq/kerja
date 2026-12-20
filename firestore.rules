@@ -1,0 +1,235 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Reusable Hardened Primitives
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidDateId(id) {
+      return id is string && id.size() == 10 && id.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isVerified() && request.auth.uid == userId;
+    }
+
+    function isBoundedNumber(val, minVal, maxVal) {
+      return val is number && val >= minVal && val <= maxVal;
+    }
+
+    function isValidDailyTargets(targets) {
+      return targets is map
+        && targets.keys().hasAll(['speaking', 'listening', 'reading', 'writing', 'vocab', 'grammar'])
+        && targets.keys().hasOnly(['speaking', 'listening', 'reading', 'writing', 'vocab', 'grammar'])
+        && isBoundedNumber(targets.speaking, 1, 180)
+        && isBoundedNumber(targets.listening, 1, 180)
+        && isBoundedNumber(targets.reading, 1, 180)
+        && isBoundedNumber(targets.writing, 1, 180)
+        && isBoundedNumber(targets.vocab, 1, 180)
+        && isBoundedNumber(targets.grammar, 1, 180);
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll([
+          'uid', 'displayName', 'level', 'streak', 'lastActiveDate',
+          'dailyTargets', 'telegramLinkCode', 'telegramChatId', 'telegramLinked',
+          'telegramDailyTime', 'telegramAutoSend', 'wakeLockEnabled',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'displayName', 'level', 'streak', 'lastActiveDate',
+          'dailyTargets', 'telegramLinkCode', 'telegramChatId', 'telegramLinked',
+          'telegramDailyTime', 'telegramAutoSend', 'wakeLockEnabled',
+          'createdAt', 'updatedAt'
+        ])
+        && data.uid is string && data.uid.size() <= 128 && data.uid == userId && data.uid == request.auth.uid
+        && data.displayName is string && data.displayName.size() <= 100
+        && data.level is string && data.level in ['A1', 'A2', 'B1', 'B2', 'C1']
+        && isBoundedNumber(data.streak, 0, 10000)
+        && data.lastActiveDate is string && isValidDateId(data.lastActiveDate)
+        && isValidDailyTargets(data.dailyTargets)
+        && data.telegramLinkCode is string && data.telegramLinkCode.size() >= 4 && data.telegramLinkCode.size() <= 20
+        && data.telegramLinkCode.matches('^[A-Z0-9\\-]+$')
+        && data.telegramChatId is string && data.telegramChatId.size() <= 40
+        && data.telegramLinked is bool
+        && data.telegramDailyTime is string && data.telegramDailyTime.size() == 5
+        && data.telegramDailyTime.matches('^[0-2][0-9]:[0-5][0-9]$')
+        && data.telegramAutoSend is bool
+        && data.wakeLockEnabled is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidStringList(listVal, maxLen) {
+      return listVal is list
+        && listVal.size() <= maxLen
+        && (listVal.size() == 0 || (listVal[0] is string && listVal[0].size() <= 80));
+    }
+
+    function isValidDailyProgress(data, userId, dateId) {
+      return data.keys().hasAll([
+          'ownerId', 'date',
+          'speakingSeconds', 'listeningSeconds', 'readingSeconds', 'writingSeconds', 'vocabSeconds', 'grammarSeconds',
+          'speakingScore', 'listeningScore', 'readingScore', 'writingScore', 'vocabScore', 'grammarScore',
+          'speakingCompleted', 'listeningCompleted', 'readingCompleted', 'writingCompleted', 'vocabCompleted', 'grammarCompleted',
+          'devicesUsed', 'mergedTelegramEvents', 'dailyQuote', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'date',
+          'speakingSeconds', 'listeningSeconds', 'readingSeconds', 'writingSeconds', 'vocabSeconds', 'grammarSeconds',
+          'speakingScore', 'listeningScore', 'readingScore', 'writingScore', 'vocabScore', 'grammarScore',
+          'speakingCompleted', 'listeningCompleted', 'readingCompleted', 'writingCompleted', 'vocabCompleted', 'grammarCompleted',
+          'devicesUsed', 'mergedTelegramEvents', 'dailyQuote', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId.size() <= 128 && data.ownerId == userId && data.ownerId == request.auth.uid
+        && data.date is string && data.date == dateId && isValidDateId(data.date)
+        && isBoundedNumber(data.speakingSeconds, 0, 86400)
+        && isBoundedNumber(data.listeningSeconds, 0, 86400)
+        && isBoundedNumber(data.readingSeconds, 0, 86400)
+        && isBoundedNumber(data.writingSeconds, 0, 86400)
+        && isBoundedNumber(data.vocabSeconds, 0, 86400)
+        && isBoundedNumber(data.grammarSeconds, 0, 86400)
+        && isBoundedNumber(data.speakingScore, 0, 100)
+        && isBoundedNumber(data.listeningScore, 0, 100)
+        && isBoundedNumber(data.readingScore, 0, 100)
+        && isBoundedNumber(data.writingScore, 0, 100)
+        && isBoundedNumber(data.vocabScore, 0, 100)
+        && isBoundedNumber(data.grammarScore, 0, 100)
+        && data.speakingCompleted is bool
+        && data.listeningCompleted is bool
+        && data.readingCompleted is bool
+        && data.writingCompleted is bool
+        && data.vocabCompleted is bool
+        && data.grammarCompleted is bool
+        && isValidStringList(data.devicesUsed, 10)
+        && isValidStringList(data.mergedTelegramEvents, 50)
+        && data.dailyQuote is string && data.dailyQuote.size() <= 500
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidStudySession(data, userId) {
+      return data.keys().hasAll(['ownerId', 'date', 'skill', 'device', 'source', 'seconds', 'score', 'note', 'createdAt'])
+        && data.keys().hasOnly(['ownerId', 'date', 'skill', 'device', 'source', 'seconds', 'score', 'note', 'createdAt'])
+        && data.ownerId is string && data.ownerId.size() <= 128 && data.ownerId == userId && data.ownerId == request.auth.uid
+        && data.date is string && isValidDateId(data.date)
+        && data.skill is string && data.skill in ['speaking', 'listening', 'reading', 'writing', 'vocab', 'grammar']
+        && data.device is string && data.device.size() >= 1 && data.device.size() <= 40
+        && data.source is string && data.source in ['web', 'telegram']
+        && isBoundedNumber(data.seconds, 0, 14400)
+        && isBoundedNumber(data.score, 0, 100)
+        && data.note is string && data.note.size() <= 200
+        && data.createdAt is timestamp;
+    }
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'displayName', 'level', 'dailyTargets', 'telegramDailyTime', 'telegramAutoSend', 'wakeLockEnabled', 'updatedAt'
+          ]) ||
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'telegramLinkCode', 'telegramChatId', 'telegramLinked', 'updatedAt'
+          ]) ||
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'streak', 'lastActiveDate', 'updatedAt'
+          ])
+        );
+      allow delete: if false;
+
+      match /dailyProgress/{dateId} {
+        allow get: if isValidId(userId) && isValidDateId(dateId) && isOwner(userId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(userId)
+          && isValidDateId(dateId)
+          && isOwner(userId)
+          && isValidDailyProgress(incoming(), userId, dateId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+        allow update: if isValidId(userId)
+          && isValidDateId(dateId)
+          && isOwner(userId)
+          && isValidDailyProgress(incoming(), userId, dateId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().date == existing().date
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId))
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'speakingSeconds', 'listeningSeconds', 'readingSeconds',
+              'writingSeconds', 'vocabSeconds', 'grammarSeconds',
+              'devicesUsed', 'updatedAt'
+            ]) ||
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'speakingScore', 'listeningScore', 'readingScore',
+              'writingScore', 'vocabScore', 'grammarScore',
+              'speakingCompleted', 'listeningCompleted', 'readingCompleted',
+              'writingCompleted', 'vocabCompleted', 'grammarCompleted',
+              'devicesUsed', 'mergedTelegramEvents', 'updatedAt'
+            ]) ||
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'speakingSeconds', 'listeningSeconds', 'readingSeconds',
+              'writingSeconds', 'vocabSeconds', 'grammarSeconds',
+              'speakingScore', 'listeningScore', 'readingScore',
+              'writingScore', 'vocabScore', 'grammarScore',
+              'speakingCompleted', 'listeningCompleted', 'readingCompleted',
+              'writingCompleted', 'vocabCompleted', 'grammarCompleted',
+              'devicesUsed', 'mergedTelegramEvents', 'dailyQuote', 'updatedAt'
+            ])
+          );
+        allow delete: if isValidId(userId) && isValidDateId(dateId) && isOwner(userId);
+      }
+
+      match /sessions/{sessionId} {
+        allow get: if isValidId(userId) && isValidId(sessionId) && isOwner(userId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(userId)
+          && isValidId(sessionId)
+          && isOwner(userId)
+          && isValidStudySession(incoming(), userId)
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+        allow update: if false;
+        allow delete: if isValidId(userId) && isValidId(sessionId) && isOwner(userId);
+      }
+    }
+  }
+}

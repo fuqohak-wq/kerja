@@ -1,0 +1,131 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private user learning preferences, daily minute targets, and Telegram pairing configuration.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "maxLength": 100 },
+        "level": { "type": "string", "enum": ["A1", "A2", "B1", "B2", "C1"] },
+        "streak": { "type": "number" },
+        "lastActiveDate": { "type": "string", "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "dailyTargets": { "type": "object" },
+        "telegramLinkCode": { "type": "string", "maxLength": 20, "pattern": "^[A-Z0-9\\-]+$" },
+        "telegramChatId": { "type": "string", "maxLength": 40 },
+        "telegramLinked": { "type": "boolean" },
+        "telegramDailyTime": { "type": "string", "maxLength": 5, "pattern": "^[0-2][0-9]:[0-5][0-9]$" },
+        "telegramAutoSend": { "type": "boolean" },
+        "wakeLockEnabled": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "level",
+        "streak",
+        "lastActiveDate",
+        "dailyTargets",
+        "telegramLinkCode",
+        "telegramChatId",
+        "telegramLinked",
+        "telegramDailyTime",
+        "telegramAutoSend",
+        "wakeLockEnabled",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "DailyProgress": {
+      "title": "DailyProgress",
+      "description": "Cumulative daily learning time (in seconds), best quiz scores, and task completion across tablet, phone, laptop, and Telegram.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "date": { "type": "string", "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "speakingSeconds": { "type": "number" },
+        "listeningSeconds": { "type": "number" },
+        "readingSeconds": { "type": "number" },
+        "writingSeconds": { "type": "number" },
+        "vocabSeconds": { "type": "number" },
+        "grammarSeconds": { "type": "number" },
+        "speakingScore": { "type": "number" },
+        "listeningScore": { "type": "number" },
+        "readingScore": { "type": "number" },
+        "writingScore": { "type": "number" },
+        "vocabScore": { "type": "number" },
+        "grammarScore": { "type": "number" },
+        "speakingCompleted": { "type": "boolean" },
+        "listeningCompleted": { "type": "boolean" },
+        "readingCompleted": { "type": "boolean" },
+        "writingCompleted": { "type": "boolean" },
+        "vocabCompleted": { "type": "boolean" },
+        "grammarCompleted": { "type": "boolean" },
+        "devicesUsed": { "type": "array" },
+        "mergedTelegramEvents": { "type": "array" },
+        "dailyQuote": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "date",
+        "speakingSeconds",
+        "listeningSeconds",
+        "readingSeconds",
+        "writingSeconds",
+        "vocabSeconds",
+        "grammarSeconds",
+        "speakingScore",
+        "listeningScore",
+        "readingScore",
+        "writingScore",
+        "vocabScore",
+        "grammarScore",
+        "speakingCompleted",
+        "listeningCompleted",
+        "readingCompleted",
+        "writingCompleted",
+        "vocabCompleted",
+        "grammarCompleted",
+        "devicesUsed",
+        "mergedTelegramEvents",
+        "dailyQuote",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "StudySession": {
+      "title": "StudySession",
+      "description": "Append-only log entry representing study time or completed quiz from a specific device or Telegram.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "date": { "type": "string", "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "skill": { "type": "string", "enum": ["speaking", "listening", "reading", "writing", "vocab", "grammar"] },
+        "device": { "type": "string", "maxLength": 40 },
+        "source": { "type": "string", "enum": ["web", "telegram"] },
+        "seconds": { "type": "number" },
+        "score": { "type": "number" },
+        "note": { "type": "string", "maxLength": 200 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "date", "skill", "device", "source", "seconds", "score", "note", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Owner-only user profile and settings document."
+    },
+    "/users/{userId}/dailyProgress/{dateId}": {
+      "schema": { "$ref": "#/entities/DailyProgress" },
+      "description": "Owner-only daily accumulated progress across tablet, phone, laptop, and Telegram."
+    },
+    "/users/{userId}/sessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/StudySession" },
+      "description": "Owner-only study session audit log per device/source."
+    }
+  }
+}

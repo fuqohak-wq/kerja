@@ -1,58 +1,151 @@
-export async function renderProgress(container) {
-    container.innerHTML = `
-        <div style="max-width: 800px; margin: 0 auto; padding: 15px; box-sizing: border-box;">
-            <div style="background: linear-gradient(135deg, #1a73e8 0%, #0d47a1 100%); color: white; padding: 20px; border-radius: 16px; margin-bottom: 20px; text-align:center;">
-                <h2 style="margin:0; color:white !important;">📊 Dashboard Progress</h2>
-                <p style="margin:5px 0 0 0; color:#ffeb3b !important; font-size:0.9rem;">Statistik dan grafik kemampuan belajar Anda secara real-time.</p>
-            </div>
+import {
+  SKILLS,
+  SKILL_META,
+  getSnapshot,
+  subscribeStore,
+  syncFromTelegram,
+  resetTodayProgress,
+  formatMinutesSeconds
+} from '../services/progressStore.js';
 
-            <div style="display: grid; grid-template-columns: repeat(2, 1fr); gap: 15px; margin-bottom: 20px;">
-                <div style="background: #fff; padding: 20px; border-radius: 14px; text-align: center; border: 1px solid #e0e0e0; box-shadow: 0 2px 4px rgba(0,0,0,0.05);">
-                    <span style="font-size: 2rem;">🔥</span>
-                    <h3 id="streak-count" style="margin: 5px 0 0 0; color: #1a73e8;">Memuat...</h3>
-                    <p style="margin: 0; color: #5f6368; font-size: 0.85rem;">Streak Harian</p>
-                </div>
-                <div style="background: #fff; padding: 20px; border-radius: 14px; text-align: center; border: 1px solid #e0e0e0; box-shadow: 0 2px 4px rgba(0,0,0,0.05);">
-                    <span style="font-size: 2rem;">🏆</span>
-                    <h3 id="latest-score-b6" style="margin: 5px 0 0 0; color: #34a853;">Memuat...</h3>
-                    <p style="margin: 0; color: #5f6368; font-size: 0.85rem;">Skor Terakhir (Sheet B6)</p>
-                </div>
-            </div>
+function escapeHtml(value) {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
 
-            <div style="background: #fff; padding: 20px; border-radius: 16px; border: 1px solid #e0e0e0; box-shadow: 0 2px 4px rgba(0,0,0,0.05);">
-                <h3 style="margin-top: 0; color: #202124; font-size: 1.1rem; border-bottom: 2px solid #f1f3f4; padding-bottom: 10px;">📈 Grafik Perkembangan Nilai</h3>
-                <div id="chart-container" style="min-height: 180px; display: flex; align-items: flex-end; justify-content: space-around; gap: 10px; padding-top: 20px; border-bottom: 2px solid #ddd;">
-                    </div>
-                <p style="text-align: center; color: #70757a; font-size: 0.8rem; margin-top: 15px;">Grafik diperbarui otomatis berdasarkan riwayat sesi belajar Anda.</p>
-            </div>
+export function renderProgress(container) {
+  const snap = getSnapshot();
+
+  container.innerHTML = `
+    <div style="max-width: 800px; margin: 0 auto;">
+      <div style="background: linear-gradient(135deg, #1a73e8 0%, #0d47a1 100%); color: white; padding: 18px; border-radius: 16px; margin-bottom: 16px; text-align:center;">
+        <h2 style="margin:0; color:white !important;">📊 Dashboard Progress</h2>
+        <p style="margin:4px 0 0 0; color:#e8f0fe !important; font-size:0.85rem;">Akumulasi otomatis dari Tablet, HP, Laptop, dan Telegram.</p>
+      </div>
+
+      <div style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 16px;">
+        <div style="background: #fff; padding: 14px 10px; border-radius: 12px; text-align: center; border: 1px solid #dadce0;">
+          <div style="font-size: 1.4rem;">🎯</div>
+          <div id="prog-overall-pct" style="font-weight:700; font-size:1.15rem; color:#1a73e8;">${snap.summary.overallPct}%</div>
+          <div style="font-size:0.72rem; color:#5f6368;">Target Hari Ini</div>
         </div>
-    `;
+        <div style="background: #fff; padding: 14px 10px; border-radius: 12px; text-align: center; border: 1px solid #dadce0;">
+          <div style="font-size: 1.4rem;">⏱️</div>
+          <div id="prog-total-min" style="font-weight:700; font-size:1.15rem; color:#137333;">${snap.summary.totalMinutes} mnt</div>
+          <div style="font-size:0.72rem; color:#5f6368;">Total Akumulasi</div>
+        </div>
+        <div style="background: #fff; padding: 14px 10px; border-radius: 12px; text-align: center; border: 1px solid #dadce0;">
+          <div style="font-size: 1.4rem;">✅</div>
+          <div id="prog-completed" style="font-weight:700; font-size:1.15rem; color:#e37400;">${snap.summary.completedCount}/6</div>
+          <div style="font-size:0.72rem; color:#5f6368;">Tugas Selesai</div>
+        </div>
+      </div>
 
-    try {
-        const res = await fetch('/api/submit-score');
-        const data = await res.json();
+      <div style="background: #fff; padding: 16px; border-radius: 14px; border: 1px solid #dadce0; margin-bottom: 16px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px; gap:8px; flex-wrap:wrap;">
+          <h3 style="margin:0; font-size:1rem; color:#202124;">Rincian Per Skill Hari Ini</h3>
+          <button id="btn-prog-sync-tg" type="button" style="background:#0088cc; color:#fff; border:none; padding:6px 12px; border-radius:20px; font-size:0.75rem; font-weight:600; cursor:pointer;">🔄 Sinkron Telegram</button>
+        </div>
 
-        // Update nilai Streak & Skor B6 dari server/Google Sheet
-        container.querySelector('#streak-count').innerText = `${data.streak || 1} Hari`;
-        container.querySelector('#latest-score-b6').innerText = data.scoreB6 || 0;
+        <div id="prog-skills-list" style="display:flex; flex-direction:column; gap:12px;"></div>
+      </div>
 
-        // Render Grafik Batang (Bar Chart)
-        const chartArea = container.querySelector('#chart-container');
-        if (data.history && data.history.length > 0) {
-            chartArea.innerHTML = data.history.map(item => `
-                <div style="display: flex; flex-direction: column; align-items: center; height: 100%; justify-content: flex-end; flex: 1;">
-                    <span style="font-size: 0.75rem; font-weight: bold; color: #1a73e8; margin-bottom: 5px;">${item.score}</span>
-                    <div style="width: 100%; max-width: 40px; background: linear-gradient(to top, #1a73e8, #4285f4); border-radius: 6px 6px 0 0; height: ${Math.max(item.score, 15)}%;"></div>
-                    <span style="font-size: 0.7rem; color: #5f6368; margin-top: 5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 60px;">${item.date}</span>
-                </div>
-            `).join('');
-        } else {
-            chartArea.innerHTML = `<p style="color: #70757a; width: 100%; text-align: center; padding: 40px 0;">Belum ada data grafik. Selesaikan latihan dan klik "Saya Selesai Ujian Hari Ini" di beranda!</p>`;
-        }
+      <div style="background: #fff; padding: 16px; border-radius: 14px; border: 1px solid #dadce0; margin-bottom: 16px;">
+        <h3 style="margin:0 0 10px 0; font-size:1rem; color:#202124;">📱 Riwayat Sesi Per Perangkat</h3>
+        <div id="prog-sessions-list" style="font-size:0.85rem; color:#5f6368;"></div>
+      </div>
 
-    } catch (err) {
-        container.querySelector('#streak-count').innerText = "1 Hari";
-        container.querySelector('#latest-score-b6').innerText = "0";
-        container.querySelector('#chart-container').innerHTML = `<p style="color: red; text-align: center; padding: 40px 0;">Gagal memuat data progress dari server.</p>`;
+      <div style="display:flex; justify-content:flex-end;">
+        <button id="btn-reset-scores" type="button" style="background:#fce8e6; color:#d93025; border:1px solid #f5c6cb; padding:9px 14px; border-radius:8px; cursor:pointer; font-weight:600; font-size:0.85rem;">🗑️ Reset Progres Hari Ini</button>
+      </div>
+    </div>
+  `;
+
+  function paint(cur) {
+    const overallEl = container.querySelector('#prog-overall-pct');
+    const totalEl = container.querySelector('#prog-total-min');
+    const compEl = container.querySelector('#prog-completed');
+    const skillsList = container.querySelector('#prog-skills-list');
+    const sessList = container.querySelector('#prog-sessions-list');
+
+    if (overallEl) overallEl.textContent = `${cur.summary.overallPct}%`;
+    if (totalEl) totalEl.textContent = `${cur.summary.totalMinutes} mnt`;
+    if (compEl) compEl.textContent = `${cur.summary.completedCount}/6`;
+
+    if (skillsList) {
+      skillsList.innerHTML = SKILLS.map((skill) => {
+        const meta = SKILL_META[skill];
+        const s = cur.summary.skills[skill];
+        return `
+          <div>
+            <div style="display:flex; justify-content:space-between; align-items:center; font-size:0.86rem; margin-bottom:4px;">
+              <strong>${meta.icon} ${meta.label} ${s.completed ? '✅' : ''}</strong>
+              <span style="color:#5f6368;">${formatMinutesSeconds(s.seconds)} / ${s.targetMinutes}:00 (${s.effectivePct}%) • Skor ${s.score}/100</span>
+            </div>
+            <div style="height:9px; background:#f1f3f4; border-radius:999px; overflow:hidden;">
+              <div style="height:100%; width:${s.effectivePct}%; background:${s.completed ? '#34a853' : meta.color}; transition:width 0.3s ease;"></div>
+            </div>
+          </div>
+        `;
+      }).join('');
     }
+
+    if (sessList) {
+      const sessions = cur.sessions || [];
+      if (sessions.length === 0) {
+        sessList.innerHTML = '<p style="margin:0; text-align:center; padding:14px 0;">Belum ada sesi hari ini. Mulai latihan di Beranda atau Telegram!</p>';
+      } else {
+        // Aggregate minutes by device for instant clarity (e.g., Tablet: 2m, HP: 4m, Laptop: 5m)
+        const byDevice = new Map();
+        sessions.forEach((entry) => {
+          const dev = entry.device || 'Web';
+          byDevice.set(dev, (byDevice.get(dev) || 0) + (Number(entry.seconds) || 0));
+        });
+        const deviceSummary = Array.from(byDevice.entries())
+          .map(([dev, sec]) => `<span style="display:inline-block; background:#e8f0fe; color:#185abc; padding:3px 9px; border-radius:12px; font-size:0.76rem; font-weight:600; margin:0 6px 8px 0;">${escapeHtml(dev)}: ${(sec / 60).toFixed(1)} mnt</span>`)
+          .join('');
+
+        const rows = sessions.slice(0, 12).map((entry) => {
+          const meta = SKILL_META[entry.skill] || { icon: '📘', label: entry.skill };
+          const sourceBadge = entry.source === 'telegram' ? '✈️ Telegram' : `💻 ${escapeHtml(entry.device || 'Web')}`;
+          return `
+            <div style="display:flex; justify-content:space-between; align-items:center; padding:8px 0; border-top:1px solid #f1f3f4; gap:8px;">
+              <div>
+                <div style="font-weight:600; color:#202124;">${meta.icon} ${escapeHtml(entry.note || meta.label)}</div>
+                <div style="font-size:0.74rem; color:#5f6368;">${sourceBadge}${entry.score ? ` • Skor ${entry.score}` : ''}</div>
+              </div>
+              <div style="font-weight:700; color:#1a73e8; white-space:nowrap;">+${formatMinutesSeconds(entry.seconds || 0)}</div>
+            </div>
+          `;
+        }).join('');
+
+        sessList.innerHTML = `<div style="margin-bottom:4px;">${deviceSummary}</div>${rows}`;
+      }
+    }
+  }
+
+  const unsub = subscribeStore(paint);
+
+  container.querySelector('#btn-prog-sync-tg').onclick = async (e) => {
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    btn.textContent = '⏳ Menyinkron...';
+    const res = await syncFromTelegram();
+    btn.textContent = res.merged > 0 ? `✅ +${res.merged} diperbarui` : '✅ Sudah terbaru';
+    setTimeout(() => {
+      btn.disabled = false;
+      btn.textContent = '🔄 Sinkron Telegram';
+    }, 2000);
+  };
+
+  container.querySelector('#btn-reset-scores').onclick = async () => {
+    if (window.confirm('Apakah Anda yakin ingin mereset seluruh progres belajar hari ini menjadi 0?')) {
+      await resetTodayProgress();
+    }
+  };
+
+  return () => unsub();
 }
