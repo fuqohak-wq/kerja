@@ -284,6 +284,134 @@ export async function transcribeAudioWithGemini({
   throw cleanErr;
 }
 
+let preferredAudioReplyCfg = null;
+
+export async function transcribeAndReplyWithGemini({
+  base64Audio,
+  mimeType = 'audio/wav',
+  systemInstruction = '',
+  conversationHistory = '',
+  roleplay = 'Guru Bahasa Inggris',
+  timeoutMs = 9500
+}) {
+  const keys = getGeminiKeys();
+  if (keys.length === 0) {
+    throw new Error('GEMINI_API_KEY belum tersedia di environment server.');
+  }
+
+  const normalizedMime = String(mimeType || 'audio/wav').split(';')[0].trim().toLowerCase() || 'audio/wav';
+  const baseAttempts = [
+    { model: 'gemini-3.5-flash-lite', apiVersion: undefined, thinkingLevel: '' },
+    { model: 'gemini-3.5-flash-lite', apiVersion: 'v1beta', thinkingLevel: '' },
+    { model: 'gemini-helium', apiVersion: undefined, thinkingLevel: 'minimal' },
+    { model: 'gemini-helium', apiVersion: 'v1beta', thinkingLevel: 'minimal' }
+  ];
+  const attempts = preferredAudioReplyCfg
+    ? [
+        preferredAudioReplyCfg,
+        ...baseAttempts.filter(
+          (a) =>
+            a.model !== preferredAudioReplyCfg.model ||
+            a.apiVersion !== preferredAudioReplyCfg.apiVersion
+        )
+      ]
+    : baseAttempts;
+
+  const deadline = Date.now() + Math.max(timeoutMs, 8500);
+  const perAttemptCap = 4800;
+  let lastError = null;
+
+  const compactRules = systemInstruction
+    ? `${systemInstruction}\n`
+    : `Roleplay as ${roleplay}. Reply ONLY in 1-2 short natural English sentences (max 30 words), ending with one follow-up question.\n`;
+
+  const promptText = `${compactRules}Roleplay character: ${roleplay}
+${conversationHistory ? `Conversation so far:\n${conversationHistory}\n` : ''}Listen to the student's spoken audio and output EXACTLY two lines with no extra commentary:
+If there is only silence or background noise with no clear English words, output:
+TRANSCRIPT: [NO_SPEECH]
+REPLY:
+
+Otherwise, output:
+TRANSCRIPT: <exact English words spoken by the student>
+REPLY: <your direct, natural in-character reply in 1-2 short sentences, no markdown or emojis>`;
+
+  for (const key of keys) {
+    for (const cfg of attempts) {
+      const remaining = deadline - Date.now();
+      if (remaining < 1600) break;
+
+      let timerId = null;
+      try {
+        const client = createGeminiClient(key, cfg.apiVersion);
+        const request = {
+          model: cfg.model,
+          input: [
+            { type: 'audio', data: base64Audio, mime_type: normalizedMime },
+            { type: 'text', text: promptText }
+          ],
+          store: false
+        };
+        if (cfg.thinkingLevel) {
+          request.generation_config = { thinking_level: cfg.thinkingLevel };
+        }
+
+        const interaction = await Promise.race([
+          client.interactions.create(request),
+          new Promise((_, reject) => {
+            timerId = setTimeout(
+              () => reject(new Error('Audio reply timeout')),
+              Math.min(remaining, perAttemptCap)
+            );
+          })
+        ]);
+        const raw = (interaction?.output_text || '').trim();
+        if (!raw) throw new Error('Empty audio reply output');
+
+        let transcript = '';
+        let reply = '';
+
+        const trMatch = raw.match(/TRANSCRIPT\s*:\s*([^\n]*)/i);
+        const rpMatch = raw.match(/REPLY\s*:\s*([\s\S]*)/i);
+        if (trMatch) {
+          transcript = trMatch[1].trim().replace(/^["']|["']$/g, '');
+          reply = rpMatch ? rpMatch[1].trim().replace(/^["']|["']$/g, '') : '';
+        } else if (raw.includes('{')) {
+          try {
+            const parsed = extractJsonFromText(raw);
+            if (parsed && typeof parsed === 'object') {
+              transcript = String(parsed.transcript || '').trim();
+              reply = String(parsed.reply || '').trim();
+            }
+          } catch {}
+        } else if (/^\[?no[_\s-]?speech\]?$/i.test(raw)) {
+          transcript = '[NO_SPEECH]';
+        }
+
+        if (!trMatch && !transcript && !reply) {
+          throw new Error('Unparseable audio reply format');
+        }
+
+        preferredKeyValue = key;
+        preferredAudioReplyCfg = cfg;
+        badKeyCooldownUntil.delete(key);
+
+        if (/^\[?no[_\s-]?speech\]?$/i.test(transcript)) {
+          return { transcript: '', reply: '', model: cfg.model };
+        }
+        return { transcript, reply, model: cfg.model };
+      } catch (err) {
+        lastError = err;
+        console.warn(`[Audio Single-Shot Retry] (${cfg.model} / ${cfg.apiVersion || 'default'}):`, formatGeminiError(err));
+      } finally {
+        if (timerId) clearTimeout(timerId);
+      }
+    }
+  }
+  const cleanErr = new Error(formatGeminiError(lastError));
+  cleanErr.status = lastError?.status;
+  throw cleanErr;
+}
+
 export async function synthesizeSpeechWithGemini({
   text,
   voice = 'Kore',

@@ -84,7 +84,7 @@ export function renderSpeaking(container) {
         <div id="call-status" style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:14px; padding:14px; margin-bottom:10px; color:#1e293b; font-size:0.95rem; line-height:1.45; min-height:58px;">Menghubungkan...</div>
 
         <!-- INDIKATOR MIC TIPIS & RAPI -->
-        <div id="mic-level-wrap" style="margin-bottom:16px; text-align:left;">
+        <div id="mic-level-wrap" style="margin-bottom:10px; text-align:left;">
           <div style="display:flex; justify-content:space-between; align-items:center; font-size:0.72rem; color:#64748b; margin-bottom:4px;">
             <span id="mic-level-state">🎙️ Siap mendengar</span>
             <strong id="mic-level-pct" style="color:#64748b;">0%</strong>
@@ -92,11 +92,27 @@ export function renderSpeaking(container) {
           <div style="height:5px; background:#e2e8f0; border-radius:999px; overflow:hidden;">
             <div id="mic-level-bar" style="height:100%; width:0%; background:#94a3b8; transition:width 0.08s linear, background-color 0.12s ease;"></div>
           </div>
+          <div id="pause-progress-track" style="height:3px; background:#fef3c7; border-radius:999px; overflow:hidden; margin-top:4px; opacity:0; transition:opacity 0.2s ease;">
+            <div id="pause-progress-bar" style="height:100%; width:0%; background:#f59e0b; transition:width 0.08s linear;"></div>
+          </div>
         </div>
 
-        <!-- KONTROL UTAMA 2x2 (RAMAH JEMPOL HP) -->
+        <!-- PILIHAN JEDA AKHIR BICARA (OTOMATIS TANPA BATAS DURASI) -->
+        <div id="pause-selector-wrap" style="margin-bottom:14px; text-align:left;">
+          <div style="display:flex; justify-content:space-between; align-items:center; font-size:0.72rem; color:#475569; margin-bottom:5px;">
+            <span style="font-weight:600;">⏸️ Jeda Akhir Bicara (bebas panjang)</span>
+            <span id="pause-active-label" style="color:#1a73e8; font-weight:600;">3.0 dtk</span>
+          </div>
+          <div style="display:grid; grid-template-columns: repeat(3, 1fr); gap:6px;">
+            <button type="button" class="pause-opt-btn" data-pause-ms="2000" style="padding:7px 4px; border-radius:8px; border:1px solid #cbd5e1; background:#f8fafc; color:#334155; font-size:0.74rem; font-weight:600; cursor:pointer;">Cepat 2.0s</button>
+            <button type="button" class="pause-opt-btn" data-pause-ms="3000" style="padding:7px 4px; border-radius:8px; border:1px solid #1a73e8; background:#e8f0fe; color:#185abc; font-size:0.74rem; font-weight:700; cursor:pointer;">Nyaman 3.0s</button>
+            <button type="button" class="pause-opt-btn" data-pause-ms="5000" style="padding:7px 4px; border-radius:8px; border:1px solid #cbd5e1; background:#f8fafc; color:#334155; font-size:0.74rem; font-weight:600; cursor:pointer;">Santai 5.0s</button>
+          </div>
+        </div>
+
+        <!-- KONTROL UTAMA 2x2 (SEPERTI TELEPON SUNGGUHAN) -->
         <div style="display:grid; grid-template-columns: repeat(2, 1fr); gap:8px; margin-bottom:12px;">
-          <button id="btn-toggle-mic" type="button" style="background:#e8f0fe; color:#185abc; border:1px solid #bfdbfe; padding:11px 10px; border-radius:12px; font-weight:600; cursor:pointer; font-size:0.84rem;">🎙️ Mic Live</button>
+          <button id="btn-toggle-mic" type="button" style="background:#e6f4ea; color:#137333; border:1px solid #86efac; padding:11px 10px; border-radius:12px; font-weight:600; cursor:pointer; font-size:0.84rem;">🟢 Mic Aktif</button>
           <button id="btn-pocket-mode" type="button" style="background:#0f172a; color:#fff; border:1px solid #0f172a; padding:11px 10px; border-radius:12px; font-weight:600; cursor:pointer; font-size:0.84rem;">🕶️ Mode Saku</button>
           <button id="btn-repeat-ai" type="button" style="background:#f8fafc; color:#334155; border:1px solid #cbd5e1; padding:10px 10px; border-radius:12px; font-weight:600; cursor:pointer; font-size:0.84rem;">🔁 Ulangi AI</button>
           <button id="btn-tg-voice-active" type="button" style="background:#f0f9ff; color:#0369a1; border:1px solid #bae6fd; padding:10px 10px; border-radius:12px; font-weight:600; cursor:pointer; font-size:0.84rem;">✈️ ke Telegram</button>
@@ -150,6 +166,10 @@ export function renderSpeaking(container) {
   const micLevelBar = container.querySelector('#mic-level-bar');
   const micLevelPct = container.querySelector('#mic-level-pct');
   const micLevelState = container.querySelector('#mic-level-state');
+  const pauseProgressTrack = container.querySelector('#pause-progress-track');
+  const pauseProgressBar = container.querySelector('#pause-progress-bar');
+  const pauseActiveLabel = container.querySelector('#pause-active-label');
+  const pauseOptBtns = Array.from(container.querySelectorAll('.pause-opt-btn'));
   const repeatBtn = container.querySelector('#btn-repeat-ai');
   const pocketBtn = container.querySelector('#btn-pocket-mode');
   const pocketOverlay = container.querySelector('#pocket-overlay');
@@ -242,18 +262,67 @@ export function renderSpeaking(container) {
   let vadDataArray = null;
   let vadSpeaking = false;
   let vadSpeechStart = 0;
+  let vadSegmentStart = 0;
   let vadLastVoice = 0;
   let vadDiscardNextStop = false;
   let vadPeakRms = 0;
+  let vadWasPausing = false;
+  let turnGenerationId = 0;
+  let turnSegmentIndex = 0;
+  let turnSegmentResults = [];
+  let pendingSegmentPromises = [];
   let baseAccumulatedSeconds = initSpk.seconds;
   let targetMinutes = initSpk.targetMinutes;
-  const SILENCE_DELAY = 1100;
+  const PAUSE_MS_KEY = 'inggrisku_pause_ms_v1';
+  const ALLOWED_PAUSE_MS = [2000, 3000, 5000];
+  let pauseMs = 3000;
+  try {
+    const savedPause = Number(localStorage.getItem(PAUSE_MS_KEY));
+    if (ALLOWED_PAUSE_MS.includes(savedPause)) {
+      pauseMs = savedPause;
+    } else if (savedPause === 1500) {
+      pauseMs = 2000;
+    } else if (savedPause === 2800) {
+      pauseMs = 3000;
+    } else if (savedPause === 4500) {
+      pauseMs = 5000;
+    }
+  } catch {}
+  const syncPauseButtonsUI = () => {
+    if (pauseActiveLabel) {
+      pauseActiveLabel.textContent = `${(pauseMs / 1000).toFixed(1)} dtk`;
+    }
+    pauseOptBtns.forEach((btn) => {
+      const val = Number(btn.dataset.pauseMs);
+      const active = val === pauseMs;
+      btn.style.borderColor = active ? '#1a73e8' : '#cbd5e1';
+      btn.style.background = active ? '#e8f0fe' : '#f8fafc';
+      btn.style.color = active ? '#185abc' : '#334155';
+      btn.style.fontWeight = active ? '700' : '600';
+    });
+  };
+  syncPauseButtonsUI();
+  pauseOptBtns.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const next = Number(btn.dataset.pauseMs);
+      if (!ALLOWED_PAUSE_MS.includes(next)) return;
+      pauseMs = next;
+      try { localStorage.setItem(PAUSE_MS_KEY, String(pauseMs)); } catch {}
+      syncPauseButtonsUI();
+      if (isCallActive && !isAISpeaking && !isRequestInFlight && !vadSpeaking) {
+        statusTxt.textContent = `🟢 Mendengarkan — AI akan menunggu ${(pauseMs / 1000).toFixed(1)} dtk setelah Anda selesai bicara.`;
+      }
+    });
+  });
   // Tablet-friendly thresholds (Huawei built-in mics tend to have lower RMS than headsets)
   const VAD_START_THRESHOLD = 0.018;
   const VAD_KEEP_THRESHOLD = 0.012;
-  const VAD_SILENCE_MS = 1050;
   const VAD_MIN_SPEECH_MS = 380;
-  const VAD_MAX_SPEECH_MS = 11000;
+  // Automatic streaming chunking: lets user talk 1, 2, 5+ minutes continuously WITHOUT cutting off!
+  const SEGMENT_SOFT_MS = 14000;       // flush silently at first breath pause (>= 420ms) after 14s
+  const SEGMENT_SOFT_BREATH_MS = 420;
+  const SEGMENT_DIP_MS = 21000;        // flush silently at softer syllable dip after 21s
+  const SEGMENT_HARD_MS = 26000;       // hard safety flush per audio chunk (keeps WAV tiny & fast)
   const VAD_TARGET_SAMPLE_RATE = 16000;
 
   const INSTANT_OPENERS = {
@@ -568,14 +637,14 @@ export function renderSpeaking(container) {
         }
       }
       if (pendingBuffer) {
-        statusTxt.textContent = `✍️ "${pendingBuffer}" — menunggu jeda...`;
+        statusTxt.textContent = `✍️ "${pendingBuffer}" — menunggu jeda ${(pauseMs / 1000).toFixed(1)}s...`;
         silenceTimer = setTimeout(() => {
           const toSend = pendingBuffer.trim();
           pendingBuffer = '';
           if (toSend) {
             submitUserSpeech(toSend);
           }
-        }, SILENCE_DELAY);
+        }, pauseMs);
       }
     };
 
@@ -629,15 +698,24 @@ export function renderSpeaking(container) {
     }
   }
 
+  function setPauseBar(ratio = 0) {
+    if (!pauseProgressTrack || !pauseProgressBar) return;
+    const clamped = Math.max(0, Math.min(1, Number(ratio) || 0));
+    if (clamped <= 0) {
+      pauseProgressTrack.style.opacity = '0';
+      pauseProgressBar.style.width = '0%';
+    } else {
+      pauseProgressTrack.style.opacity = '1';
+      pauseProgressBar.style.width = `${Math.round(clamped * 100)}%`;
+    }
+  }
+
   function startListeningSafely() {
     if (!isCallActive || isAISpeaking || isRequestInFlight || isRecordingClip) return;
     if (vadActive) {
-      if (vadPaused) {
-        toggleMicBtn.textContent = '🎙️ Lanjutkan Live';
-        return;
-      }
-      toggleMicBtn.textContent = '🟢 Live Otomatis Aktif';
-      statusTxt.textContent = '🟢 Live Otomatis aktif — langsung bicara dalam Bahasa Inggris!';
+      updateVadButtonUI();
+      if (vadPaused) return;
+      statusTxt.textContent = '🟢 Mendengarkan — silakan bicara selama yang Anda butuhkan.';
       return;
     }
     if (!recognition || isListening || speechServiceBlocked) return;
@@ -654,36 +732,26 @@ export function renderSpeaking(container) {
 
   function updateVadButtonUI() {
     if (toggleMicBtn && vadActive) {
-      if (isRecordingClip && vadSpeaking) {
-        toggleMicBtn.textContent = '⏹️ Kirim Ucapan';
-        toggleMicBtn.style.background = '#fee2e2';
-        toggleMicBtn.style.color = '#b91c1c';
-        toggleMicBtn.style.borderColor = '#fca5a5';
-      } else if (vadPaused) {
-        toggleMicBtn.textContent = '🎙️ Lanjutkan Live';
+      if (vadPaused) {
+        toggleMicBtn.textContent = '🔇 Mic Dijeda';
         toggleMicBtn.style.background = '#f1f5f9';
-        toggleMicBtn.style.color = '#334155';
+        toggleMicBtn.style.color = '#475569';
         toggleMicBtn.style.borderColor = '#cbd5e1';
       } else {
-        toggleMicBtn.textContent = '🟢 Live Aktif';
+        toggleMicBtn.textContent = '🟢 Mic Aktif';
         toggleMicBtn.style.background = '#e6f4ea';
         toggleMicBtn.style.color = '#137333';
         toggleMicBtn.style.borderColor = '#86efac';
       }
     }
     if (!recordClipBtn) return;
-    if (vadActive && isRecordingClip && vadSpeaking) {
-      recordClipBtn.textContent = '⏹️ Kirim Sekarang';
-      recordClipBtn.style.background = '#fee2e2';
-      recordClipBtn.style.color = '#b91c1c';
-      recordClipBtn.style.borderColor = '#fca5a5';
-    } else if (vadActive && !vadPaused) {
-      recordClipBtn.textContent = '🟢 Live Otomatis Aktif (WAV)';
+    if (vadActive && !vadPaused) {
+      recordClipBtn.textContent = '🟢 Mic Live Otomatis Aktif';
       recordClipBtn.style.background = '#d1fae5';
       recordClipBtn.style.color = '#065f46';
       recordClipBtn.style.borderColor = '#34d399';
     } else {
-      recordClipBtn.textContent = '📡 Mode Live Otomatis';
+      recordClipBtn.textContent = '📡 Sambungkan Ulang Mic Live';
       recordClipBtn.style.background = '#ecfdf5';
       recordClipBtn.style.color = '#047857';
       recordClipBtn.style.borderColor = '#6ee7b7';
@@ -739,22 +807,48 @@ export function renderSpeaking(container) {
     }
 
     const srcRate = Math.max(8000, Number(inputSampleRate) || 48000);
+    // Trim leading & trailing silence (keeping ~150ms safety padding) to upload fewer bytes & speed up AI reply
+    const trimThreshold = 0.01;
+    let firstVoice = -1;
+    let lastVoice = -1;
+    for (let i = 0; i < merged.length; i++) {
+      if (Math.abs(merged[i]) >= trimThreshold) {
+        firstVoice = i;
+        break;
+      }
+    }
+    if (firstVoice >= 0) {
+      for (let i = merged.length - 1; i >= firstVoice; i--) {
+        if (Math.abs(merged[i]) >= trimThreshold) {
+          lastVoice = i;
+          break;
+        }
+      }
+    }
+    const padSamples = Math.floor(srcRate * 0.15);
+    const trimmed = firstVoice >= 0 && lastVoice >= firstVoice
+      ? merged.subarray(
+          Math.max(0, firstVoice - padSamples),
+          Math.min(merged.length, lastVoice + padSamples + 1)
+        )
+      : merged;
+
     const dstRate = VAD_TARGET_SAMPLE_RATE;
-    let resampled = merged;
+    let resampled = trimmed;
     if (srcRate > dstRate) {
       const ratio = srcRate / dstRate;
-      const outLen = Math.max(1, Math.floor(merged.length / ratio));
+      const outLen = Math.max(1, Math.floor(trimmed.length / ratio));
       resampled = new Float32Array(outLen);
       for (let i = 0; i < outLen; i++) {
         const start = Math.floor(i * ratio);
-        const end = Math.min(merged.length, Math.floor((i + 1) * ratio));
+        const end = Math.min(trimmed.length, Math.floor((i + 1) * ratio));
         let sum = 0;
         let count = 0;
         for (let j = start; j < end; j++) {
-          sum += merged[j];
+          sum += trimmed[j];
           count++;
         }
-        resampled[i] = count > 0 ? sum / count : merged[start] || 0;
+        resampled[i] = count > 0 ? sum / count : trimmed[start] || 0;
       }
     }
 
@@ -810,8 +904,8 @@ export function renderSpeaking(container) {
     isAISpeaking = true;
     clearWatchdog();
     const durNote = durationSec > 0 ? ` (${durationSec.toFixed(1)} dtk)` : '';
-    statusTxt.textContent = `⚡ Mengirim suara${durNote} & menyiapkan balasan AI...`;
-    updatePocketVisual('AI sedang berpikir...', '#1e3a5f');
+    statusTxt.textContent = `⚡ AI langsung menjawab${durNote}...`;
+    updatePocketVisual('AI langsung menjawab...', '#1e3a5f');
     playChime('sent');
 
     let transcript = '';
@@ -819,12 +913,7 @@ export function renderSpeaking(container) {
     let transcribeError = '';
     let httpError = '';
     try {
-      const base64Audio = await new Promise((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onloadend = () => resolve(String(reader.result || ''));
-        reader.onerror = () => reject(new Error('Gagal membaca audio'));
-        reader.readAsDataURL(blob);
-      });
+      const base64Audio = await blobToDataUrl(blob);
 
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), 14500);
@@ -865,9 +954,9 @@ export function renderSpeaking(container) {
       if (httpError) {
         statusTxt.textContent = `⚠️ Gagal mengirim suara (${httpError}). Coba bicara lagi atau ketik manual.`;
       } else if (transcribeError) {
-        statusTxt.textContent = `⚠️ Suara belum terbaca (${transcribeError}). Coba ucapkan lebih jelas & dekat ke mic.`;
+        statusTxt.textContent = `⚠️ Suara belum terbaca (${transcribeError}). Coba bicara lebih jelas dekat mikrofon.`;
       } else {
-        statusTxt.textContent = '🎙️ Suara masuk tapi belum terdengar kata Inggris yang jelas — coba ulangi sedikit lebih dekat ke mic.';
+        statusTxt.textContent = '🟢 Mendengarkan — silakan ulangi sedikit lebih jelas dekat mikrofon.';
       }
       updateVadButtonUI();
       return;
@@ -889,46 +978,175 @@ export function renderSpeaking(container) {
     speakTextWithWatchdog(aiReply);
   }
 
+  function blobToDataUrl(blob) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onloadend = () => resolve(String(reader.result || ''));
+      reader.onerror = () => reject(new Error('Gagal membaca audio'));
+      reader.readAsDataURL(blob);
+    });
+  }
+
+  function queueBackgroundSegmentTranscribe(chunks, genId) {
+    const segIdx = turnSegmentIndex++;
+    const wavBlob = encodePcmChunksToWavBlob(chunks, vadSampleRate);
+    if (!wavBlob || wavBlob.size < 800) return;
+
+    const promise = (async () => {
+      try {
+        const base64Audio = await blobToDataUrl(wavBlob);
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), 11000);
+        const res = await fetch('/api/speaking', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            audioBase64: base64Audio,
+            audioMimeType: wavBlob.type || 'audio/wav',
+            transcribeOnly: true
+          }),
+          signal: controller.signal
+        });
+        clearTimeout(timeoutId);
+        if (genId !== turnGenerationId) return;
+        if (res.ok) {
+          const data = await res.json().catch(() => ({}));
+          const text = String(data.transcript || '').trim();
+          if (text) turnSegmentResults[segIdx] = text;
+        }
+      } catch (err) {
+        console.warn('Background segment transcribe warning:', err?.message || err);
+      }
+    })();
+    pendingSegmentPromises.push(promise);
+  }
+
+  function resetTurnBufferState() {
+    turnGenerationId++;
+    turnSegmentIndex = 0;
+    turnSegmentResults = [];
+    pendingSegmentPromises = [];
+    vadCapturedChunks = [];
+    vadCapturedSamples = 0;
+    isRecordingClip = false;
+    vadSpeaking = false;
+    vadWasPausing = false;
+    setPauseBar(0);
+  }
+
+  async function finalizeMultiSegmentTurn(tailChunks, genId, durationSec) {
+    isRequestInFlight = true;
+    isAISpeaking = true;
+    clearWatchdog();
+    setPauseBar(0);
+    statusTxt.textContent = `✨ Menyimak penjelasan Anda (${formatMinutesSeconds(Math.round(durationSec))})...`;
+    updatePocketVisual('AI sedang menyimak...', '#1e3a5f');
+    playChime('sent');
+
+    if (tailChunks.length > 0) {
+      queueBackgroundSegmentTranscribe(tailChunks, genId);
+    }
+
+    try {
+      await Promise.allSettled(pendingSegmentPromises);
+    } catch {}
+
+    if (!isCallActive || genId !== turnGenerationId) {
+      isRequestInFlight = false;
+      isAISpeaking = false;
+      return;
+    }
+
+    const fullTranscript = turnSegmentResults
+      .map((s) => String(s || '').trim())
+      .filter(Boolean)
+      .join(' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+    turnSegmentIndex = 0;
+    turnSegmentResults = [];
+    pendingSegmentPromises = [];
+
+    if (!fullTranscript) {
+      isRequestInFlight = false;
+      isAISpeaking = false;
+      statusTxt.textContent = '🟢 Mendengarkan — belum terdengar kata Inggris yang jelas. Silakan bicara lagi.';
+      updateVadButtonUI();
+      return;
+    }
+
+    ensureTimerStarted();
+    userTurnCount++;
+    turnsTxt.textContent = `${userTurnCount} interaksi`;
+    appendTranscript('user', fullTranscript);
+    // Keep isRequestInFlight handoff smooth into getAIResponse
+    await getAIResponse(fullTranscript, false);
+  }
+
   function startVadUtteranceCapture(initialRms = 0) {
     if (!vadActive || !isCallActive || isRecordingClip || isAISpeaking || isRequestInFlight) return;
+    turnGenerationId++;
+    turnSegmentIndex = 0;
+    turnSegmentResults = [];
+    pendingSegmentPromises = [];
     vadCapturedChunks = vadPreRollChunks.slice();
     vadCapturedSamples = vadPreRollSamples;
     vadDiscardNextStop = false;
     vadPeakRms = Math.max(initialRms, VAD_START_THRESHOLD);
     isRecordingClip = true;
     vadSpeaking = true;
+    vadWasPausing = false;
     const now = Date.now();
     vadSpeechStart = now;
+    vadSegmentStart = now;
     vadLastVoice = now;
-    statusTxt.textContent = '🗣️ Mendengarkan ucapanmu... (berhenti sejenak atau ketuk "⏹️ Kirim Ucapan")';
-    updatePocketVisual('Mendengarkan ucapanmu...', '#10b981');
+    setPauseBar(0);
+    statusTxt.textContent = '🗣️ Mendengarkan ucapan Anda... silakan bicara santai tanpa terburu-buru.';
+    updatePocketVisual('Mendengarkan ucapan Anda...', '#10b981');
     updateVadButtonUI();
   }
 
   function finishVadUtteranceCapture(forceDiscard = false) {
     if (!isRecordingClip && !vadSpeaking) return;
-    const durationMs = Date.now() - vadSpeechStart;
-    const chunks = vadCapturedChunks.slice();
+    const genId = turnGenerationId;
+    const totalDurationMs = Date.now() - vadSpeechStart;
+    const tailChunks = vadCapturedChunks.slice();
+    const hasPriorSegments = turnSegmentIndex > 0 || pendingSegmentPromises.length > 0;
+
     vadCapturedChunks = [];
     vadCapturedSamples = 0;
     isRecordingClip = false;
     vadSpeaking = false;
-    const shouldDiscard = forceDiscard || vadDiscardNextStop || durationMs < VAD_MIN_SPEECH_MS || chunks.length === 0;
+    vadWasPausing = false;
+    setPauseBar(0);
+
+    const shouldDiscard =
+      forceDiscard ||
+      vadDiscardNextStop ||
+      (!hasPriorSegments && (totalDurationMs < VAD_MIN_SPEECH_MS || tailChunks.length === 0));
     vadDiscardNextStop = false;
     updateVadButtonUI();
 
     if (shouldDiscard || !isCallActive || isRequestInFlight) {
-      if (!forceDiscard && isCallActive && !isAISpeaking && !isRequestInFlight) {
-        statusTxt.textContent = '🎙️ Suara terlalu singkat — bicara lebih jelas atau ketuk "⏹️ Kirim Ucapan".';
+      if (forceDiscard || vadDiscardNextStop) {
+        resetTurnBufferState();
+      } else if (isCallActive && !isAISpeaking && !isRequestInFlight) {
+        statusTxt.textContent = '🟢 Mendengarkan — silakan lanjutkan bicara dalam Bahasa Inggris.';
       }
       return;
     }
 
-    const wavBlob = encodePcmChunksToWavBlob(chunks, vadSampleRate);
+    if (hasPriorSegments) {
+      finalizeMultiSegmentTurn(tailChunks, genId, totalDurationMs / 1000);
+      return;
+    }
+
+    const wavBlob = encodePcmChunksToWavBlob(tailChunks, vadSampleRate);
     if (wavBlob && wavBlob.size >= 800) {
-      sendRecordedAudioClip(wavBlob, { fromVad: true, durationSec: durationMs / 1000 });
-    } else {
-      statusTxt.textContent = '🎙️ Rekaman kosong — coba bicara sedikit lebih dekat ke mic Huawei.';
+      sendRecordedAudioClip(wavBlob, { fromVad: true, durationSec: totalDurationMs / 1000 });
+    } else if (isCallActive && !isAISpeaking && !isRequestInFlight) {
+      statusTxt.textContent = '🟢 Mendengarkan — silakan bicara lebih dekat ke mikrofon.';
     }
   }
 
@@ -939,17 +1157,14 @@ export function renderSpeaking(container) {
     }
     vadActive = false;
     vadPaused = false;
-    vadSpeaking = false;
     vadDiscardNextStop = true;
     vadPreRollChunks = [];
     vadPreRollSamples = 0;
-    vadCapturedChunks = [];
-    vadCapturedSamples = 0;
+    resetTurnBufferState();
     if (mediaRecorder && mediaRecorder.state !== 'inactive') {
       try { mediaRecorder.stop(); } catch {}
     }
     mediaRecorder = null;
-    isRecordingClip = false;
     if (vadProcessor) {
       try { vadProcessor.onaudioprocess = null; vadProcessor.disconnect(); } catch {}
       vadProcessor = null;
@@ -1062,7 +1277,7 @@ export function renderSpeaking(container) {
 
       // Direct PCM capture (works natively on Huawei even when MediaRecorder WebM fails!)
       const maxPreRoll = Math.floor(vadSampleRate * 0.35);
-      const maxCaptureSamples = Math.floor(vadSampleRate * (VAD_MAX_SPEECH_MS / 1000 + 1));
+      const maxSegmentSamples = Math.floor(vadSampleRate * 32); // safety cap per chunk (unlimited chunks per turn!)
       const proc = ctx.createScriptProcessor(2048, 1, 1);
       const muteGain = ctx.createGain();
       muteGain.gain.value = 0;
@@ -1073,7 +1288,7 @@ export function renderSpeaking(container) {
         copy.set(input);
 
         if (isRecordingClip && vadSpeaking) {
-          if (vadCapturedSamples < maxCaptureSamples) {
+          if (vadCapturedSamples < maxSegmentSamples) {
             vadCapturedChunks.push(copy);
             vadCapturedSamples += copy.length;
           }
@@ -1099,11 +1314,11 @@ export function renderSpeaking(container) {
 
       if (micCompatHint) {
         micCompatHint.style.color = '#047857';
-        micCompatHint.innerHTML = '✅ <strong>Mode Live Otomatis (WAV Universal) aktif!</strong> Saat Anda bicara, bar hijau naik lalu otomatis dikirim ke AI saat jeda. Bisa juga ketuk <strong>⏹️ Kirim Ucapan</strong>.';
+        micCompatHint.innerHTML = '✅ <strong>Mode Telepon Otomatis aktif!</strong> Bicara selama yang Anda butuhkan (bahkan 2+ menit) tanpa dipotong — AI hanya membalas setelah Anda selesai jeda.';
       }
 
       if (!isAISpeaking && !isRequestInFlight) {
-        statusTxt.textContent = '🟢 Live Otomatis aktif — langsung bicara dalam Bahasa Inggris!';
+        statusTxt.textContent = '🟢 Mendengarkan — silakan bicara selama yang Anda butuhkan.';
       }
 
       vadLoopId = setInterval(() => {
@@ -1119,17 +1334,20 @@ export function renderSpeaking(container) {
         const pct = Math.min(100, Math.round(rms * 480));
 
         if (vadPaused) {
-          setMicMeterUI(0, '⏸️ Live Otomatis dijeda', '#9ca3af');
+          setPauseBar(0);
+          setMicMeterUI(0, '🔇 Mic dijeda (Mute)', '#9ca3af');
           return;
         }
         if (isAISpeaking || isRequestInFlight) {
-          setMicMeterUI(pct, isRequestInFlight ? '⏳ Memproses suara...' : '🔊 AI sedang bicara...', '#3b82f6');
+          setPauseBar(0);
+          setMicMeterUI(pct, isRequestInFlight ? '✨ Merespons...' : '🔊 AI sedang bicara...', '#3b82f6');
           return;
         }
 
         const now = Date.now();
         if (!vadSpeaking) {
-          setMicMeterUI(pct, rms >= VAD_START_THRESHOLD ? '🟢 Suara terdeteksi!' : '🎙️ Live aktif — siap mendengar', rms >= VAD_START_THRESHOLD ? '#10b981' : '#9ca3af');
+          setPauseBar(0);
+          setMicMeterUI(pct, rms >= VAD_START_THRESHOLD ? '🟢 Suara terdeteksi!' : '🎙️ Mendengarkan otomatis', rms >= VAD_START_THRESHOLD ? '#10b981' : '#9ca3af');
           if (rms >= VAD_START_THRESHOLD) {
             startVadUtteranceCapture(rms);
           }
@@ -1137,13 +1355,48 @@ export function renderSpeaking(container) {
           if (rms > vadPeakRms) vadPeakRms = rms;
           if (rms >= VAD_KEEP_THRESHOLD) {
             vadLastVoice = now;
+            if (vadWasPausing) {
+              vadWasPausing = false;
+              setPauseBar(0);
+              statusTxt.textContent = '🗣️ Mendengarkan ucapan Anda... silakan lanjut bicara.';
+              updatePocketVisual('Mendengarkan ucapan Anda...', '#10b981');
+            }
           }
           const silenceElapsed = now - vadLastVoice;
           const totalElapsed = now - vadSpeechStart;
-          setMicMeterUI(pct, `🗣️ Merekam otomatis... (${Math.max(0.1, (totalElapsed / 1000)).toFixed(1)}s)`, '#10b981');
+          const segmentElapsed = now - vadSegmentStart;
 
-          if (silenceElapsed >= VAD_SILENCE_MS || totalElapsed >= VAD_MAX_SPEECH_MS) {
+          // Only end turn after user truly takes the full end-of-turn pause
+          if (silenceElapsed >= pauseMs) {
             finishVadUtteranceCapture(false);
+            return;
+          }
+
+          // Background breath-chunk streaming: lets user speak 1, 2, 5+ minutes with zero cutoff & fast end reply!
+          const shouldSoftFlush = segmentElapsed >= SEGMENT_SOFT_MS && silenceElapsed >= SEGMENT_SOFT_BREATH_MS;
+          const shouldDipFlush = segmentElapsed >= SEGMENT_DIP_MS && rms < VAD_START_THRESHOLD * 1.4;
+          const shouldHardFlush = segmentElapsed >= SEGMENT_HARD_MS;
+          if ((shouldSoftFlush || shouldDipFlush || shouldHardFlush) && vadCapturedChunks.length > 0) {
+            const chunkSnap = vadCapturedChunks.slice();
+            vadCapturedChunks = [];
+            vadCapturedSamples = 0;
+            vadSegmentStart = now;
+            queueBackgroundSegmentTranscribe(chunkSnap, turnGenerationId);
+          }
+
+          const elapsedLabel = formatMinutesSeconds(Math.floor(totalElapsed / 1000));
+          if (silenceElapsed > 650) {
+            const ratio = Math.min(1, (silenceElapsed - 650) / Math.max(400, pauseMs - 650));
+            const remainSec = Math.max(0, (pauseMs - silenceElapsed) / 1000).toFixed(1);
+            setPauseBar(ratio);
+            setMicMeterUI(pct, `⏸️ Menunggu Anda lanjut... (${remainSec}s)`, '#f59e0b');
+            if (!vadWasPausing) {
+              vadWasPausing = true;
+              statusTxt.textContent = `⏸️ Menunggu Anda selesai berpikir — lanjut bicara kapan saja (${elapsedLabel}).`;
+            }
+          } else {
+            setPauseBar(0);
+            setMicMeterUI(pct, `🗣️ Mendengarkan (${elapsedLabel})`, '#10b981');
           }
         }
       }, 75);
@@ -1158,11 +1411,6 @@ export function renderSpeaking(container) {
     recordClipBtn.onclick = async () => {
       if (!isCallActive || isRequestInFlight) return;
 
-      if (vadActive && isRecordingClip && vadSpeaking) {
-        finishVadUtteranceCapture(false);
-        return;
-      }
-
       if (vadActive && vadPaused) {
         vadPaused = false;
         isAISpeaking = false;
@@ -1170,9 +1418,8 @@ export function renderSpeaking(container) {
         if ('speechSynthesis' in window) {
           try { window.speechSynthesis.cancel(); } catch {}
         }
-        toggleMicBtn.textContent = '🟢 Live Otomatis Aktif';
         updateVadButtonUI();
-        statusTxt.textContent = '🟢 Live Otomatis aktif — langsung bicara dalam Bahasa Inggris!';
+        statusTxt.textContent = '🟢 Mendengarkan — silakan bicara selama yang Anda butuhkan.';
         return;
       }
 
@@ -1198,19 +1445,15 @@ export function renderSpeaking(container) {
 
   toggleMicBtn.onclick = async () => {
     if (vadActive) {
-      // One-tap force-send if currently capturing speech (super helpful in noisy rooms on Huawei!)
-      if (isRecordingClip && vadSpeaking && !vadPaused) {
-        finishVadUtteranceCapture(false);
-        return;
-      }
+      // Clean phone-style Mute / Unmute toggle (no manual "Send" button!)
       vadPaused = !vadPaused;
-      if (vadPaused && isRecordingClip) {
-        finishVadUtteranceCapture(true);
+      if (vadPaused) {
+        resetTurnBufferState();
       }
       updateVadButtonUI();
       statusTxt.textContent = vadPaused
-        ? '⏸️ Mic Live dijeda. Ketuk "🎙️ Lanjutkan Live" untuk bicara lagi.'
-        : '🟢 Live Otomatis aktif — langsung bicara dalam Bahasa Inggris!';
+        ? '🔇 Mikrofon dijeda. Ketuk "🔇 Mic Dijeda" untuk bicara lagi.'
+        : '🟢 Mendengarkan — silakan bicara selama yang Anda butuhkan.';
       return;
     }
 

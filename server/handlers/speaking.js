@@ -1,4 +1,9 @@
-import { generateTextWithGemini, extractJsonFromText, transcribeAudioWithGemini } from '../gemini.js';
+import {
+  generateTextWithGemini,
+  extractJsonFromText,
+  transcribeAudioWithGemini,
+  transcribeAndReplyWithGemini
+} from '../gemini.js';
 
 const ROLEPLAY_PROFILES = {
   'Guru Bahasa Inggris': {
@@ -145,13 +150,13 @@ function buildSmartFallback(roleplay, userMessage, history, turnIndex) {
       'Very thoughtful question! Classical scholars always remind us to combine sincere intention with steady practice. What part speaks to you most?'
     ]);
   }
-  if (/coffee|tea|latte|drink|order|cup|menu|iced|hot|sugar|milk/.test(text) || /barista/i.test(roleplay)) {
+  if (/\b(coffee|tea|latte|drink|order|cup|menu|iced|hot|sugar|milk)\b/.test(text) || /barista/i.test(roleplay)) {
     return pickFresh([
       'Sure, we can make that right away! Would you like it hot or iced, and how sweet do you want it?',
       'Great order! Would you prefer oat milk or regular milk, and can I grab your name for the cup?'
     ]);
   }
-  if (/price|cost|pay|cash|card|total|change|bag|bread|buy|receipt/.test(text) || /kasir/i.test(roleplay)) {
+  if (/\b(price|cost|pay|cash|card|total|change|bag|bread|buy|receipt)\b/.test(text) || /kasir/i.test(roleplay)) {
     return pickFresh([
       'That comes to five dollars total, and yes, cash is totally fine. Would you like a bag and a receipt today?',
       'Of course! Would you like to add anything else, or are you ready to pay with cash or card?'
@@ -286,33 +291,121 @@ export default async function handler(req, res) {
   // ==========================================
   // 2. DIALOG INTERAKTIF ANTI-ERROR (+ AUDIO RECORD FALLBACK FOR HUAWEI / NON-GMS)
   // ==========================================
-  let currentMessage = String(message || '').trim().slice(0, 1000);
+  let currentMessage = String(message || '').trim().slice(0, 4500);
   let transcribedFromAudio = '';
-  const { audioBase64, audioMimeType } = req.body || {};
+  const { audioBase64, audioMimeType, transcribeOnly } = req.body || {};
+
+  const systemInstruction = `You are roleplaying as ${profile.persona}.
+Student CEFR level: ${cleanLevel}.
+Rules:
+1. Stay naturally in character as "${cleanRoleplay}" the entire time.
+2. FIRST, directly answer the student's question or react specifically to their opinion/details — NEVER give a generic filler reply.
+3. Reply ONLY in natural, clear English (no Indonesian, no markdown, no asterisks, no emojis, no speaker labels).
+4. Keep each reply fast and phone-call friendly: 1-2 short, crisp sentences (max ~35 words).
+5. End with one natural, specific follow-up question tied to what the student just said.`;
 
   if (!currentMessage && audioBase64 && typeof audioBase64 === 'string') {
     const cleanB64 = audioBase64.replace(/^data:[^;]+;base64,/, '').trim();
     if (cleanB64.length > 100 && cleanB64.length < 2_200_000) {
+      const rawMime = String(audioMimeType || 'audio/wav').split(';')[0].trim().toLowerCase();
+      const mime = rawMime === 'audio/x-wav' || rawMime === 'audio/wave' ? 'audio/wav' : (rawMime || 'audio/wav');
+
+      // BACKGROUND SEGMENT PATH: Transcribe one chunk of a long (1-5+ min) continuous speech turn silently
+      if (transcribeOnly) {
+        try {
+          const text = (await transcribeAudioWithGemini({
+            base64Audio: cleanB64,
+            mimeType: mime,
+            timeoutMs: 9000
+          })).trim();
+          return res.status(200).json({
+            transcript: text.slice(0, 2000),
+            noSpeech: !text,
+            transcribeOnly: true,
+            fallback: false
+          });
+        } catch (err) {
+          const errMsg = String(err?.message || 'Transcribe error').slice(0, 140);
+          console.warn('[Speaking Segment Transcribe Warning]:', errMsg);
+          return res.status(200).json({
+            transcript: '',
+            noSpeech: true,
+            transcribeError: errMsg,
+            transcribeOnly: true,
+            fallback: true
+          });
+        }
+      }
+
+      const convPreview = buildNormalizedTranscript(history, '');
+
+      // FAST PATH: 1 single Gemini call for BOTH transcription + contextual reply (cuts latency ~50%!)
       try {
-        const rawMime = String(audioMimeType || 'audio/wav').split(';')[0].trim().toLowerCase();
-        const mime = rawMime === 'audio/x-wav' || rawMime === 'audio/wave' ? 'audio/wav' : (rawMime || 'audio/wav');
-        transcribedFromAudio = (await transcribeAudioWithGemini({
+        const fast = await transcribeAndReplyWithGemini({
           base64Audio: cleanB64,
           mimeType: mime,
+          systemInstruction,
+          conversationHistory: convPreview,
+          roleplay: cleanRoleplay,
           timeoutMs: 9000
-        })).trim();
-        currentMessage = transcribedFromAudio.slice(0, 1000);
-      } catch (err) {
-        const errMsg = String(err?.message || 'Transcribe error').slice(0, 140);
-        console.warn('[Speaking Audio Transcribe Fallback]:', errMsg);
+        });
+        const cleanTranscript = String(fast.transcript || '').trim();
+        const cleanReply = String(fast.reply || '')
+          .replace(/^(Partner|Tutor|AI|Barista|Cashier|Teacher|Friend)\s*:\s*/i, '')
+          .replace(/[*_`#]/g, '')
+          .replace(/^["']|["']$/g, '')
+          .trim();
+
+        if (!cleanTranscript) {
+          return res.status(200).json({
+            transcript: '',
+            noSpeech: true,
+            reply: '',
+            fallback: false,
+            model: fast.model
+          });
+        }
+        if (cleanReply) {
+          return res.status(200).json({
+            transcript: cleanTranscript.slice(0, 2500),
+            reply: cleanReply,
+            fallback: false,
+            model: fast.model,
+            singleShot: true
+          });
+        }
+        currentMessage = cleanTranscript.slice(0, 2500);
+        transcribedFromAudio = cleanTranscript;
+      } catch (fastErr) {
+        console.warn('[Speaking Single-Shot Fallback to 2-step]:', fastErr?.message || fastErr);
+        // Safe 2-step fallback
+        try {
+          transcribedFromAudio = (await transcribeAudioWithGemini({
+            base64Audio: cleanB64,
+            mimeType: mime,
+            timeoutMs: 8500
+          })).trim();
+          currentMessage = transcribedFromAudio.slice(0, 1000);
+        } catch (err) {
+          const errMsg = String(err?.message || 'Transcribe error').slice(0, 140);
+          console.warn('[Speaking Audio Transcribe Fallback]:', errMsg);
+          return res.status(200).json({
+            transcript: '',
+            transcribeError: errMsg,
+            reply: 'Sorry, I could not hear that clip clearly. Please try speaking a little closer to the microphone!',
+            fallback: true
+          });
+        }
+      }
+    } else {
+      if (transcribeOnly) {
         return res.status(200).json({
           transcript: '',
-          transcribeError: errMsg,
-          reply: 'Sorry, I could not hear that clip clearly. Please try speaking a little closer to the microphone!',
+          noSpeech: true,
+          transcribeOnly: true,
           fallback: true
         });
       }
-    } else {
       return res.status(200).json({
         transcript: '',
         transcribeError: cleanB64.length <= 100 ? 'Klip audio kosong' : 'Klip audio terlalu panjang',
@@ -342,14 +435,6 @@ export default async function handler(req, res) {
     /^hello,?\s*let'?s start/i.test(currentMessage);
 
   const transcript = buildNormalizedTranscript(history, currentMessage);
-  const systemInstruction = `You are roleplaying as ${profile.persona}.
-Student CEFR level: ${cleanLevel}.
-Rules:
-1. Stay naturally in character as "${cleanRoleplay}" the entire time.
-2. FIRST, directly answer the student's question or react specifically to their opinion/details — NEVER give a generic filler reply.
-3. Reply ONLY in natural, clear English (no Indonesian, no markdown, no asterisks, no emojis, no speaker labels).
-4. Keep each reply fast and phone-call friendly: 1-2 short, crisp sentences (max ~35 words).
-5. End with one natural, specific follow-up question tied to what the student just said.`;
 
   const modelChain = [
     { model: 'gemini-3.5-flash-lite', thinkingLevel: '', timeoutMs: 4200, totalTimeoutMs: 4400 },
