@@ -162,3 +162,46 @@ export function balanceAnswerIndexQuiz(items, seedKey = getJakartaDateKey()) {
     };
   });
 }
+
+const INDONESIAN_STRONG_START_RE = /^\s*(siapakah|siapa|apakah|bagaimana|mengapa|kenapa|dimana|di mana|kapan|berapa|manakah|sebutkan|jelaskan|pilihlah|tuliskan)\b/i;
+const INDONESIAN_WORD_RE = /\b(siapakah|siapa|apakah|bagaimana|mengapa|kenapa|dimana|kapan|berapa|manakah|yang|dari|dalam|adalah|merupakan|tidak|bukan|dengan|untuk|pada|mendirikan|sebutkan|jelaskan|pilihlah|tersebut|karena|berikut|jawaban|percakapan|kalimat|antara|di atas|kota|berarti|menjelaskan|menjawab|meminta|lebih sedikit)\b/gi;
+
+function textLooksIndonesian(value) {
+  const s = String(value || '').trim();
+  if (!s) return false;
+  if (INDONESIAN_STRONG_START_RE.test(s)) return true;
+  const matches = s.match(INDONESIAN_WORD_RE);
+  return Array.isArray(matches) && matches.length >= 2;
+}
+
+/**
+ * Returns true if a listening pack (web `items` or Telegram `quizzes`/`questions`)
+ * contains Indonesian text in any learning field (transcript, question, options, answer, explanation).
+ */
+export function hasIndonesianListeningLeak(payload) {
+  if (!payload || typeof payload !== 'object') return false;
+  if (textLooksIndonesian(payload.transcript)) return true;
+  const list = Array.isArray(payload.items)
+    ? payload.items
+    : Array.isArray(payload.quizzes)
+      ? payload.quizzes
+      : Array.isArray(payload.questions)
+        ? payload.questions
+        : [];
+  for (const item of list) {
+    if (!item || typeof item !== 'object') continue;
+    if (
+      textLooksIndonesian(item.transcript) ||
+      textLooksIndonesian(item.question) ||
+      textLooksIndonesian(item.answer) ||
+      textLooksIndonesian(item.explanation)
+    ) {
+      return true;
+    }
+    if (Array.isArray(item.options) && item.options.some((opt) => textLooksIndonesian(opt))) {
+      return true;
+    }
+  }
+  return false;
+}
+

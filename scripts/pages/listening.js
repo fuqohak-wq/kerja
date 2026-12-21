@@ -2,25 +2,46 @@ import { getTodayKey, loadDailyLesson, saveDailyLesson, balanceQuizOptions } fro
 
 export function renderListening(container) {
     const themes = [
-        { id: 'daily', label: '💬 Percakapan Sehari-hari' },
-        { id: 'travel', label: '✈️ Bandara & Perjalanan' },
-        { id: 'kitab', label: '📜 Nahwu & Shorof' },
-        { id: 'fikih', label: '⚖️ Ilmu Fikih & Hukum Islam' },
-        { id: 'quran', label: '📖 Al-Quran & Hadis' },
-        { id: 'office', label: '💼 Dunia Kerja & Kantor' },
-        { id: 'shopping', label: '🛍️ Belanja & Restoran' },
-        { id: 'academic', label: '🎓 Perkuliahan & Pendidikan' },
-        { id: 'akhlak', label: '🕌 Akhlak, Tasawuf & Adab Santri' },
-        { id: 'tarikh', label: '🏛️ Tarikh & Sejarah Peradaban Islam' },
-        { id: 'dakwah', label: '🎙️ Retorika Dakwah & Public Speaking' },
-        { id: 'pesantren', label: '🏰 Kehidupan & Manajemen Pesantren' },
-        { id: 'muamalah', label: '🤝 Ekonomi Syariah & Muamalah' },
-        { id: 'tajwid', label: '🎙️ Seni Qira\'ah & Ilmu Tajwid' },
-        { id: 'research', label: '📚 Penulisan Jurnal & Metodologi' },
-        { id: 'seminar', label: '🎤 Konferensi & Seminar Internasional' },
-        { id: 'health', label: '🩺 Kesehatan & Thibbun Nabawi' },
-        { id: 'technology', label: '💻 Sains & Teknologi Digital' }
+        { id: 'daily', label: '💬 Percakapan Sehari-hari', en: 'Everyday English Conversation' },
+        { id: 'travel', label: '✈️ Bandara & Perjalanan', en: 'Airport and Travel Conversations' },
+        { id: 'kitab', label: '📜 Nahwu & Shorof', en: 'Arabic Grammar Concepts Explained in English' },
+        { id: 'fikih', label: '⚖️ Ilmu Fikih & Hukum Islam', en: 'Islamic Jurisprudence Discussions in English' },
+        { id: 'quran', label: '📖 Al-Quran & Hadis', en: 'Quran and Hadith Studies Explained in English' },
+        { id: 'office', label: '💼 Dunia Kerja & Kantor', en: 'Workplace and Office Communication' },
+        { id: 'shopping', label: '🛍️ Belanja & Restoran', en: 'Shopping and Restaurant Dialogues' },
+        { id: 'academic', label: '🎓 Perkuliahan & Pendidikan', en: 'University Lectures and Academic Life' },
+        { id: 'akhlak', label: '🕌 Akhlak, Tasawuf & Adab Santri', en: 'Character Building, Ethics, and Student Manners' },
+        { id: 'tarikh', label: '🏛️ Tarikh & Sejarah Peradaban Islam', en: 'History of Islamic Civilization' },
+        { id: 'dakwah', label: '🎙️ Retorika Dakwah & Public Speaking', en: 'Public Speaking and Effective Communication' },
+        { id: 'pesantren', label: '🏰 Kehidupan & Manajemen Pesantren', en: 'Boarding School Life and Management' },
+        { id: 'muamalah', label: '🤝 Ekonomi Syariah & Muamalah', en: 'Ethical Finance and Islamic Economics' },
+        { id: 'tajwid', label: '🎙️ Seni Qira\'ah & Ilmu Tajwid', en: 'Recitation Arts and Vocal Discipline' },
+        { id: 'research', label: '📚 Penulisan Jurnal & Metodologi', en: 'Research Methodology and Academic Writing' },
+        { id: 'seminar', label: '🎤 Konferensi & Seminar Internasional', en: 'International Conferences and Seminars' },
+        { id: 'health', label: '🩺 Kesehatan & Thibbun Nabawi', en: 'Health, Wellness, and Traditional Medicine' },
+        { id: 'technology', label: '💻 Sains & Teknologi Digital', en: 'Science and Digital Technology' }
     ];
+
+    function hasIndonesianText(value) {
+        const s = String(value || '').trim();
+        if (!s) return false;
+        if (/^\s*(siapakah|siapa|apakah|bagaimana|mengapa|kenapa|dimana|di mana|kapan|berapa|manakah|sebutkan|jelaskan|pilihlah|tuliskan)\b/i.test(s)) {
+            return true;
+        }
+        const matches = s.match(/\b(siapakah|siapa|apakah|bagaimana|mengapa|kenapa|dimana|kapan|berapa|manakah|yang|dari|dalam|adalah|merupakan|tidak|bukan|dengan|untuk|pada|mendirikan|sebutkan|jelaskan|pilihlah|tersebut|karena|berikut|jawaban|percakapan|kalimat|antara|di atas|kota|berarti|menjelaskan|menjawab|meminta|lebih sedikit)\b/gi);
+        return Array.isArray(matches) && matches.length >= 2;
+    }
+
+    function hasIndonesianLeak(data) {
+        const list = Array.isArray(data?.items) ? data.items : [];
+        return list.some((item) => {
+            if (!item || typeof item !== 'object') return false;
+            if (hasIndonesianText(item.transcript) || hasIndonesianText(item.question) || hasIndonesianText(item.answer) || hasIndonesianText(item.explanation)) {
+                return true;
+            }
+            return Array.isArray(item.options) && item.options.some((opt) => hasIndonesianText(opt));
+        });
+    }
 
     const today = getTodayKey();
     let currentRound = 0;
@@ -37,7 +58,7 @@ export function renderListening(container) {
         <div class="listening-container" style="max-width:850px; margin:0 auto; padding:10px;">
             <div id="theme-selector" style="display:grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap:12px; margin-bottom:25px;">
                 ${themes.map(t => `
-                    <button class="option-btn theme-btn" data-theme="${t.label}" style="
+                    <button class="option-btn theme-btn" data-theme="${t.en}" data-label="${t.label}" style="
                         text-align:left; padding:12px 16px; border-radius:10px; border:1px solid #dadce0; 
                         background:#fff; cursor:pointer; font-weight:500; font-size:0.95rem;
                         box-shadow: 0 1px 3px rgba(0,0,0,0.05);
@@ -93,9 +114,68 @@ export function renderListening(container) {
         loadQuestion(currentRound);
     }
 
+    async function fetchAndLockEnglishListening(themeEn, displayLabel, forceRefresh = false) {
+        themeSelector.style.display = 'none';
+        loadingDiv.style.display = 'block';
+        const maxRetries = 2;
+        let attempt = 0;
+        let success = false;
+
+        while (attempt <= maxRetries && !success) {
+            try {
+                attempt++;
+                if (attempt > 1) {
+                    loadingStatusText.innerText = `⏳ Mencoba menghubungkan ulang ke AI (Percobaan ${attempt}/${maxRetries + 1})...`;
+                } else {
+                    loadingStatusText.innerText = forceRefresh
+                        ? "⏳ Memperbarui paket Listening hari ini ke Bahasa Inggris penuh..."
+                        : "⏳ AI sedang menyusun 10 soal Listening full Bahasa Inggris...";
+                }
+
+                const res = await fetch('/api/listening', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ theme: themeEn, date: today, forceRefresh })
+                });
+
+                const data = await res.json();
+                if (!res.ok) throw new Error(data.error || "Gagal menghubungi AI.");
+
+                if (!Array.isArray(data.items) || data.items.length === 0) {
+                    throw new Error("Materi dari AI tidak lengkap.");
+                }
+
+                const lockedPayload = {
+                    date: today,
+                    theme: data.theme || themeEn || displayLabel,
+                    items: data.items
+                };
+                await saveDailyLesson('listening', lockedPayload);
+                startPack(lockedPayload, data.theme || themeEn || displayLabel);
+                success = true;
+
+            } catch (err) {
+                console.warn(`[Client Retry Warning] Percobaan ke-${attempt} gagal:`, err.message);
+
+                if (attempt > maxRetries) {
+                    loadingDiv.style.display = 'none';
+                    alert(`⚠️ Kendala AI:\n${err.message}\n\nSilakan klik tombol tema sekali lagi.`);
+                    themeSelector.style.display = 'grid';
+                } else {
+                    await new Promise(resolve => setTimeout(resolve, 1200));
+                }
+            }
+        }
+    }
+
     async function initDailyListening() {
         const locked = await loadDailyLesson('listening');
         if (locked && Array.isArray(locked.items) && locked.items.length > 0) {
+            if (hasIndonesianLeak(locked)) {
+                console.warn('[Listening] Detected Indonesian text in cached lesson; regenerating full English set...');
+                await fetchAndLockEnglishListening(locked.theme || 'Everyday English Conversation', locked.theme || 'Everyday English Conversation', true);
+                return;
+            }
             startPack(locked, locked.theme);
         }
     }
@@ -103,59 +183,18 @@ export function renderListening(container) {
 
     themeButtons.forEach(btn => {
         btn.addEventListener('click', async (e) => {
-            currentThemeLabel = e.currentTarget.getAttribute('data-theme');
-            themeSelector.style.display = 'none';
-            loadingDiv.style.display = 'block';
+            const themeEn = e.currentTarget.getAttribute('data-theme');
+            const displayLabel = e.currentTarget.getAttribute('data-label') || themeEn;
+            currentThemeLabel = themeEn;
 
             const locked = await loadDailyLesson('listening');
-            if (locked && Array.isArray(locked.items) && locked.items.length > 0) {
-                startPack(locked, currentThemeLabel);
+            if (locked && Array.isArray(locked.items) && locked.items.length > 0 && !hasIndonesianLeak(locked)) {
+                startPack(locked, locked.theme || themeEn);
                 return;
             }
 
-            const maxRetries = 2;
-            let attempt = 0;
-            let success = false;
-
-            while (attempt <= maxRetries && !success) {
-                try {
-                    attempt++;
-                    if (attempt > 1) {
-                        loadingStatusText.innerText = `⏳ Mencoba menghubungkan ulang ke AI (Percobaan ${attempt}/${maxRetries + 1})...`;
-                    } else {
-                        loadingStatusText.innerText = "⏳ AI sedang menyusun 10 paket soal percakapan hari ini...";
-                    }
-
-                    const res = await fetch('/api/listening', {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ theme: currentThemeLabel, date: today })
-                    });
-
-                    const data = await res.json();
-                    if (!res.ok) throw new Error(data.error || "Gagal menghubungi AI.");
-
-                    if (!Array.isArray(data.items) || data.items.length === 0) {
-                        throw new Error("Materi dari AI tidak lengkap.");
-                    }
-
-                    const lockedPayload = { date: today, theme: data.theme || currentThemeLabel, items: data.items };
-                    await saveDailyLesson('listening', lockedPayload);
-                    startPack(lockedPayload, currentThemeLabel);
-                    success = true;
-
-                } catch (err) {
-                    console.warn(`[Client Retry Warning] Percobaan ke-${attempt} gagal:`, err.message);
-                    
-                    if (attempt > maxRetries) {
-                        loadingDiv.style.display = 'none';
-                        alert(`⚠️ Kendala AI:\n${err.message}\n\nSilakan klik tombol tema sekali lagi.`);
-                        themeSelector.style.display = 'grid';
-                    } else {
-                        await new Promise(resolve => setTimeout(resolve, 1200));
-                    }
-                }
-            }
+            const needRefresh = Boolean(locked && hasIndonesianLeak(locked));
+            await fetchAndLockEnglishListening(themeEn, displayLabel, needRefresh);
         });
     });
 
@@ -209,7 +248,7 @@ export function renderListening(container) {
                     e.currentTarget.style.borderColor = '#34a853';
                     explBox.innerHTML = `
                         <div style="border-left:4px solid #34a853; background:#f4faf6; padding:14px; border-radius:8px; color:#137333;">
-                            <strong>🎉 Masya Allah, Jawaban Benar!</strong><br>${item.explanation}
+                            <strong>🎉 Correct Answer!</strong><br>${item.explanation}
                         </div>
                     `;
                 } else {
@@ -217,7 +256,7 @@ export function renderListening(container) {
                     e.currentTarget.style.borderColor = '#ea4335';
                     explBox.innerHTML = `
                         <div style="border-left:4px solid #ea4335; background:#fdf5f5; padding:14px; border-radius:8px; color:#c5221f;">
-                            <strong>📌 Jawaban Kurang Tepat.</strong><br>Jawaban yang benar: <strong>${item.answer}</strong><br><small style="margin-top:4px; display:block;">${item.explanation}</small>
+                            <strong>📌 Not quite right.</strong><br>Correct answer: <strong>${item.answer}</strong><br><small style="margin-top:4px; display:block;">${item.explanation}</small>
                         </div>
                     `;
                 }

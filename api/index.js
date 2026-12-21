@@ -21,7 +21,8 @@ import {
 import {
   getJakartaDateKey,
   getCachedDailyLesson,
-  setCachedDailyLesson
+  setCachedDailyLesson,
+  hasIndonesianListeningLeak
 } from '../server/dailyLessonLock.js';
 
 const DAILY_LOCKED_SKILLS = new Set(['vocab', 'grammar', 'reading', 'listening']);
@@ -168,14 +169,16 @@ export default async function handler(req, res) {
     if (isDailyLockedRoute) {
       const todayKey = getJakartaDateKey();
       const cached = getCachedDailyLesson(routeKey, todayKey);
-      if (cached) {
+      const staleListening = routeKey === 'listening' && cached && hasIndonesianListeningLeak(cached);
+      if (cached && !staleListening) {
         return res.status(200).json({ ...cached, dailyLocked: true, dailyDate: todayKey });
       }
 
       const originalJson = res.json.bind(res);
       res.json = (payload) => {
         const statusCode = res.statusCode || 200;
-        if (statusCode >= 200 && statusCode < 300 && payload && typeof payload === 'object' && !payload.error) {
+        const badListening = routeKey === 'listening' && hasIndonesianListeningLeak(payload);
+        if (statusCode >= 200 && statusCode < 300 && payload && typeof payload === 'object' && !payload.error && !badListening) {
           setCachedDailyLesson(routeKey, payload, todayKey);
           return originalJson({ ...payload, dailyLocked: true, dailyDate: todayKey });
         }

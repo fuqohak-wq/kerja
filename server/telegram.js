@@ -10,7 +10,8 @@ import {
   getJakartaDateKey,
   getCachedDailyLesson,
   setCachedDailyLesson,
-  balanceAnswerIndexQuiz
+  balanceAnswerIndexQuiz,
+  hasIndonesianListeningLeak
 } from './dailyLessonLock.js';
 
 // In-memory store for Telegram pairing, active quizzes, synced progress, and event ledger
@@ -558,15 +559,15 @@ async function generateGrammarPackFresh(todayKey) {
 async function generateListeningPack() {
   const todayKey = getJakartaDateKey();
   const cached = getCachedDailyLesson('tg_listening', todayKey);
-  if (cached) return cached;
+  if (cached && !hasIndonesianListeningLeak(cached)) return cached;
   return generateListeningPackFresh(todayKey);
 }
 
 async function generateListeningPackFresh(todayKey) {
   try {
     const raw = await generateTextWithGemini({
-      systemInstruction: 'Create a short English listening comprehension exercise based on a 2-sentence spoken dialogue. Reply strictly in JSON.',
-      input: 'Generate 1 realistic coffee shop, teacher, or daily conversation snippet (2 sentences) and 2 multiple-choice quiz questions with Indonesian explanations.',
+      systemInstruction: 'Create a short English listening comprehension exercise based on a 2-sentence spoken dialogue. STRICT ENGLISH-ONLY RULE: Write every field (transcript, question, options, explanation) strictly in natural English ONLY. Never use Indonesian.',
+      input: 'Generate 1 realistic coffee shop, teacher, or daily conversation snippet (2 sentences) and 2 multiple-choice quiz questions with short explanations strictly in English.',
       expectJson: true,
       jsonSchema: {
         type: 'object',
@@ -591,7 +592,9 @@ async function generateListeningPackFresh(todayKey) {
       timeoutMs: 12000
     });
     const parsed = extractJsonFromText(raw);
-    if (parsed?.transcript && parsed?.quizzes?.length) return parsed;
+    if (parsed?.transcript && parsed?.quizzes?.length && !hasIndonesianListeningLeak(parsed)) {
+      return parsed;
+    }
   } catch (err) {
     console.warn('[Telegram Listening Fallback]:', err?.message || err);
   }
@@ -603,13 +606,13 @@ async function generateListeningPackFresh(todayKey) {
         question: 'What kind of milk did the customer order?',
         options: ['Regular milk', 'Oat milk', 'Soy milk', 'No milk'],
         answerIndex: 1,
-        explanation: 'Pelanggan menjawab "Oat milk please".'
+        explanation: 'The customer answered "Oat milk please."'
       },
       {
         question: 'What special request did the customer make?',
         options: ['Extra hot', 'Less sugar', 'Large cup', 'No ice'],
         answerIndex: 1,
-        explanation: 'Pelanggan meminta "less sugar if possible" (lebih sedikit gula).'
+        explanation: 'The customer asked for "less sugar if possible."'
       }
     ]
   };

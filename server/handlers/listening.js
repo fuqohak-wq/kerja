@@ -1,88 +1,222 @@
-import { getJakartaDateKey, balanceQuizItems } from '../dailyLessonLock.js';
+import { getJakartaDateKey, balanceQuizItems, hasIndonesianListeningLeak } from '../dailyLessonLock.js';
+import { generateTextWithGemini, extractJsonFromText } from '../gemini.js';
+
+const THEME_TO_ENGLISH = [
+  [/\b(tarikh|sejarah|peradaban|history)\b/i, 'History of Islamic Civilization'],
+  [/\b(percakapan|daily)\b/i, 'Everyday English Conversation'],
+  [/\b(bandara|perjalanan|travel)\b/i, 'Airport and Travel Conversations'],
+  [/\b(nahwu|shorof|kitab)\b/i, 'Arabic Grammar Concepts Explained in English'],
+  [/\b(fikih|fiqih)\b|hukum islam/i, 'Islamic Jurisprudence Discussions in English'],
+  [/\b(quran|hadis|hadith)\b/i, 'Quran and Hadith Studies Explained in English'],
+  [/\b(kerja|kantor|office)\b/i, 'Workplace and Office Communication'],
+  [/\b(belanja|restoran|shopping)\b/i, 'Shopping and Restaurant Dialogues'],
+  [/\b(kuliah|pendidikan|academic)\b/i, 'University Lectures and Academic Life'],
+  [/\b(akhlak|tasawuf|adab)\b/i, 'Character Building, Ethics, and Student Manners'],
+  [/\b(dakwah|retorika)\b|public speaking/i, 'Public Speaking and Effective Communication'],
+  [/\bpesantren\b/i, 'Boarding School Life and Management'],
+  [/\b(ekonomi|muamalah|syariah)\b/i, 'Ethical Finance and Islamic Economics'],
+  [/\b(qira|tajwid)\b/i, 'Recitation Arts and Vocal Discipline'],
+  [/\b(jurnal|metodologi|research)\b/i, 'Research Methodology and Academic Writing'],
+  [/\b(konferensi|seminar)\b/i, 'International Conferences and Seminars'],
+  [/\b(kesehatan|thibbun|health)\b/i, 'Health, Wellness, and Traditional Medicine'],
+  [/\b(sains|teknologi|digital|technology)\b/i, 'Science and Digital Technology']
+];
+
+function normalizeEnglishTheme(rawTheme) {
+  const input = String(rawTheme || '').trim();
+  if (!input) return 'Everyday English Conversation';
+  for (const [pattern, englishLabel] of THEME_TO_ENGLISH) {
+    if (pattern.test(input)) return englishLabel;
+  }
+  return input.replace(/[^\x20-\x7E]/g, '').trim() || 'Everyday English Conversation';
+}
+
+const ENGLISH_FALLBACK_ITEMS = [
+  {
+    transcript: 'Good morning! My flight to Jakarta has been delayed by two hours due to heavy rain. Could you please help me rebook a seat on the next available departure?',
+    question: 'Why was the speaker\'s flight delayed?',
+    options: ['Because of heavy rain', 'Because of a lost passport', 'Because the plane needed fuel', 'Because the gate was closed'],
+    answer: 'Because of heavy rain',
+    explanation: 'The speaker clearly says the flight was delayed by two hours due to heavy rain.'
+  },
+  {
+    transcript: 'I noticed the library closes at eight tonight instead of nine. Let us finish our group notes early so we can submit the report before the deadline.',
+    question: 'What time does the library close tonight?',
+    options: ['At eight o\'clock', 'At nine o\'clock', 'At seven o\'clock', 'At ten o\'clock'],
+    answer: 'At eight o\'clock',
+    explanation: 'The speaker states that the library closes at eight tonight instead of nine.'
+  },
+  {
+    transcript: 'Welcome to Morning Brew Cafe! Our oat milk latte is very popular today, and we also serve freshly baked croissants every hour.',
+    question: 'Which drink does the speaker say is popular today?',
+    options: ['Oat milk latte', 'Hot green tea', 'Iced lemonade', 'Black espresso'],
+    answer: 'Oat milk latte',
+    explanation: 'The barista mentions that the oat milk latte is very popular today.'
+  },
+  {
+    transcript: 'During the golden age of Baghdad, scholars gathered at the House of Wisdom to translate books and exchange ideas in science, medicine, and astronomy.',
+    question: 'What did scholars do at the House of Wisdom?',
+    options: ['Translated books and shared scientific ideas', 'Built ships for ocean voyages', 'Trained athletes for competitions', 'Sold spices from distant lands'],
+    answer: 'Translated books and shared scientific ideas',
+    explanation: 'The transcript explains that scholars gathered there to translate books and exchange ideas.'
+  },
+  {
+    transcript: 'Please remember to save your presentation slides on a flash drive as a backup. Sometimes the conference Wi-Fi stops working right before a talk begins.',
+    question: 'Why does the speaker recommend using a flash drive?',
+    options: ['Because conference Wi-Fi may stop working', 'Because laptops are not allowed', 'Because slides must be printed', 'Because videos are too short'],
+    answer: 'Because conference Wi-Fi may stop working',
+    explanation: 'The speaker warns that conference Wi-Fi sometimes stops working right before a talk.'
+  },
+  {
+    transcript: 'I have been practicing English for twenty minutes every morning before breakfast. After one month, I already feel much more confident when speaking with international colleagues.',
+    question: 'When does the speaker practice English?',
+    options: ['Every morning before breakfast', 'Every night before sleeping', 'Only on weekends', 'During lunch breaks'],
+    answer: 'Every morning before breakfast',
+    explanation: 'The speaker practices for twenty minutes every morning before breakfast.'
+  },
+  {
+    transcript: 'Excuse me, does this blue jacket come in a medium size? The large one fits nicely on the shoulders, but the sleeves feel a bit too long for me.',
+    question: 'What problem did the shopper have with the large jacket?',
+    options: ['The sleeves were too long', 'The color was too bright', 'The zipper was broken', 'The price was missing'],
+    answer: 'The sleeves were too long',
+    explanation: 'The shopper mentions that the sleeves feel a bit too long.'
+  },
+  {
+    transcript: 'Good research begins with a clear question and reliable sources. Before writing your conclusion, always double-check your data and compare it with previous studies.',
+    question: 'What should researchers do before writing their conclusion?',
+    options: ['Double-check data and compare with past studies', 'Delete old notes immediately', 'Change the topic completely', 'Skip the literature review'],
+    answer: 'Double-check data and compare with past studies',
+    explanation: 'The speaker advises double-checking data and comparing it with previous studies.'
+  },
+  {
+    transcript: 'Thank you for calling Green Valley Clinic. Doctor Rahman is currently seeing another patient, so please take a seat and we will call your name in about ten minutes.',
+    question: 'How long will the visitor probably wait?',
+    options: ['About ten minutes', 'About one hour', 'Until tomorrow morning', 'Less than one minute'],
+    answer: 'About ten minutes',
+    explanation: 'The receptionist says they will call the visitor\'s name in about ten minutes.'
+  },
+  {
+    transcript: 'To stay focused while studying, turn off unnecessary phone notifications and take a short five-minute break after every thirty minutes of deep reading.',
+    question: 'How long should the study break be?',
+    options: ['Five minutes', 'Thirty minutes', 'Twenty minutes', 'One hour'],
+    answer: 'Five minutes',
+    explanation: 'The speaker recommends taking a short five-minute break after every thirty minutes of reading.'
+  }
+];
+
+function sanitizeListeningItems(rawItems) {
+  if (!Array.isArray(rawItems)) return [];
+  const valid = [];
+  for (const item of rawItems) {
+    if (!item || typeof item !== 'object') continue;
+    const transcript = String(item.transcript || '').trim();
+    const question = String(item.question || '').trim();
+    const rawOpts = Array.isArray(item.options) ? item.options.map((o) => String(o || '').trim()).filter(Boolean) : [];
+    const answer = String(item.answer || '').trim();
+    const explanation = String(item.explanation || '').trim();
+    if (!transcript || !question || rawOpts.length < 4 || !answer) continue;
+    const opts = rawOpts.slice(0, 4);
+    const matchedAnswer = opts.find((o) => o === answer) || opts.find((o) => o.toLowerCase() === answer.toLowerCase());
+    if (!matchedAnswer) continue;
+    valid.push({
+      transcript,
+      question,
+      options: opts,
+      answer: matchedAnswer,
+      explanation: explanation || `The correct answer is "${matchedAnswer}" based on the spoken transcript.`
+    });
+  }
+  return valid;
+}
 
 export default async function handler(req, res) {
-    // 1. Header CORS
-    res.setHeader('Access-Control-Allow-Origin', '*');
-    res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
 
-    if (req.method === 'OPTIONS') return res.status(200).end();
-    if (req.method !== 'POST') return res.status(405).json({ error: 'Metode tidak diizinkan.' });
+  if (req.method === 'OPTIONS') return res.status(200).end();
+  if (req.method !== 'POST') return res.status(405).json({ error: 'Metode tidak diizinkan.' });
 
-    // 2. Ambil Semua API Key
-    const keys = [
-        process.env.GEMINI_KEY_1,
-        process.env.GEMINI_KEY_2,
-        process.env.GEMINI_KEY_3,
-        process.env.GEMINI_API_KEY
-    ].filter(Boolean);
+  const { theme } = req.body || {};
+  const englishTheme = normalizeEnglishTheme(theme);
+  const todayKey = getJakartaDateKey();
+  const seed = `${todayKey}-${Date.now()}`;
 
-    if (keys.length === 0) {
-        return res.status(500).json({ error: "API Key Gemini belum disetting di Vercel Environment Variables." });
-    }
+  const systemInstruction = `You are an expert English Listening Comprehension Test Creator.
+CRITICAL LANGUAGE RULE: Write 100% of your output strictly in natural, clear, fluent ENGLISH ONLY.
+Every single field ("transcript", "question", "options", "answer", and "explanation") MUST be written exclusively in English.
+NEVER use Indonesian (Bahasa Indonesia) or any other non-English language anywhere in the JSON output.`;
 
-    const { theme } = req.body || {};
-    const selectedTheme = theme || "General English Conversation";
-    const seed = Date.now();
+  const prompt = `Generate exactly 10 multiple-choice English listening comprehension items about the topic: "${englishTheme}" (Seed: ${seed}).
 
-    // 3. Model Fallback List (Model stabil yang didukung REST v1beta)
-    const models = ["gemini-3.5-flash", "gemini-2.5-flash"];
+Requirements:
+- Each "transcript" must be 2 short natural spoken English sentences suitable for text-to-speech audio.
+- Each "question" must test comprehension of the English transcript, written strictly in English.
+- Each "options" array must contain exactly 4 distinct, plausible answers written strictly in English.
+- "answer" must exactly match one string from "options".
+- "explanation" must briefly explain the correct answer strictly in English (1 sentence).
+- Balance the correct answers evenly across positions A, B, C, and D.`;
 
-    const prompt = `You are an expert English Language Test Creator and Islamic Lecturer.
-Generate 10 multiple-choice listening test items for students studying the topic "${selectedTheme}" (Seed: ${seed}).
-
-Keep transcript short (2 sentences each) to remain concise.
-Randomize and balance the position of the correct answer evenly across options A, B, C, and D (never put all correct answers in the same position).
-Respond strictly in JSON array format containing 10 objects with keys: "transcript", "question", "options" (array of 4 strings), "answer" (exact string from options), and "explanation" (in Indonesian).`;
-
-    let lastError = "";
-
-    // 4. Loop Failover (Rotasi Key & Model)
-    for (const key of keys) {
-        for (const model of models) {
-            try {
-                const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${key}`;
-                
-                const response = await fetch(url, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({
-                        contents: [{ parts: [{ text: prompt }] }],
-                        generationConfig: {
-                            temperature: 0.5,
-                            maxOutputTokens: 4000,
-                            responseMimeType: "application/json" // Memaksa AI mengembalikan JSON valid
-                        }
-                    })
-                });
-
-                if (!response.ok) {
-                    const errData = await response.json().catch(() => ({}));
-                    lastError = errData.error?.message || `HTTP ${response.status}`;
-                    console.warn(`[Failover] Key ...${key.slice(-4)} & Model ${model} gagal: ${lastError}`);
-                    continue; 
-                }
-
-                const data = await response.json();
-                const rawText = data.candidates?.[0]?.content?.parts?.[0]?.text;
-
-                if (!rawText) continue;
-
-                const items = JSON.parse(rawText);
-
-                if (Array.isArray(items) && items.length > 0) {
-                    const todayKey = getJakartaDateKey();
-                    return res.status(200).json({ items: balanceQuizItems(items, `${todayKey}:listening`) });
-                }
-
-            } catch (err) {
-                lastError = err.message;
-                console.error(`[Gemini Exception]`, err.message);
-            }
+  const jsonSchema = {
+    type: 'object',
+    properties: {
+      items: {
+        type: 'array',
+        items: {
+          type: 'object',
+          properties: {
+            transcript: { type: 'string' },
+            question: { type: 'string' },
+            options: { type: 'array', items: { type: 'string' } },
+            answer: { type: 'string' },
+            explanation: { type: 'string' }
+          },
+          required: ['transcript', 'question', 'options', 'answer', 'explanation']
         }
-    }
+      }
+    },
+    required: ['items']
+  };
 
-    return res.status(500).json({
-        error: `Layanan AI sedang sibuk (${lastError}). Silakan coba lagi.`
-    });
+  const models = ['gemini-3.5-flash-lite', 'gemini-3.5-flash', 'gemini-helium'];
+  let lastError = '';
+
+  for (const model of models) {
+    try {
+      const raw = await generateTextWithGemini({
+        model,
+        systemInstruction,
+        input: prompt,
+        expectJson: true,
+        jsonSchema,
+        timeoutMs: 8500,
+        totalTimeoutMs: 9000
+      });
+
+      const parsed = extractJsonFromText(raw);
+      const rawList = Array.isArray(parsed) ? parsed : parsed?.items;
+      const cleaned = sanitizeListeningItems(rawList);
+      if (cleaned.length >= 5) {
+        const payload = { theme: englishTheme, items: cleaned };
+        if (hasIndonesianListeningLeak(payload)) {
+          lastError = `Model ${model} returned non-English text`;
+          console.warn('[Listening Language Guard] Rejecting Indonesian leak from', model);
+          continue;
+        }
+        return res.status(200).json({
+          theme: englishTheme,
+          items: balanceQuizItems(cleaned.slice(0, 10), `${todayKey}:listening`)
+        });
+      }
+    } catch (err) {
+      lastError = err?.message || String(err);
+      console.warn(`[Listening Failover] Model ${model} failed:`, lastError);
+    }
+  }
+
+  console.warn('[Listening Fallback] Using 100% English fallback set:', lastError);
+  return res.status(200).json({
+    theme: englishTheme,
+    items: balanceQuizItems(ENGLISH_FALLBACK_ITEMS, `${todayKey}:listening`)
+  });
 }
