@@ -2,8 +2,42 @@ import {
   generateTextWithGemini,
   extractJsonFromText,
   transcribeAudioWithGemini,
-  transcribeAndReplyWithGemini
+  transcribeAndReplyWithGemini,
+  synthesizeSpeechWithGemini
 } from '../gemini.js';
+
+function resolveTtsVoice(gender) {
+  return String(gender || '').toLowerCase() === 'male' ? 'Charon' : 'Kore';
+}
+
+async function trySynthesizeTts(text, gender, timeoutMs = 7500) {
+  const clean = String(text || '').trim();
+  if (!clean) return null;
+  const preferredVoice = resolveTtsVoice(gender);
+  try {
+    const out = await synthesizeSpeechWithGemini({
+      text: clean,
+      voice: preferredVoice,
+      timeoutMs
+    });
+    if (out?.buffer?.length > 100) return out;
+  } catch (err) {
+    console.warn(`[Speaking TTS Retry] (${preferredVoice}):`, err?.message || err);
+    if (preferredVoice !== 'Kore') {
+      try {
+        const outFallback = await synthesizeSpeechWithGemini({
+          text: clean,
+          voice: 'Kore',
+          timeoutMs: Math.min(timeoutMs, 5500)
+        });
+        if (outFallback?.buffer?.length > 100) return outFallback;
+      } catch (err2) {
+        console.warn('[Speaking TTS Fallback Warning]:', err2?.message || err2);
+      }
+    }
+  }
+  return null;
+}
 
 const ROLEPLAY_PROFILES = {
   'Guru Bahasa Inggris': {
@@ -219,10 +253,27 @@ export default async function handler(req, res) {
   if (req.method === 'OPTIONS') return res.status(200).end();
   if (req.method !== 'POST') return res.status(405).json({ error: 'Metode tidak diizinkan.' });
 
-  const { message, history, roleplay, level, isFinalReport, turnIndex } = req.body || {};
+  const { message, history, roleplay, level, isFinalReport, turnIndex, ttsOnly, text: ttsText, gender, wantAudio } = req.body || {};
   const cleanRoleplay = String(roleplay || 'Guru Bahasa Inggris').trim().slice(0, 80);
   const cleanLevel = ['A1', 'A2', 'B1', 'B2', 'C1'].includes(level) ? level : 'B1';
   const profile = getRoleProfile(cleanRoleplay);
+
+  // ==========================================
+  // 0. HUMAN-LIKE AI VOICE (GEMINI TTS)
+  // ==========================================
+  if (ttsOnly) {
+    const cleanTtsText = String(ttsText || message || '').trim().slice(0, 900);
+    if (!cleanTtsText) {
+      return res.status(400).json({ error: 'Teks suara kosong.' });
+    }
+    const audio = await trySynthesizeTts(cleanTtsText, gender, 9000);
+    if (audio?.buffer) {
+      res.setHeader('Content-Type', audio.mimeType || 'audio/wav');
+      res.setHeader('Cache-Control', 'no-store');
+      return res.status(200).send(audio.buffer);
+    }
+    return res.status(503).json({ error: 'Suara AI natural sementara sibuk.' });
+  }
 
   // ==========================================
   // 1. RAPOR EVALUASI AKHIR
@@ -366,12 +417,23 @@ Rules:
           });
         }
         if (cleanReply) {
+          let audioPayload = {};
+          if (wantAudio) {
+            const tts = await trySynthesizeTts(cleanReply, gender, 7000);
+            if (tts?.buffer) {
+              audioPayload = {
+                audioBase64: tts.buffer.toString('base64'),
+                audioMimeType: tts.mimeType || 'audio/wav'
+              };
+            }
+          }
           return res.status(200).json({
             transcript: cleanTranscript.slice(0, 2500),
             reply: cleanReply,
             fallback: false,
             model: fast.model,
-            singleShot: true
+            singleShot: true,
+            ...audioPayload
           });
         }
         currentMessage = cleanTranscript.slice(0, 2500);
@@ -463,11 +525,22 @@ Rules:
         .trim();
 
       if (cleanedReply) {
+        let audioPayload = {};
+        if (wantAudio) {
+          const tts = await trySynthesizeTts(cleanedReply, gender, 7000);
+          if (tts?.buffer) {
+            audioPayload = {
+              audioBase64: tts.buffer.toString('base64'),
+              audioMimeType: tts.mimeType || 'audio/wav'
+            };
+          }
+        }
         return res.status(200).json({
           reply: cleanedReply,
           transcript: transcribedFromAudio || undefined,
           fallback: false,
-          model: cfg.model
+          model: cfg.model,
+          ...audioPayload
         });
       }
     } catch (err) {

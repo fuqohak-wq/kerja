@@ -58,10 +58,10 @@ export function renderSpeaking(container) {
           ${roles.map((r) => `<option value="${escapeHtml(r)}">${escapeHtml(r)}</option>`).join('')}
         </select>
 
-        <label style="display:block; margin-bottom:6px; font-weight:600; font-size:0.88rem; color:#202124;">Suara AI</label>
+        <label style="display:block; margin-bottom:6px; font-weight:600; font-size:0.88rem; color:#202124;">Suara AI (Natural seperti Manusia)</label>
         <select id="select-gender" style="width:100%; height:44px; margin-bottom:18px; border-radius:10px; border:1px solid #cbd5e1; padding:0 12px; font-size:0.95rem; background:#fff;">
-          <option value="female">👩 Perempuan</option>
-          <option value="male">👨 Laki-laki</option>
+          <option value="female">👩 Perempuan (Natural AI)</option>
+          <option value="male">👨 Laki-laki (Natural AI)</option>
         </select>
 
         <button id="btn-start-call" class="action-btn" style="width:100%; background:#34a853; color:white; border:none; padding:14px; border-radius:12px; font-weight:700; font-size:1rem; cursor:pointer;">📞 Mulai Panggilan</button>
@@ -205,6 +205,12 @@ export function renderSpeaking(container) {
   let silenceTimer = null;
   let ttsWatchdog = null;
   let ttsResumeTimer = null;
+  let currentAudioSource = null;
+  let currentHtmlAudio = null;
+  let currentAudioBlobUrl = '';
+  let ttsPlaybackGen = 0;
+  let echoGuardTimer = null;
+  const ttsAudioCache = new Map();
   let audioCtx = null;
   let keepAliveOsc = null;
   let flushInterval = null;
@@ -528,6 +534,38 @@ export function renderSpeaking(container) {
     div.appendChild(span);
     transcriptBox.appendChild(div);
     transcriptBox.scrollTop = transcriptBox.scrollHeight;
+  }
+
+  function stopAllAiAudio() {
+    ttsPlaybackGen++;
+    if (echoGuardTimer) {
+      clearTimeout(echoGuardTimer);
+      echoGuardTimer = null;
+    }
+    if (currentAudioSource) {
+      try {
+        currentAudioSource.onended = null;
+        currentAudioSource.stop();
+        currentAudioSource.disconnect();
+      } catch {}
+      currentAudioSource = null;
+    }
+    if (currentHtmlAudio) {
+      try {
+        currentHtmlAudio.onended = null;
+        currentHtmlAudio.onerror = null;
+        currentHtmlAudio.pause();
+        currentHtmlAudio.src = '';
+      } catch {}
+      currentHtmlAudio = null;
+    }
+    if (currentAudioBlobUrl) {
+      try { URL.revokeObjectURL(currentAudioBlobUrl); } catch {}
+      currentAudioBlobUrl = '';
+    }
+    if ('speechSynthesis' in window) {
+      try { window.speechSynthesis.cancel(); } catch {}
+    }
   }
 
   function clearWatchdog() {
@@ -910,13 +948,14 @@ export function renderSpeaking(container) {
 
     let transcript = '';
     let aiReply = '';
+    let inlineAudio = null;
     let transcribeError = '';
     let httpError = '';
     try {
       const base64Audio = await blobToDataUrl(blob);
 
       const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 14500);
+      const timeoutId = setTimeout(() => controller.abort(), 20000);
       const res = await fetch('/api/speaking', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -927,7 +966,9 @@ export function renderSpeaking(container) {
           roleplay: currentRole,
           level: getSnapshot().profile.level || 'B1',
           isFinalReport: false,
-          turnIndex: userTurnCount + 1
+          turnIndex: userTurnCount + 1,
+          wantAudio: true,
+          gender: chosenGender
         }),
         signal: controller.signal
       });
@@ -938,6 +979,9 @@ export function renderSpeaking(container) {
         transcript = String(data.transcript || '').trim();
         aiReply = String(data.reply || '').trim();
         transcribeError = String(data.transcribeError || '').trim();
+        if (data.audioBase64) {
+          inlineAudio = { base64: data.audioBase64, mimeType: data.audioMimeType || 'audio/wav' };
+        }
       } else {
         httpError = `HTTP ${res.status}`;
       }
@@ -975,7 +1019,7 @@ export function renderSpeaking(container) {
     lastAiReply = aiReply;
     appendTranscript('model', aiReply);
     statusTxt.textContent = `"${aiReply}"`;
-    speakTextWithWatchdog(aiReply);
+    speakTextWithWatchdog(aiReply, inlineAudio);
   }
 
   function blobToDataUrl(blob) {
@@ -1548,20 +1592,25 @@ export function renderSpeaking(container) {
   pocketOverlay.addEventListener('click', handleOverlayTap);
   pocketOverlay.addEventListener('touchend', handleOverlayTap);
 
-  function speakTextWithWatchdog(text) {
-    clearWatchdog();
-    if (!('speechSynthesis' in window)) {
-      isAISpeaking = false;
-      startListeningSafely();
+  function base64ToArrayBuffer(b64) {
+    const clean = String(b64 || '').replace(/^data:[^;]+;base64,/, '').trim();
+    const binary = atob(clean);
+    const len = binary.length;
+    const bytes = new Uint8Array(len);
+    for (let i = 0; i < len; i++) bytes[i] = binary.charCodeAt(i);
+    return bytes.buffer;
+  }
+
+  function speakBrowserFallback(text, finishSpeaking, myGen) {
+    if (!('speechSynthesis' in window) || myGen !== ttsPlaybackGen || !isCallActive) {
+      finishSpeaking();
       return;
     }
-
-    isAISpeaking = true;
     try { window.speechSynthesis.cancel(); } catch {}
 
     const utterance = new SpeechSynthesisUtterance(text);
     utterance.lang = 'en-US';
-    utterance.rate = 1.03;
+    utterance.rate = 0.98;
 
     const voices = window.speechSynthesis.getVoices() || [];
     const selectedVoice = voices.find((voice) => {
@@ -1574,22 +1623,9 @@ export function renderSpeaking(container) {
     });
     if (selectedVoice) utterance.voice = selectedVoice;
 
-    const finishSpeaking = () => {
-      clearWatchdog();
-      if (!isCallActive) return;
-      isAISpeaking = false;
-      statusTxt.textContent = `🎙️ Giliranmu! Jawab ${currentRole} dalam Bahasa Inggris.`;
-      updatePocketVisual('Giliranmu bicara...', '#1a5c38');
-      playChime('your_turn');
-      startListeningSafely();
-    };
-
     utterance.onend = finishSpeaking;
     utterance.onerror = finishSpeaking;
 
-    updatePocketVisual(`${currentRole} sedang bicara...`, '#4a3d1a');
-
-    // Keep mobile/desktop Chrome TTS from freezing on longer utterances
     ttsResumeTimer = setInterval(() => {
       try {
         if (window.speechSynthesis.speaking && window.speechSynthesis.paused) {
@@ -1598,7 +1634,6 @@ export function renderSpeaking(container) {
       } catch {}
     }, 4000);
 
-    // Watchdog guarantees UI NEVER hangs even if mobile browser drops utterance.onend!
     const words = String(text).split(/\s+/).length;
     ttsWatchdog = setTimeout(finishSpeaking, Math.max(4500, words * 650 + 2500));
 
@@ -1609,22 +1644,172 @@ export function renderSpeaking(container) {
     }
   }
 
+  async function playNaturalWavBuffer(arrayBuf, mimeType, myGen, finishSpeaking) {
+    if (myGen !== ttsPlaybackGen || !isCallActive) return false;
+
+    // 1. Primary: Web Audio API (bypasses Huawei/iOS broken SpeechSynthesis & HTMLAudio autoplay blocks!)
+    const ctx = ensureAudioCtx();
+    if (ctx) {
+      try {
+        if (ctx.state === 'suspended') {
+          await ctx.resume().catch(() => {});
+        }
+        const decoded = await ctx.decodeAudioData(arrayBuf.slice(0));
+        if (myGen !== ttsPlaybackGen || !isCallActive) return true;
+
+        const src = ctx.createBufferSource();
+        src.buffer = decoded;
+        src.connect(ctx.destination);
+        currentAudioSource = src;
+        src.onended = () => {
+          if (myGen !== ttsPlaybackGen) return;
+          currentAudioSource = null;
+          finishSpeaking();
+        };
+        const durMs = Math.max(1500, Math.ceil((decoded.duration || 3) * 1000) + 1500);
+        ttsWatchdog = setTimeout(() => {
+          if (myGen === ttsPlaybackGen) finishSpeaking();
+        }, durMs);
+        src.start(0);
+        return true;
+      } catch (decodeErr) {
+        console.warn('WebAudio TTS decode fallback to HTMLAudio:', decodeErr?.message || decodeErr);
+      }
+    }
+
+    // 2. Secondary: HTMLAudioElement
+    try {
+      const blob = new Blob([arrayBuf], { type: mimeType || 'audio/wav' });
+      const url = URL.createObjectURL(blob);
+      currentAudioBlobUrl = url;
+      const audio = new Audio(url);
+      currentHtmlAudio = audio;
+      audio.onended = () => {
+        if (myGen !== ttsPlaybackGen) return;
+        finishSpeaking();
+      };
+      audio.onerror = () => {
+        if (myGen !== ttsPlaybackGen) return;
+        finishSpeaking();
+      };
+      ttsWatchdog = setTimeout(() => {
+        if (myGen === ttsPlaybackGen) finishSpeaking();
+      }, 18000);
+      await audio.play();
+      return true;
+    } catch (playErr) {
+      console.warn('HTMLAudio TTS play failed:', playErr?.message || playErr);
+      return false;
+    }
+  }
+
+  async function speakTextWithWatchdog(text, preloadedAudio = null) {
+    const cleanText = String(text || '').trim();
+    if (!cleanText) return;
+
+    clearWatchdog();
+    stopAllAiAudio();
+    const myGen = ttsPlaybackGen;
+    isAISpeaking = true;
+    updatePocketVisual(`${currentRole} sedang bicara...`, '#4a3d1a');
+
+    let finished = false;
+    const finishSpeaking = () => {
+      if (finished || myGen !== ttsPlaybackGen) return;
+      finished = true;
+      clearWatchdog();
+      if (currentAudioSource) {
+        try { currentAudioSource.onended = null; currentAudioSource.stop(); } catch {}
+        currentAudioSource = null;
+      }
+      if (currentHtmlAudio) {
+        try { currentHtmlAudio.pause(); currentHtmlAudio.src = ''; } catch {}
+        currentHtmlAudio = null;
+      }
+      if (currentAudioBlobUrl) {
+        try { URL.revokeObjectURL(currentAudioBlobUrl); } catch {}
+        currentAudioBlobUrl = '';
+      }
+      if (!isCallActive) return;
+
+      // Brief 350ms echo guard so speaker reverb doesn't immediately re-trigger the mic!
+      echoGuardTimer = setTimeout(() => {
+        echoGuardTimer = null;
+        if (!isCallActive || myGen !== ttsPlaybackGen) return;
+        isAISpeaking = false;
+        statusTxt.textContent = `🎙️ Giliranmu! Jawab ${currentRole} dalam Bahasa Inggris.`;
+        updatePocketVisual('Giliranmu bicara...', '#1a5c38');
+        playChime('your_turn');
+        startListeningSafely();
+      }, 350);
+    };
+
+    const cacheKey = `${chosenGender}:${cleanText}`;
+    let audioBuf = null;
+    let audioMime = 'audio/wav';
+
+    try {
+      if (preloadedAudio?.base64) {
+        audioBuf = base64ToArrayBuffer(preloadedAudio.base64);
+        audioMime = preloadedAudio.mimeType || 'audio/wav';
+        if (ttsAudioCache.size < 18) {
+          ttsAudioCache.set(cacheKey, { buffer: audioBuf, mimeType: audioMime });
+        }
+      } else if (ttsAudioCache.has(cacheKey)) {
+        const cached = ttsAudioCache.get(cacheKey);
+        audioBuf = cached.buffer;
+        audioMime = cached.mimeType;
+      } else {
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), 9500);
+        const res = await fetch('/api/speaking', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ttsOnly: true, text: cleanText, gender: chosenGender }),
+          signal: controller.signal
+        });
+        clearTimeout(timeoutId);
+        if (res.ok) {
+          const buf = await res.arrayBuffer();
+          if (buf && buf.byteLength > 200) {
+            audioBuf = buf;
+            audioMime = res.headers.get('content-type') || 'audio/wav';
+            if (ttsAudioCache.size < 18) {
+              ttsAudioCache.set(cacheKey, { buffer: audioBuf, mimeType: audioMime });
+            }
+          }
+        }
+      }
+    } catch (err) {
+      console.warn('Gemini natural TTS fetch warning:', err?.message || err);
+    }
+
+    if (myGen !== ttsPlaybackGen || !isCallActive) return;
+
+    if (audioBuf) {
+      const played = await playNaturalWavBuffer(audioBuf, audioMime, myGen, finishSpeaking);
+      if (played) return;
+    }
+
+    // Only fallback to browser voice if neural TTS is unreachable or audio play blocked
+    speakBrowserFallback(cleanText, finishSpeaking, myGen);
+  }
+
   async function getAIResponse(userText, isOpener = false) {
     isRequestInFlight = true;
     isAISpeaking = true;
     clearWatchdog();
-    if ('speechSynthesis' in window) {
-      try { window.speechSynthesis.cancel(); } catch {}
-    }
+    stopAllAiAudio();
 
     statusTxt.textContent = `⚡ ${currentRole} sedang menjawab...`;
 
     let aiReply = '';
+    let inlineAudio = null;
     const maxAttempts = 2;
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       try {
         const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), attempt === 1 ? 8500 : 6500);
+        const timeoutId = setTimeout(() => controller.abort(), attempt === 1 ? 16000 : 12000);
 
         const res = await fetch('/api/speaking', {
           method: 'POST',
@@ -1635,7 +1820,9 @@ export function renderSpeaking(container) {
             roleplay: currentRole,
             level: getSnapshot().profile.level || 'B1',
             isFinalReport: false,
-            turnIndex: userTurnCount
+            turnIndex: userTurnCount,
+            wantAudio: true,
+            gender: chosenGender
           }),
           signal: controller.signal
         });
@@ -1645,6 +1832,9 @@ export function renderSpeaking(container) {
           const data = await res.json().catch(() => ({}));
           if (data && typeof data.reply === 'string' && data.reply.trim()) {
             aiReply = data.reply.trim();
+            if (data.audioBase64) {
+              inlineAudio = { base64: data.audioBase64, mimeType: data.audioMimeType || 'audio/wav' };
+            }
             break;
           }
         }
@@ -1668,7 +1858,7 @@ export function renderSpeaking(container) {
     appendTranscript('model', aiReply);
 
     statusTxt.textContent = `"${aiReply}"`;
-    speakTextWithWatchdog(aiReply);
+    speakTextWithWatchdog(aiReply, inlineAudio);
   }
 
   startBtn.onclick = async () => {
@@ -1730,9 +1920,7 @@ export function renderSpeaking(container) {
     isRequestInFlight = false;
     pocketOverlay.style.display = 'none';
     stopListeningSafely();
-    if ('speechSynthesis' in window) {
-      try { window.speechSynthesis.cancel(); } catch {}
-    }
+    stopAllAiAudio();
 
     // Flush final speaking seconds so total across tablet + HP + laptop updates immediately
     flushStudyDelta(true);
@@ -1841,9 +2029,7 @@ export function renderSpeaking(container) {
       clearWatchdog();
       stopHandsFreeVadMode();
       stopListeningSafely();
-      if ('speechSynthesis' in window) {
-        try { window.speechSynthesis.cancel(); } catch {}
-      }
+      stopAllAiAudio();
     }
   };
 }
