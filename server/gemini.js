@@ -199,9 +199,11 @@ export function extractJsonFromText(rawText) {
   return JSON.parse(cleaned);
 }
 
+let preferredTranscribeCfg = null;
+
 export async function transcribeAudioWithGemini({
   base64Audio,
-  mimeType = 'audio/ogg',
+  mimeType = 'audio/wav',
   timeoutMs = 15000
 }) {
   const keys = getGeminiKeys();
@@ -209,44 +211,77 @@ export async function transcribeAudioWithGemini({
     throw new Error('GEMINI_API_KEY belum tersedia di environment server.');
   }
 
+  const normalizedMime = String(mimeType || 'audio/wav').split(';')[0].trim().toLowerCase() || 'audio/wav';
+  const baseAttempts = [
+    { model: 'gemini-3.5-transcribe', apiVersion: 'v1beta' },
+    { model: 'gemini-3.5-flash-lite', apiVersion: undefined },
+    { model: 'gemini-3.5-flash-lite', apiVersion: 'v1beta' },
+    { model: 'gemini-helium', apiVersion: undefined },
+    { model: 'gemini-helium', apiVersion: 'v1beta' }
+  ];
+  const attempts = preferredTranscribeCfg
+    ? [
+        preferredTranscribeCfg,
+        ...baseAttempts.filter(
+          (a) => a.model !== preferredTranscribeCfg.model || a.apiVersion !== preferredTranscribeCfg.apiVersion
+        )
+      ]
+    : baseAttempts;
+
+  const deadline = Date.now() + Math.max(timeoutMs, 9500);
   let lastError = null;
+
   for (const key of keys) {
-    let timerId = null;
-    try {
-      const audioAi = createGeminiClient(key, 'v1beta');
-      const interaction = await Promise.race([
-        audioAi.interactions.create({
-          model: 'gemini-3.5-transcribe',
-          input: [
-            {
-              type: 'audio',
-              data: base64Audio,
-              mime_type: mimeType
-            },
-            {
-              type: 'text',
-              text: 'Transcribe this audio accurately in its original language.'
-            }
-          ],
-          store: false
-        }),
-        new Promise((_, reject) => {
-          timerId = setTimeout(() => reject(new Error('Audio transcription timeout')), timeoutMs);
-        })
-      ]);
-      const text = (interaction?.output_text || '').trim();
-      if (text) {
+    for (const cfg of attempts) {
+      const remaining = deadline - Date.now();
+      if (remaining < 1800) break;
+
+      let timerId = null;
+      try {
+        const audioAi = createGeminiClient(key, cfg.apiVersion);
+        const interaction = await Promise.race([
+          audioAi.interactions.create({
+            model: cfg.model,
+            input: [
+              {
+                type: 'audio',
+                data: base64Audio,
+                mime_type: normalizedMime
+              },
+              {
+                type: 'text',
+                text: 'Transcribe the spoken English words in this audio clip accurately. Output ONLY the transcribed words, with no labels, quotes, or commentary. If there is only silence or noise with no speech, output exactly: [NO_SPEECH]'
+              }
+            ],
+            store: false
+          }),
+          new Promise((_, reject) => {
+            timerId = setTimeout(() => reject(new Error('Audio transcription timeout')), Math.min(remaining, timeoutMs));
+          })
+        ]);
+        const text = (interaction?.output_text || '').trim();
         preferredKeyValue = key;
-        return text;
+        preferredTranscribeCfg = cfg;
+        badKeyCooldownUntil.delete(key);
+        if (/^\[?no[_\s-]?speech\]?$/i.test(text)) {
+          return '';
+        }
+        if (text) {
+          return text;
+        }
+        // Successful response from model, just empty transcript (silence)
+        return '';
+      } catch (err) {
+        lastError = err;
+        console.warn(`[Audio Transcribe Retry] (${cfg.model} / ${cfg.apiVersion || 'default'}):`, formatGeminiError(err));
+      } finally {
+        if (timerId) clearTimeout(timerId);
       }
-      throw new Error('Transkrip audio kosong.');
-    } catch (err) {
-      lastError = err;
-    } finally {
-      if (timerId) clearTimeout(timerId);
     }
   }
-  throw lastError || new Error('Gagal mentranskripsi audio.');
+  const cleanErr = new Error(formatGeminiError(lastError));
+  cleanErr.status = lastError?.status;
+  throw cleanErr;
 }
 
 export async function synthesizeSpeechWithGemini({

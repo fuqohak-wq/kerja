@@ -292,27 +292,45 @@ export default async function handler(req, res) {
 
   if (!currentMessage && audioBase64 && typeof audioBase64 === 'string') {
     const cleanB64 = audioBase64.replace(/^data:[^;]+;base64,/, '').trim();
-    if (cleanB64.length > 100 && cleanB64.length < 1_800_000) {
+    if (cleanB64.length > 100 && cleanB64.length < 2_200_000) {
       try {
-        const mime = String(audioMimeType || 'audio/webm').split(';')[0].trim() || 'audio/webm';
+        const rawMime = String(audioMimeType || 'audio/wav').split(';')[0].trim().toLowerCase();
+        const mime = rawMime === 'audio/x-wav' || rawMime === 'audio/wave' ? 'audio/wav' : (rawMime || 'audio/wav');
         transcribedFromAudio = (await transcribeAudioWithGemini({
           base64Audio: cleanB64,
           mimeType: mime,
-          timeoutMs: 6500
+          timeoutMs: 9000
         })).trim();
         currentMessage = transcribedFromAudio.slice(0, 1000);
       } catch (err) {
-        console.warn('[Speaking Audio Transcribe Fallback]:', err?.message || err);
+        const errMsg = String(err?.message || 'Transcribe error').slice(0, 140);
+        console.warn('[Speaking Audio Transcribe Fallback]:', errMsg);
         return res.status(200).json({
           transcript: '',
-          reply: 'Sorry, I could not hear that clip clearly. Please try recording again a little closer to the microphone!',
+          transcribeError: errMsg,
+          reply: 'Sorry, I could not hear that clip clearly. Please try speaking a little closer to the microphone!',
           fallback: true
         });
       }
+    } else {
+      return res.status(200).json({
+        transcript: '',
+        transcribeError: cleanB64.length <= 100 ? 'Klip audio kosong' : 'Klip audio terlalu panjang',
+        reply: 'Sorry, that voice clip was empty or too long. Please speak a short sentence and try again!',
+        fallback: true
+      });
     }
   }
 
   if (!currentMessage) {
+    if (audioBase64 && typeof audioBase64 === 'string') {
+      return res.status(200).json({
+        transcript: '',
+        noSpeech: true,
+        reply: '',
+        fallback: true
+      });
+    }
     return res.status(200).json({
       reply: profile.openers[0],
       fallback: true

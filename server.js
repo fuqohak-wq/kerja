@@ -13,7 +13,7 @@ const PORT = Number(process.env.PORT) || 3000;
 const HOST = '0.0.0.0';
 
 app.set('trust proxy', 1);
-app.use(express.json({ limit: '2mb' }));
+app.use(express.json({ limit: '3mb' }));
 
 // Consolidated API & Telegram routes (matches Vercel single-function deployment)
 app.all('/api/*', apiHandler);

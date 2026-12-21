@@ -109,7 +109,7 @@ async function ensureBody(req) {
     return;
   }
 
-  const MAX_BYTES = 2 * 1024 * 1024;
+  const MAX_BYTES = 3 * 1024 * 1024;
   const chunks = [];
   let size = 0;
 

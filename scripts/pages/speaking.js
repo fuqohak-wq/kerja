@@ -199,6 +199,13 @@ export function renderSpeaking(container) {
   let vadLoopId = null;
   let vadSource = null;
   let vadAnalyser = null;
+  let vadProcessor = null;
+  let vadMuteGain = null;
+  let vadSampleRate = 48000;
+  let vadPreRollChunks = [];
+  let vadPreRollSamples = 0;
+  let vadCapturedChunks = [];
+  let vadCapturedSamples = 0;
   let vadDataArray = null;
   let vadSpeaking = false;
   let vadSpeechStart = 0;
@@ -208,11 +215,13 @@ export function renderSpeaking(container) {
   let baseAccumulatedSeconds = initSpk.seconds;
   let targetMinutes = initSpk.targetMinutes;
   const SILENCE_DELAY = 1100;
-  const VAD_START_THRESHOLD = 0.028;
-  const VAD_KEEP_THRESHOLD = 0.019;
-  const VAD_SILENCE_MS = 1200;
-  const VAD_MIN_SPEECH_MS = 450;
-  const VAD_MAX_SPEECH_MS = 14000;
+  // Tablet-friendly thresholds (Huawei built-in mics tend to have lower RMS than headsets)
+  const VAD_START_THRESHOLD = 0.018;
+  const VAD_KEEP_THRESHOLD = 0.012;
+  const VAD_SILENCE_MS = 1050;
+  const VAD_MIN_SPEECH_MS = 380;
+  const VAD_MAX_SPEECH_MS = 11000;
+  const VAD_TARGET_SAMPLE_RATE = 16000;
 
   const INSTANT_OPENERS = {
     'Guru Bahasa Inggris': 'Hello! Welcome to our English call today. What would you like to talk about or practice right now?',
@@ -608,6 +617,24 @@ export function renderSpeaking(container) {
   }
 
   function updateVadButtonUI() {
+    if (toggleMicBtn && vadActive) {
+      if (isRecordingClip && vadSpeaking) {
+        toggleMicBtn.textContent = '⏹️ Kirim Ucapan';
+        toggleMicBtn.style.background = '#fee2e2';
+        toggleMicBtn.style.color = '#b91c1c';
+        toggleMicBtn.style.borderColor = '#fca5a5';
+      } else if (vadPaused) {
+        toggleMicBtn.textContent = '🎙️ Lanjutkan Live';
+        toggleMicBtn.style.background = '#f1f5f9';
+        toggleMicBtn.style.color = '#334155';
+        toggleMicBtn.style.borderColor = '#cbd5e1';
+      } else {
+        toggleMicBtn.textContent = '🟢 Live Aktif';
+        toggleMicBtn.style.background = '#e6f4ea';
+        toggleMicBtn.style.color = '#137333';
+        toggleMicBtn.style.borderColor = '#86efac';
+      }
+    }
     if (!recordClipBtn) return;
     if (vadActive && isRecordingClip && vadSpeaking) {
       recordClipBtn.textContent = '⏹️ Kirim Sekarang';
@@ -615,7 +642,7 @@ export function renderSpeaking(container) {
       recordClipBtn.style.color = '#b91c1c';
       recordClipBtn.style.borderColor = '#fca5a5';
     } else if (vadActive && !vadPaused) {
-      recordClipBtn.textContent = '🟢 Live Otomatis Aktif';
+      recordClipBtn.textContent = '🟢 Live Otomatis Aktif (WAV)';
       recordClipBtn.style.background = '#d1fae5';
       recordClipBtn.style.color = '#065f46';
       recordClipBtn.style.borderColor = '#34d399';
@@ -663,9 +690,80 @@ export function renderSpeaking(container) {
     getAIResponse(cleaned, false);
   }
 
+  function encodePcmChunksToWavBlob(chunks, inputSampleRate) {
+    let totalLen = 0;
+    for (const c of chunks) totalLen += c.length;
+    if (totalLen === 0) return null;
+
+    const merged = new Float32Array(totalLen);
+    let offset = 0;
+    for (const c of chunks) {
+      merged.set(c, offset);
+      offset += c.length;
+    }
+
+    const srcRate = Math.max(8000, Number(inputSampleRate) || 48000);
+    const dstRate = VAD_TARGET_SAMPLE_RATE;
+    let resampled = merged;
+    if (srcRate > dstRate) {
+      const ratio = srcRate / dstRate;
+      const outLen = Math.max(1, Math.floor(merged.length / ratio));
+      resampled = new Float32Array(outLen);
+      for (let i = 0; i < outLen; i++) {
+        const start = Math.floor(i * ratio);
+        const end = Math.min(merged.length, Math.floor((i + 1) * ratio));
+        let sum = 0;
+        let count = 0;
+        for (let j = start; j < end; j++) {
+          sum += merged[j];
+          count++;
+        }
+        resampled[i] = count > 0 ? sum / count : merged[start] || 0;
+      }
+    }
+
+    const outSampleRate = srcRate > dstRate ? dstRate : Math.round(srcRate);
+    // Mild auto-gain normalization if Huawei mic is quiet so Gemini transcribes cleanly
+    let peak = 0;
+    for (let i = 0; i < resampled.length; i++) {
+      const a = Math.abs(resampled[i]);
+      if (a > peak) peak = a;
+    }
+    const gain = peak > 0.005 && peak < 0.45 ? Math.min(4.0, 0.65 / peak) : 1.0;
+
+    const buffer = new ArrayBuffer(44 + resampled.length * 2);
+    const view = new DataView(buffer);
+    const writeStr = (pos, str) => {
+      for (let i = 0; i < str.length; i++) view.setUint8(pos + i, str.charCodeAt(i));
+    };
+
+    writeStr(0, 'RIFF');
+    view.setUint32(4, 36 + resampled.length * 2, true);
+    writeStr(8, 'WAVE');
+    writeStr(12, 'fmt ');
+    view.setUint32(16, 16, true);
+    view.setUint16(20, 1, true); // PCM
+    view.setUint16(22, 1, true); // Mono
+    view.setUint32(24, outSampleRate, true);
+    view.setUint32(28, outSampleRate * 2, true);
+    view.setUint16(32, 2, true);
+    view.setUint16(34, 16, true);
+    writeStr(36, 'data');
+    view.setUint32(40, resampled.length * 2, true);
+
+    let bytePos = 44;
+    for (let i = 0; i < resampled.length; i++) {
+      const sample = Math.max(-1, Math.min(1, resampled[i] * gain));
+      view.setInt16(bytePos, sample < 0 ? sample * 0x8000 : sample * 0x7fff, true);
+      bytePos += 2;
+    }
+    return new Blob([buffer], { type: 'audio/wav' });
+  }
+
   async function sendRecordedAudioClip(blob, opts = {}) {
     const fromVad = Boolean(opts.fromVad);
-    if (!isCallActive || isRequestInFlight || !blob || blob.size < 450) {
+    const durationSec = Number(opts.durationSec || 0);
+    if (!isCallActive || isRequestInFlight || !blob || blob.size < 800) {
       if (!fromVad) {
         statusTxt.textContent = 'ℹ️ Suara terlalu singkat. Coba bicara minimal 1 detik.';
       }
@@ -675,12 +773,15 @@ export function renderSpeaking(container) {
     isRequestInFlight = true;
     isAISpeaking = true;
     clearWatchdog();
-    statusTxt.textContent = '⚡ Mendengarkan & menyiapkan balasan AI...';
+    const durNote = durationSec > 0 ? ` (${durationSec.toFixed(1)} dtk)` : '';
+    statusTxt.textContent = `⚡ Mengirim suara${durNote} & menyiapkan balasan AI...`;
     updatePocketVisual('AI sedang berpikir...', '#1e3a5f');
     playChime('sent');
 
     let transcript = '';
     let aiReply = '';
+    let transcribeError = '';
+    let httpError = '';
     try {
       const base64Audio = await new Promise((resolve, reject) => {
         const reader = new FileReader();
@@ -690,13 +791,13 @@ export function renderSpeaking(container) {
       });
 
       const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 9500);
+      const timeoutId = setTimeout(() => controller.abort(), 14500);
       const res = await fetch('/api/speaking', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           audioBase64: base64Audio,
-          audioMimeType: blob.type || 'audio/webm',
+          audioMimeType: blob.type || 'audio/wav',
           history: chatHistory.slice(-8),
           roleplay: currentRole,
           level: getSnapshot().profile.level || 'B1',
@@ -711,33 +812,39 @@ export function renderSpeaking(container) {
         const data = await res.json().catch(() => ({}));
         transcript = String(data.transcript || '').trim();
         aiReply = String(data.reply || '').trim();
+        transcribeError = String(data.transcribeError || '').trim();
+      } else {
+        httpError = `HTTP ${res.status}`;
       }
     } catch (err) {
-      console.warn('Audio clip send warning:', err?.message || err);
+      httpError = err?.name === 'AbortError' ? 'Koneksi timeout' : String(err?.message || 'Gagal kirim audio');
+      console.warn('Audio clip send warning:', httpError);
     }
 
     isRequestInFlight = false;
     if (!isCallActive) return;
 
-    if (!transcript && fromVad) {
+    if (!transcript) {
       isAISpeaking = false;
-      statusTxt.textContent = '🎙️ Suara kurang terdengar jelas — silakan ulangi atau bicara sedikit lebih dekat ke mic.';
-      startListeningSafely();
+      if (httpError) {
+        statusTxt.textContent = `⚠️ Gagal mengirim suara (${httpError}). Coba bicara lagi atau ketik manual.`;
+      } else if (transcribeError) {
+        statusTxt.textContent = `⚠️ Suara belum terbaca (${transcribeError}). Coba ucapkan lebih jelas & dekat ke mic.`;
+      } else {
+        statusTxt.textContent = '🎙️ Suara masuk tapi belum terdengar kata Inggris yang jelas — coba ulangi sedikit lebih dekat ke mic.';
+      }
+      updateVadButtonUI();
       return;
     }
 
-    if (transcript) {
-      ensureTimerStarted();
-      userTurnCount++;
-      turnsTxt.textContent = `${userTurnCount} interaksi`;
-      chatHistory.push({ role: 'user', text: transcript });
-      appendTranscript('user', transcript);
-    }
+    ensureTimerStarted();
+    userTurnCount++;
+    turnsTxt.textContent = `${userTurnCount} interaksi`;
+    chatHistory.push({ role: 'user', text: transcript });
+    appendTranscript('user', transcript);
 
     if (!aiReply) {
-      aiReply = transcript
-        ? buildClientFallback(transcript, userTurnCount)
-        : 'Maaf, audio belum terbaca jelas. Coba bicara sedikit lebih dekat ke mic atau ketik di kotak bawah!';
+      aiReply = buildClientFallback(transcript, userTurnCount);
     }
     chatHistory.push({ role: 'model', text: aiReply });
     lastAiReply = aiReply;
@@ -746,63 +853,47 @@ export function renderSpeaking(container) {
     speakTextWithWatchdog(aiReply);
   }
 
-  function pickRecorderMimeType() {
-    if (typeof MediaRecorder === 'undefined') return '';
-    const preferredTypes = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg'];
-    return preferredTypes.find((t) => MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(t)) || '';
-  }
-
-  function startVadUtteranceCapture() {
-    if (!mediaStream || !isCallActive || isRecordingClip || isAISpeaking || isRequestInFlight || typeof MediaRecorder === 'undefined') return;
-    try {
-      const chosenType = pickRecorderMimeType();
-      const rec = chosenType ? new MediaRecorder(mediaStream, { mimeType: chosenType }) : new MediaRecorder(mediaStream);
-      recordedChunks = [];
-      vadDiscardNextStop = false;
-      vadPeakRms = 0;
-
-      rec.ondataavailable = (e) => {
-        if (e.data && e.data.size > 0) recordedChunks.push(e.data);
-      };
-      rec.onstop = () => {
-        const shouldDiscard = vadDiscardNextStop;
-        vadDiscardNextStop = false;
-        const mimeType = rec.mimeType || chosenType || 'audio/webm';
-        const blob = new Blob(recordedChunks, { type: mimeType });
-        recordedChunks = [];
-        isRecordingClip = false;
-        vadSpeaking = false;
-        updateVadButtonUI();
-
-        if (!shouldDiscard && isCallActive && !isRequestInFlight && blob.size >= 450) {
-          sendRecordedAudioClip(blob, { fromVad: true });
-        }
-      };
-
-      mediaRecorder = rec;
-      rec.start();
-      isRecordingClip = true;
-      vadSpeaking = true;
-      const now = Date.now();
-      vadSpeechStart = now;
-      vadLastVoice = now;
-      statusTxt.textContent = '🗣️ Mendengarkan ucapanmu... (otomatis kirim saat berhenti bicara)';
-      updatePocketVisual('Mendengarkan ucapanmu...', '#10b981');
-      updateVadButtonUI();
-    } catch (err) {
-      console.warn('VAD capture error:', err?.message || err);
-      isRecordingClip = false;
-      vadSpeaking = false;
-    }
+  function startVadUtteranceCapture(initialRms = 0) {
+    if (!vadActive || !isCallActive || isRecordingClip || isAISpeaking || isRequestInFlight) return;
+    vadCapturedChunks = vadPreRollChunks.slice();
+    vadCapturedSamples = vadPreRollSamples;
+    vadDiscardNextStop = false;
+    vadPeakRms = Math.max(initialRms, VAD_START_THRESHOLD);
+    isRecordingClip = true;
+    vadSpeaking = true;
+    const now = Date.now();
+    vadSpeechStart = now;
+    vadLastVoice = now;
+    statusTxt.textContent = '🗣️ Mendengarkan ucapanmu... (berhenti sejenak atau ketuk "⏹️ Kirim Ucapan")';
+    updatePocketVisual('Mendengarkan ucapanmu...', '#10b981');
+    updateVadButtonUI();
   }
 
   function finishVadUtteranceCapture(forceDiscard = false) {
-    if (!isRecordingClip || !mediaRecorder || mediaRecorder.state === 'inactive') return;
-    const duration = Date.now() - vadSpeechStart;
-    if (forceDiscard || duration < VAD_MIN_SPEECH_MS) {
-      vadDiscardNextStop = true;
+    if (!isRecordingClip && !vadSpeaking) return;
+    const durationMs = Date.now() - vadSpeechStart;
+    const chunks = vadCapturedChunks.slice();
+    vadCapturedChunks = [];
+    vadCapturedSamples = 0;
+    isRecordingClip = false;
+    vadSpeaking = false;
+    const shouldDiscard = forceDiscard || vadDiscardNextStop || durationMs < VAD_MIN_SPEECH_MS || chunks.length === 0;
+    vadDiscardNextStop = false;
+    updateVadButtonUI();
+
+    if (shouldDiscard || !isCallActive || isRequestInFlight) {
+      if (!forceDiscard && isCallActive && !isAISpeaking && !isRequestInFlight) {
+        statusTxt.textContent = '🎙️ Suara terlalu singkat — bicara lebih jelas atau ketuk "⏹️ Kirim Ucapan".';
+      }
+      return;
     }
-    try { mediaRecorder.stop(); } catch {}
+
+    const wavBlob = encodePcmChunksToWavBlob(chunks, vadSampleRate);
+    if (wavBlob && wavBlob.size >= 800) {
+      sendRecordedAudioClip(wavBlob, { fromVad: true, durationSec: durationMs / 1000 });
+    } else {
+      statusTxt.textContent = '🎙️ Rekaman kosong — coba bicara sedikit lebih dekat ke mic Huawei.';
+    }
   }
 
   function stopHandsFreeVadMode() {
@@ -814,11 +905,23 @@ export function renderSpeaking(container) {
     vadPaused = false;
     vadSpeaking = false;
     vadDiscardNextStop = true;
+    vadPreRollChunks = [];
+    vadPreRollSamples = 0;
+    vadCapturedChunks = [];
+    vadCapturedSamples = 0;
     if (mediaRecorder && mediaRecorder.state !== 'inactive') {
       try { mediaRecorder.stop(); } catch {}
     }
     mediaRecorder = null;
     isRecordingClip = false;
+    if (vadProcessor) {
+      try { vadProcessor.onaudioprocess = null; vadProcessor.disconnect(); } catch {}
+      vadProcessor = null;
+    }
+    if (vadMuteGain) {
+      try { vadMuteGain.disconnect(); } catch {}
+      vadMuteGain = null;
+    }
     if (vadSource) {
       try { vadSource.disconnect(); } catch {}
       vadSource = null;
@@ -844,20 +947,20 @@ export function renderSpeaking(container) {
           ? 'Perangkat mikrofon tidak terdeteksi oleh browser.'
           : errName === 'SecurityError'
             ? 'Browser memblokir mic di mode WebApp/iframe. Buka langsung https://kerja-nine.vercel.app di Chrome/Edge.'
-            : `Mikrofon gagal dibuka (${errName}). Buka URL langsung di Chrome/Edge atau pakai tombol "✈️ Pindah ke TG".`;
+            : `Mikrofon gagal dibuka (${errName}). Buka URL langsung di Chrome/Edge atau pakai tombol "✈️ ke Telegram".`;
     setMicMeterUI(0, `🔴 Mic tidak aktif (${errName})`, '#ef4444');
     statusTxt.textContent = `ℹ️ ${hint}`;
     if (micCompatHint) {
       micCompatHint.style.color = '#b91c1c';
-      micCompatHint.innerHTML = `${escapeHtml(hint)} Jika tetap buntu, klik <strong>✈️ Pindah ke TG</strong> (100% jalan di Huawei).`;
+      micCompatHint.innerHTML = `${escapeHtml(hint)} Jika tetap buntu, klik <strong>✈️ ke Telegram</strong> (100% jalan di Huawei).`;
     }
   }
 
   async function startHandsFreeVadMode() {
     if (vadActive || vadStarting || !isCallActive) return;
-    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+    if (!navigator.mediaDevices?.getUserMedia) {
       setMicMeterUI(0, '🔴 Browser tidak mendukung akses mic live', '#ef4444');
-      statusTxt.textContent = 'ℹ️ Browser ini tidak mendukung akses mic live. Buka di Chrome/Edge atau gunakan tombol "✈️ Pindah ke TG".';
+      statusTxt.textContent = 'ℹ️ Browser ini tidak mendukung akses mic live. Buka di Chrome/Edge atau gunakan tombol "✈️ ke Telegram".';
       return;
     }
 
@@ -895,7 +998,7 @@ export function renderSpeaking(container) {
         track.onended = () => {
           if (vadActive) {
             stopHandsFreeVadMode();
-            statusTxt.textContent = '⚠️ Koneksi mikrofon terputus oleh sistem. Klik "📡 Mode Live Otomatis" untuk menyambungkan lagi.';
+            statusTxt.textContent = '⚠️ Koneksi mikrofon terputus oleh sistem. Ketuk "🎙️ Mic Live" untuk menyambungkan lagi.';
           }
         };
       }
@@ -908,6 +1011,12 @@ export function renderSpeaking(container) {
         await ctx.resume().catch(() => {});
       }
 
+      vadSampleRate = ctx.sampleRate || 48000;
+      vadPreRollChunks = [];
+      vadPreRollSamples = 0;
+      vadCapturedChunks = [];
+      vadCapturedSamples = 0;
+
       vadSource = ctx.createMediaStreamSource(stream);
       vadAnalyser = ctx.createAnalyser();
       vadAnalyser.fftSize = 512;
@@ -915,15 +1024,46 @@ export function renderSpeaking(container) {
       vadSource.connect(vadAnalyser);
       vadDataArray = new Uint8Array(vadAnalyser.fftSize);
 
+      // Direct PCM capture (works natively on Huawei even when MediaRecorder WebM fails!)
+      const maxPreRoll = Math.floor(vadSampleRate * 0.35);
+      const maxCaptureSamples = Math.floor(vadSampleRate * (VAD_MAX_SPEECH_MS / 1000 + 1));
+      const proc = ctx.createScriptProcessor(2048, 1, 1);
+      const muteGain = ctx.createGain();
+      muteGain.gain.value = 0;
+      proc.onaudioprocess = (ev) => {
+        if (!vadActive || !isCallActive || vadPaused) return;
+        const input = ev.inputBuffer.getChannelData(0);
+        const copy = new Float32Array(input.length);
+        copy.set(input);
+
+        if (isRecordingClip && vadSpeaking) {
+          if (vadCapturedSamples < maxCaptureSamples) {
+            vadCapturedChunks.push(copy);
+            vadCapturedSamples += copy.length;
+          }
+        } else if (!isAISpeaking && !isRequestInFlight) {
+          vadPreRollChunks.push(copy);
+          vadPreRollSamples += copy.length;
+          while (vadPreRollSamples > maxPreRoll && vadPreRollChunks.length > 1) {
+            const removed = vadPreRollChunks.shift();
+            vadPreRollSamples -= removed.length;
+          }
+        }
+      };
+      vadSource.connect(proc);
+      proc.connect(muteGain);
+      muteGain.connect(ctx.destination);
+      vadProcessor = proc;
+      vadMuteGain = muteGain;
+
       vadActive = true;
       vadPaused = false;
       speechServiceBlocked = true;
-      toggleMicBtn.textContent = '🟢 Live Otomatis Aktif';
       updateVadButtonUI();
 
       if (micCompatHint) {
         micCompatHint.style.color = '#047857';
-        micCompatHint.innerHTML = '✅ <strong>Mode Live Otomatis aktif!</strong> Perhatikan bar hijau di atas: jika bergerak saat Anda bicara, artinya mic Huawei berhasil masuk.';
+        micCompatHint.innerHTML = '✅ <strong>Mode Live Otomatis (WAV Universal) aktif!</strong> Saat Anda bicara, bar hijau naik lalu otomatis dikirim ke AI saat jeda. Bisa juga ketuk <strong>⏹️ Kirim Ucapan</strong>.';
       }
 
       if (!isAISpeaking && !isRequestInFlight) {
@@ -940,7 +1080,7 @@ export function renderSpeaking(container) {
           sumSq += normalized * normalized;
         }
         const rms = Math.sqrt(sumSq / vadDataArray.length);
-        const pct = Math.min(100, Math.round(rms * 420));
+        const pct = Math.min(100, Math.round(rms * 480));
 
         if (vadPaused) {
           setMicMeterUI(0, '⏸️ Live Otomatis dijeda', '#9ca3af');
@@ -955,7 +1095,7 @@ export function renderSpeaking(container) {
         if (!vadSpeaking) {
           setMicMeterUI(pct, rms >= VAD_START_THRESHOLD ? '🟢 Suara terdeteksi!' : '🎙️ Live aktif — siap mendengar', rms >= VAD_START_THRESHOLD ? '#10b981' : '#9ca3af');
           if (rms >= VAD_START_THRESHOLD) {
-            startVadUtteranceCapture();
+            startVadUtteranceCapture(rms);
           }
         } else {
           if (rms > vadPeakRms) vadPeakRms = rms;
@@ -967,11 +1107,10 @@ export function renderSpeaking(container) {
           setMicMeterUI(pct, `🗣️ Merekam otomatis... (${Math.max(0.1, (totalElapsed / 1000)).toFixed(1)}s)`, '#10b981');
 
           if (silenceElapsed >= VAD_SILENCE_MS || totalElapsed >= VAD_MAX_SPEECH_MS) {
-            const tooQuiet = vadPeakRms < VAD_START_THRESHOLD * 1.1;
-            finishVadUtteranceCapture(tooQuiet);
+            finishVadUtteranceCapture(false);
           }
         }
-      }, 80);
+      }, 75);
     } catch (err) {
       handleMicOpenError(err);
     } finally {
@@ -1023,14 +1162,18 @@ export function renderSpeaking(container) {
 
   toggleMicBtn.onclick = async () => {
     if (vadActive) {
+      // One-tap force-send if currently capturing speech (super helpful in noisy rooms on Huawei!)
+      if (isRecordingClip && vadSpeaking && !vadPaused) {
+        finishVadUtteranceCapture(false);
+        return;
+      }
       vadPaused = !vadPaused;
       if (vadPaused && isRecordingClip) {
         finishVadUtteranceCapture(true);
       }
-      toggleMicBtn.textContent = vadPaused ? '🎙️ Lanjutkan Live' : '🟢 Live Otomatis Aktif';
       updateVadButtonUI();
       statusTxt.textContent = vadPaused
-        ? '⏸️ Mic Live dijeda. Klik "🎙️ Lanjutkan Live" untuk bicara lagi.'
+        ? '⏸️ Mic Live dijeda. Ketuk "🎙️ Lanjutkan Live" untuk bicara lagi.'
         : '🟢 Live Otomatis aktif — langsung bicara dalam Bahasa Inggris!';
       return;
     }
