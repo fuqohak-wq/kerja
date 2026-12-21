@@ -114,8 +114,13 @@ export function renderSpeaking(container) {
               <input id="manual-speak-input" type="text" placeholder="Ketik balasan Inggris..." style="flex:1; padding:9px 10px; border:1px solid #cbd5e1; border-radius:8px; font-size:0.86rem;">
               <button type="submit" style="background:#1a73e8; color:#fff; border:none; padding:9px 12px; border-radius:8px; font-weight:600; cursor:pointer; font-size:0.85rem;">Kirim</button>
             </form>
-            <button id="btn-record-clip" type="button" style="width:100%; background:#ecfdf5; color:#047857; border:1px solid #6ee7b7; padding:8px 12px; border-radius:8px; font-weight:600; cursor:pointer; font-size:0.8rem;">📡 Mode Live Otomatis (Tanpa Google)</button>
-            <p id="mic-compat-hint" style="font-size:0.72rem; color:#64748b; margin:6px 0 0; line-height:1.35;">Timer &amp; poin berjalan setelah interaksi pertama. Di HP, pakai <strong>Mode Saku</strong> atau headset agar layar gelap tetap lancar.</p>
+            <label style="display:block; font-size:0.75rem; font-weight:600; color:#475569; margin-bottom:4px;">Mesin Mikrofon</label>
+            <select id="select-mic-engine" style="width:100%; padding:7px 9px; border:1px solid #cbd5e1; border-radius:8px; font-size:0.8rem; background:#fff; margin-bottom:8px;">
+              <option value="vad">📡 Live Otomatis — Universal &amp; Huawei (Default, 1 Klik)</option>
+              <option value="google">🎙️ Google Speech (Browser Chrome/Laptop)</option>
+            </select>
+            <button id="btn-record-clip" type="button" style="width:100%; background:#ecfdf5; color:#047857; border:1px solid #6ee7b7; padding:8px 12px; border-radius:8px; font-weight:600; cursor:pointer; font-size:0.8rem;">📡 Aktifkan Ulang Live Otomatis</button>
+            <p id="mic-compat-hint" style="font-size:0.72rem; color:#64748b; margin:6px 0 0; line-height:1.35;">Cukup <strong>1 klik Mulai Panggilan</strong> — Mode Live Otomatis langsung aktif. Di HP, pakai <strong>Mode Saku</strong> atau headset agar layar gelap tetap lancar.</p>
           </div>
         </details>
       </div>
@@ -139,6 +144,7 @@ export function renderSpeaking(container) {
   const startBtn = container.querySelector('#btn-start-call');
   const endBtn = container.querySelector('#btn-end-call');
   const toggleMicBtn = container.querySelector('#btn-toggle-mic');
+  const micEngineSelect = container.querySelector('#select-mic-engine');
   const recordClipBtn = container.querySelector('#btn-record-clip');
   const micCompatHint = container.querySelector('#mic-compat-hint');
   const micLevelBar = container.querySelector('#mic-level-bar');
@@ -189,6 +195,33 @@ export function renderSpeaking(container) {
   let userTurnCount = 0;
   let timerStarted = false;
   let speechServiceBlocked = false;
+  const MIC_ENGINE_KEY = 'inggrisku_mic_engine_v1';
+  const getPreferredMicEngine = () => {
+    try {
+      const saved = localStorage.getItem(MIC_ENGINE_KEY);
+      if (saved === 'google' && recognition) return 'google';
+    } catch {}
+    // Default to Live Otomatis (WAV Universal) so 1-click Mulai Panggilan works instantly on Huawei & all devices!
+    return 'vad';
+  };
+  let preferredMicEngine = getPreferredMicEngine();
+  if (micEngineSelect) {
+    micEngineSelect.value = preferredMicEngine;
+    micEngineSelect.addEventListener('change', () => {
+      preferredMicEngine = micEngineSelect.value === 'google' && recognition ? 'google' : 'vad';
+      try { localStorage.setItem(MIC_ENGINE_KEY, preferredMicEngine); } catch {}
+      if (!isCallActive) return;
+      if (preferredMicEngine === 'vad') {
+        stopListeningSafely();
+        speechServiceBlocked = true;
+        startHandsFreeVadMode();
+      } else {
+        stopHandsFreeVadMode();
+        speechServiceBlocked = false;
+        startListeningSafely();
+      }
+    });
+  }
   let mediaRecorder = null;
   let mediaStream = null;
   let recordedChunks = [];
@@ -552,9 +585,12 @@ export function renderSpeaking(container) {
       toggleMicBtn.textContent = '🎙️ Aktifkan Mic';
       if (e.error === 'network' || e.error === 'service-not-allowed') {
         speechServiceBlocked = true;
+        preferredMicEngine = 'vad';
+        try { localStorage.setItem(MIC_ENGINE_KEY, 'vad'); } catch {}
+        if (micEngineSelect) micEngineSelect.value = 'vad';
         if (micCompatHint) {
           micCompatHint.style.color = '#047857';
-          micCompatHint.innerHTML = '📡 Otomatis beralih ke <strong>Mode Live Otomatis (Tanpa Google)</strong> — langsung bicara seperti telepon!';
+          micCompatHint.innerHTML = '📡 Otomatis beralih ke <strong>Mode Live Otomatis (Universal)</strong> — mulai berikutnya cukup 1 klik!';
         }
         if (isCallActive && !vadActive && !vadStarting) {
           startHandsFreeVadMode();
@@ -1396,7 +1432,8 @@ export function renderSpeaking(container) {
     chatHistory = [];
     userTurnCount = 0;
     timerStarted = false;
-    speechServiceBlocked = !recognition;
+    preferredMicEngine = getPreferredMicEngine();
+    speechServiceBlocked = preferredMicEngine === 'vad' || !recognition;
     lastAiReply = '';
     pendingBuffer = '';
     transcriptBox.innerHTML = '';
@@ -1425,15 +1462,16 @@ export function renderSpeaking(container) {
     statusTxt.textContent = `"${opener}"`;
     speakTextWithWatchdog(opener);
 
-    // On browsers without Google Web Speech (e.g. Huawei HarmonyOS / Firefox), auto-enable Hands-Free VAD Live Mode inside the user gesture!
-    if (!recognition) {
+    // 1-click Live Otomatis (WAV Universal): starts directly inside the user click gesture!
+    // Works reliably on Huawei / HarmonyOS / EMUI, iPhone, Android, and Desktop without a second click.
+    if (preferredMicEngine === 'vad' || !recognition) {
       if (micCompatHint) {
         micCompatHint.style.color = '#047857';
-        micCompatHint.innerHTML = '📡 <strong>Mode Live Otomatis</strong> aktif — langsung bicara seperti telepon.';
+        micCompatHint.innerHTML = '✅ <strong>Mode Live Otomatis aktif dalam 1 klik!</strong> Tunggu AI selesai menyapa, lalu langsung bicara.';
       }
       startHandsFreeVadMode();
     } else {
-      setMicMeterUI(0, '🎙️ Siap mendengar', '#94a3b8');
+      setMicMeterUI(0, '🎙️ Siap mendengar (Google Speech)', '#94a3b8');
     }
   };
 
