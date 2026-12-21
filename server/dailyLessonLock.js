@@ -176,7 +176,8 @@ function textLooksIndonesian(value) {
 
 /**
  * Returns true if a listening pack (web `items` or Telegram `quizzes`/`questions`)
- * contains Indonesian text in any learning field (transcript, question, options, answer, explanation).
+ * contains Indonesian text in the English test fields (`transcript`, `question`, `options`, `answer`).
+ * Note: `explanation` is intentionally allowed in Bahasa Indonesia so learners understand corrections clearly.
  */
 export function hasIndonesianListeningLeak(payload) {
   if (!payload || typeof payload !== 'object') return false;
@@ -193,8 +194,7 @@ export function hasIndonesianListeningLeak(payload) {
     if (
       textLooksIndonesian(item.transcript) ||
       textLooksIndonesian(item.question) ||
-      textLooksIndonesian(item.answer) ||
-      textLooksIndonesian(item.explanation)
+      textLooksIndonesian(item.answer)
     ) {
       return true;
     }

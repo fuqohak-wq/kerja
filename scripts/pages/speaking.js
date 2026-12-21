@@ -31,97 +31,104 @@ export function renderSpeaking(container) {
   const initSpk = initSnap.summary.skills.speaking;
 
   container.innerHTML = `
-    <div class="welcome-section" style="text-align:center; margin-bottom:16px;">
-      <h2>🎤 AI Speaking Call</h2>
-      <p style="color:var(--text-muted, #5f6368);">Mode anti-error untuk semua peran: Guru Bahasa Inggris, Barista, Teman, Kasir, Guru Agama, &amp; Kitab Salaf.</p>
+    <div class="welcome-section" style="text-align:center; margin-bottom:12px;">
+      <h2 style="margin-bottom:4px;">🎤 AI Speaking</h2>
+      <p style="color:var(--text-muted, #5f6368); font-size:0.88rem; margin:0;">Latihan bicara langsung seperti telepon.</p>
     </div>
 
-    <div class="reading-container" style="max-width:750px; margin:0 auto; text-align:center;">
-      <!-- AKUMULASI LINTAS PERANGKAT -->
-      <div id="speaking-daily-summary" style="background:#e8f0fe; border:1px solid #b4cffc; border-radius:12px; padding:14px 16px; margin-bottom:16px; text-align:left;">
-        <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
-          <span style="font-weight:700; color:#185abc; font-size:0.9rem;">⏱️ Akumulasi Speaking Hari Ini (Semua Perangkat)</span>
-          <strong id="spk-acc-badge" style="color:#1a73e8; font-size:0.9rem;">${formatMinutesSeconds(initSpk.seconds)} / ${initSpk.targetMinutes}:00 (${initSpk.timePct}%)</strong>
+    <div class="reading-container" style="max-width:520px; margin:0 auto; text-align:center;">
+      <!-- RINGKASAN HARIAN RINGKAS -->
+      <div id="speaking-daily-summary" style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:12px; padding:10px 14px; margin-bottom:14px; text-align:left;">
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; font-size:0.82rem;">
+          <span style="font-weight:600; color:#334155;">Target Hari Ini</span>
+          <strong id="spk-acc-badge" style="color:#1a73e8;">${formatMinutesSeconds(initSpk.seconds)} / ${initSpk.targetMinutes}:00 (${initSpk.timePct}%)</strong>
         </div>
-        <div style="height:8px; background:#d2e3fc; border-radius:999px; overflow:hidden; margin-top:8px;">
+        <div style="height:6px; background:#e2e8f0; border-radius:999px; overflow:hidden; margin-top:6px;">
           <div id="spk-acc-bar" style="height:100%; width:${initSpk.timePct}%; background:linear-gradient(90deg, #1a73e8, #34a853); transition:width 0.3s ease;"></div>
         </div>
-        <div id="spk-devices-note" style="font-size:0.78rem; color:#3c4043; margin-top:6px;">
-          Perangkat aktif: <strong>${escapeHtml(detectDeviceLabel())}</strong>${initSnap.progress.devicesUsed?.length ? ` • Tersinkron: ${escapeHtml(initSnap.progress.devicesUsed.join(', '))}` : ''}
+        <div id="spk-devices-note" style="font-size:0.72rem; color:#64748b; margin-top:5px;">
+          Perangkat aktif: ${escapeHtml(detectDeviceLabel())}${initSnap.progress.devicesUsed?.length ? ` • Tersinkron: ${escapeHtml(initSnap.progress.devicesUsed.join(', '))}` : ''}
         </div>
       </div>
 
-      <!-- SETUP PANEL -->
-      <div id="setup-speaking" style="background:#fff; border:1px solid #dadce0; border-radius:12px; padding:22px; text-align:left; box-shadow:0 2px 8px rgba(0,0,0,0.05);">
-        <label style="display:block; margin-bottom:8px; font-weight:600; color:#202124;">Pilih Partner Roleplay:</label>
-        <select id="select-role" style="width:100%; height:45px; margin-bottom:16px; border-radius:8px; border:1px solid #dadce0; padding:0 12px; font-size:1rem;">
+      <!-- SETUP PANEL (RINGKAS) -->
+      <div id="setup-speaking" style="background:#fff; border:1px solid #e2e8f0; border-radius:16px; padding:20px; text-align:left; box-shadow:0 2px 10px rgba(0,0,0,0.04);">
+        <label style="display:block; margin-bottom:6px; font-weight:600; font-size:0.88rem; color:#202124;">Partner Roleplay</label>
+        <select id="select-role" style="width:100%; height:44px; margin-bottom:14px; border-radius:10px; border:1px solid #cbd5e1; padding:0 12px; font-size:0.95rem; background:#fff;">
           ${roles.map((r) => `<option value="${escapeHtml(r)}">${escapeHtml(r)}</option>`).join('')}
         </select>
 
-        <label style="display:block; margin-bottom:8px; font-weight:600; color:#202124;">Pilih Gender Suara AI:</label>
-        <select id="select-gender" style="width:100%; height:45px; margin-bottom:20px; border-radius:8px; border:1px solid #dadce0; padding:0 12px; font-size:1rem;">
-          <option value="female">👩 Perempuan (Female)</option>
-          <option value="male">👨 Laki-laki (Male)</option>
+        <label style="display:block; margin-bottom:6px; font-weight:600; font-size:0.88rem; color:#202124;">Suara AI</label>
+        <select id="select-gender" style="width:100%; height:44px; margin-bottom:18px; border-radius:10px; border:1px solid #cbd5e1; padding:0 12px; font-size:0.95rem; background:#fff;">
+          <option value="female">👩 Perempuan</option>
+          <option value="male">👨 Laki-laki</option>
         </select>
 
-        <button id="btn-start-call" class="action-btn" style="width:100%; background:#34a853; color:white; border:none; padding:14px; border-radius:8px; font-weight:bold; font-size:1.05rem; cursor:pointer;">📞 Mulai Panggilan Telepon</button>
-        <button id="btn-tg-voice-setup" type="button" style="width:100%; margin-top:10px; background:#e8f4fd; color:#01579b; border:1px solid #81d4fa; padding:11px; border-radius:8px; font-weight:700; font-size:0.9rem; cursor:pointer;">✈️ Lanjut Speaking Voice Note di Telegram (Layar Mati / Bebas Aplikasi)</button>
+        <button id="btn-start-call" class="action-btn" style="width:100%; background:#34a853; color:white; border:none; padding:14px; border-radius:12px; font-weight:700; font-size:1rem; cursor:pointer;">📞 Mulai Panggilan</button>
+        <button id="btn-tg-voice-setup" type="button" style="width:100%; margin-top:10px; background:#f0f9ff; color:#0369a1; border:1px solid #bae6fd; padding:11px; border-radius:12px; font-weight:600; font-size:0.88rem; cursor:pointer;">✈️ Speaking via Telegram (Layar Mati)</button>
         <div id="tg-voice-setup-msg" style="font-size:0.78rem; color:#137333; margin-top:6px; text-align:center;"></div>
-        <p style="font-size:0.78rem; color:#5f6368; margin:8px 0 0 0; text-align:center;">Di web, aktifkan <strong>Mode Saku</strong> (layar hitam hemat baterai + bunyi penanda giliran + kontrol headset). Jika ingin layar benar-benar mati atau buka aplikasi lain, gunakan tombol <strong>Voice Note di Telegram</strong>.</p>
+        <p style="font-size:0.74rem; color:#64748b; margin:8px 0 0 0; text-align:center; line-height:1.4;">Saat panggilan aktif, pakai <strong>Mode Saku</strong> agar layar hitam hemat baterai tapi mic tetap lancar. Jika HP dikunci penuh, gunakan <strong>Telegram</strong>.</p>
       </div>
 
-      <!-- CALL ACTIVE PANEL -->
-      <div id="call-active" style="display:none; background:#fff; border:1px solid #dadce0; border-radius:16px; padding:24px 18px; text-align:center; box-shadow:0 4px 12px rgba(0,0,0,0.05);">
-        <div style="font-size:3rem; animation: pulse 1.6s infinite; margin-bottom:6px;">📱</div>
-        <div id="call-role-label" style="font-size:0.85rem; color:#5f6368; font-weight:600;"></div>
-        <p id="call-timer" style="font-weight:bold; font-size:1.1rem; color:#1a73e8; margin:6px 0 2px 0;">⏱️ Sesi Ini: 00:00</p>
-        <p id="call-total-timer" style="font-size:0.88rem; color:#137333; font-weight:600; margin:0 0 8px 0;">Total Hari Ini: ${formatMinutesSeconds(initSpk.seconds)} / ${initSpk.targetMinutes}:00</p>
-        <p id="call-turns" style="font-size:0.88rem; color:#5f6368; margin-bottom:12px;">💬 Interaksi: 0 kali</p>
+      <!-- CALL ACTIVE PANEL (SIMPLE PHONE CALL STYLE) -->
+      <div id="call-active" style="display:none; background:#fff; border:1px solid #e2e8f0; border-radius:20px; padding:24px 16px 18px; text-align:center; box-shadow:0 6px 20px rgba(15,23,42,0.06);">
+        <div style="width:68px; height:68px; margin:0 auto 10px; border-radius:50%; background:linear-gradient(135deg, #dbeafe, #dcfce7); display:flex; align-items:center; justify-content:center; font-size:2rem; animation: pulse 1.8s infinite;">📞</div>
+        <div id="call-role-label" style="font-size:1rem; color:#0f172a; font-weight:700;"></div>
+        <div id="call-timer" style="font-weight:700; font-size:1.75rem; color:#1a73e8; margin:4px 0 2px; letter-spacing:0.5px;">00:00</div>
+        <div style="display:flex; justify-content:center; gap:10px; flex-wrap:wrap; font-size:0.78rem; color:#64748b; margin-bottom:14px;">
+          <span id="call-total-timer">Total: ${formatMinutesSeconds(initSpk.seconds)} / ${initSpk.targetMinutes}:00</span>
+          <span>•</span>
+          <span id="call-turns">0 interaksi</span>
+        </div>
 
-        <div id="call-status" style="background:#f8f9fa; border:1px solid #e0e0e0; border-radius:12px; padding:14px; margin-bottom:10px; color:#202124; font-size:0.95rem; min-height:60px;">Menghubungkan...</div>
+        <div id="call-status" style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:14px; padding:14px; margin-bottom:10px; color:#1e293b; font-size:0.95rem; line-height:1.45; min-height:58px;">Menghubungkan...</div>
 
-        <!-- LIVE MIC SIGNAL METER (DIAGNOSTIK LANGSUNG UNTUK TABLET/HUAWEI) -->
-        <div id="mic-level-wrap" style="background:#f8f9fa; border:1px solid #e5e7eb; border-radius:10px; padding:8px 12px; margin-bottom:12px; text-align:left;">
-          <div style="display:flex; justify-content:space-between; align-items:center; font-size:0.78rem; color:#3c4043; margin-bottom:5px; gap:8px;">
-            <span id="mic-level-state">🎙️ Menyiapkan sensor suara mic...</span>
-            <strong id="mic-level-pct" style="color:#5f6368;">0%</strong>
+        <!-- INDIKATOR MIC TIPIS & RAPI -->
+        <div id="mic-level-wrap" style="margin-bottom:16px; text-align:left;">
+          <div style="display:flex; justify-content:space-between; align-items:center; font-size:0.72rem; color:#64748b; margin-bottom:4px;">
+            <span id="mic-level-state">🎙️ Siap mendengar</span>
+            <strong id="mic-level-pct" style="color:#64748b;">0%</strong>
           </div>
-          <div style="height:7px; background:#e5e7eb; border-radius:999px; overflow:hidden;">
-            <div id="mic-level-bar" style="height:100%; width:0%; background:#9ca3af; transition:width 0.08s linear, background-color 0.12s ease;"></div>
+          <div style="height:5px; background:#e2e8f0; border-radius:999px; overflow:hidden;">
+            <div id="mic-level-bar" style="height:100%; width:0%; background:#94a3b8; transition:width 0.08s linear, background-color 0.12s ease;"></div>
           </div>
         </div>
 
-        <!-- LIVE TRANSCRIPT LOG -->
-        <div id="call-transcript" style="max-height:170px; overflow-y:auto; text-align:left; background:#fafafa; border:1px solid #eee; border-radius:10px; padding:10px; margin-bottom:12px; font-size:0.85rem;"></div>
-
-        <!-- MANUAL TEXT / FALLBACK INPUT (ANTI-ERROR SAAT MIC BERMASALAH) -->
-        <form id="manual-speak-form" style="display:flex; gap:8px; margin-bottom:14px;">
-          <input id="manual-speak-input" type="text" placeholder="Ketik balasan Inggris jika mic tidak merespon..." style="flex:1; padding:10px 12px; border:1px solid #dadce0; border-radius:8px; font-size:0.9rem;">
-          <button type="submit" style="background:#1a73e8; color:#fff; border:none; padding:10px 14px; border-radius:8px; font-weight:600; cursor:pointer;">Kirim</button>
-        </form>
-
-        <div style="display:flex; flex-direction:column; gap:10px; align-items:center;">
-          <div style="display:flex; gap:8px; flex-wrap:wrap; justify-content:center;">
-            <button id="btn-toggle-mic" type="button" style="background:#e8f0fe; color:#185abc; border:1px solid #b4cffc; padding:9px 14px; border-radius:30px; font-weight:600; cursor:pointer; font-size:0.84rem;">🎙️ Aktifkan Mic</button>
-            <button id="btn-record-clip" type="button" style="background:#ecfdf5; color:#047857; border:1px solid #6ee7b7; padding:9px 14px; border-radius:30px; font-weight:700; cursor:pointer; font-size:0.84rem;">📡 Mode Live Otomatis</button>
-            <button id="btn-repeat-ai" type="button" style="background:#f1f3f4; color:#3c4043; border:1px solid #dadce0; padding:9px 14px; border-radius:30px; font-weight:600; cursor:pointer; font-size:0.84rem;">🔁 Ulangi</button>
-            <button id="btn-pocket-mode" type="button" style="background:#202124; color:#fff; border:1px solid #202124; padding:9px 14px; border-radius:30px; font-weight:600; cursor:pointer; font-size:0.84rem;">🕶️ Mode Saku</button>
-            <button id="btn-tg-voice-active" type="button" style="background:#e8f4fd; color:#01579b; border:1px solid #81d4fa; padding:9px 14px; border-radius:30px; font-weight:600; cursor:pointer; font-size:0.84rem;">✈️ Pindah ke TG</button>
-          </div>
-          <p id="mic-compat-hint" style="font-size:0.74rem; color:#5f6368; margin:0;">Mode <strong>📡 Live Otomatis</strong> menangkap suara langsung tanpa layanan Google dan tanpa tombol rekam manual (otomatis kirim saat jeda ~1,2 detik). Timer &amp; poin mulai berjalan setelah interaksi pertama Anda.</p>
-          <button id="btn-end-call" type="button" style="background:#ea4335; color:white; border:none; padding:12px 26px; border-radius:30px; font-weight:bold; cursor:pointer; font-size:0.95rem; width:100%; max-width:340px;">🛑 Akhiri &amp; Simpan Rapor</button>
+        <!-- KONTROL UTAMA 2x2 (RAMAH JEMPOL HP) -->
+        <div style="display:grid; grid-template-columns: repeat(2, 1fr); gap:8px; margin-bottom:12px;">
+          <button id="btn-toggle-mic" type="button" style="background:#e8f0fe; color:#185abc; border:1px solid #bfdbfe; padding:11px 10px; border-radius:12px; font-weight:600; cursor:pointer; font-size:0.84rem;">🎙️ Mic Live</button>
+          <button id="btn-pocket-mode" type="button" style="background:#0f172a; color:#fff; border:1px solid #0f172a; padding:11px 10px; border-radius:12px; font-weight:600; cursor:pointer; font-size:0.84rem;">🕶️ Mode Saku</button>
+          <button id="btn-repeat-ai" type="button" style="background:#f8fafc; color:#334155; border:1px solid #cbd5e1; padding:10px 10px; border-radius:12px; font-weight:600; cursor:pointer; font-size:0.84rem;">🔁 Ulangi AI</button>
+          <button id="btn-tg-voice-active" type="button" style="background:#f0f9ff; color:#0369a1; border:1px solid #bae6fd; padding:10px 10px; border-radius:12px; font-weight:600; cursor:pointer; font-size:0.84rem;">✈️ ke Telegram</button>
         </div>
+
+        <!-- TOMBOL AKHIRI -->
+        <button id="btn-end-call" type="button" style="background:#ea4335; color:white; border:none; padding:13px 20px; border-radius:12px; font-weight:700; cursor:pointer; font-size:0.95rem; width:100%; margin-bottom:10px;">🛑 Akhiri &amp; Simpan Rapor</button>
+
+        <!-- TRANSKRIP & KETIK MANUAL (TERSEMBUNYI AGAR TAMPILAN BERSIH) -->
+        <details style="text-align:left; background:#f8fafc; border:1px solid #e2e8f0; border-radius:12px; padding:8px 12px; margin-top:4px;">
+          <summary style="cursor:pointer; font-size:0.8rem; font-weight:600; color:#475569; outline:none;">💬 Transkrip &amp; Ketik Manual</summary>
+          <div style="margin-top:10px;">
+            <div id="call-transcript" style="max-height:150px; overflow-y:auto; text-align:left; background:#fff; border:1px solid #e2e8f0; border-radius:8px; padding:10px; margin-bottom:8px; font-size:0.82rem;"></div>
+            <form id="manual-speak-form" style="display:flex; gap:6px; margin-bottom:8px;">
+              <input id="manual-speak-input" type="text" placeholder="Ketik balasan Inggris..." style="flex:1; padding:9px 10px; border:1px solid #cbd5e1; border-radius:8px; font-size:0.86rem;">
+              <button type="submit" style="background:#1a73e8; color:#fff; border:none; padding:9px 12px; border-radius:8px; font-weight:600; cursor:pointer; font-size:0.85rem;">Kirim</button>
+            </form>
+            <button id="btn-record-clip" type="button" style="width:100%; background:#ecfdf5; color:#047857; border:1px solid #6ee7b7; padding:8px 12px; border-radius:8px; font-weight:600; cursor:pointer; font-size:0.8rem;">📡 Mode Live Otomatis (Tanpa Google)</button>
+            <p id="mic-compat-hint" style="font-size:0.72rem; color:#64748b; margin:6px 0 0; line-height:1.35;">Timer &amp; poin berjalan setelah interaksi pertama. Di HP, pakai <strong>Mode Saku</strong> atau headset agar layar gelap tetap lancar.</p>
+          </div>
+        </details>
       </div>
 
       <!-- RAPOR HASIL EVALUASI -->
       <div id="speaking-report" style="display:none; text-align:left; background:#fff; border:1px solid #dadce0; border-radius:16px; padding:22px; box-shadow:0 4px 12px rgba(0,0,0,0.05);"></div>
     </div>
 
-    <!-- OVERLAY MODE SAKU (OLED Pure Black Hemat Baterai) -->
+    <!-- OVERLAY MODE SAKU (OLED Pure Black Hemat Baterai & Layar Tetap Hidup Halus) -->
     <div id="pocket-overlay" style="display:none; position:fixed; top:0; left:0; width:100vw; height:100vh; background:#000000; z-index:99999; justify-content:center; align-items:center; flex-direction:column; color:#2b2b2b; user-select:none; -webkit-user-select:none;">
-      <div id="pocket-status-dot" style="width:18px; height:18px; border-radius:50%; background:#1a3a2a; margin-bottom:20px; animation: pulse 2.2s infinite;"></div>
-      <p id="pocket-status-text" style="color:#3a3a3a; font-size:0.95rem; font-weight:500; margin:0 24px; text-align:center;">Mode Saku OLED Aktif</p>
-      <p style="color:#252525; font-size:0.78rem; margin-top:10px; text-align:center;">Ketuk 2x buka layar • Ketuk 3x ulangi suara AI</p>
+      <div id="pocket-status-dot" style="width:16px; height:16px; border-radius:50%; background:#1a3a2a; margin-bottom:18px; animation: pulse 2.2s infinite;"></div>
+      <p id="pocket-status-text" style="color:#404040; font-size:0.9rem; font-weight:500; margin:0 24px; text-align:center;">Mode Saku Aktif — Bicara Langsung</p>
+      <p style="color:#262626; font-size:0.75rem; margin-top:10px; text-align:center;">Ketuk 2x buka layar • Ketuk 3x ulangi AI • Tombol headset aktif</p>
     </div>
 
     <style>
@@ -443,8 +450,8 @@ export function renderSpeaking(container) {
       const unFlushed = Math.max(0, sessionSeconds - lastFlushedSecond);
       const totalNow = baseAccumulatedSeconds + unFlushed;
       const pctNow = Math.min(100, Math.round((totalNow / (targetMinutes * 60)) * 100));
-      timerTxt.textContent = `⏱️ Sesi Ini: ${formatMinutesSeconds(sessionSeconds)}`;
-      totalTimerTxt.textContent = `Total Hari Ini: ${formatMinutesSeconds(totalNow)} / ${targetMinutes}:00 (${pctNow}%)`;
+      timerTxt.textContent = formatMinutesSeconds(sessionSeconds);
+      totalTimerTxt.textContent = `Total: ${formatMinutesSeconds(totalNow)} / ${targetMinutes}:00 (${pctNow}%)`;
       if (accBadge) accBadge.textContent = `${formatMinutesSeconds(totalNow)} / ${targetMinutes}:00 (${pctNow}%)`;
       if (accBar) accBar.style.width = `${pctNow}%`;
     }, 1000);
@@ -461,7 +468,20 @@ export function renderSpeaking(container) {
   const onPageHide = () => {
     if (isCallActive) flushStudyDelta(true);
   };
+  const onVisibilityChange = () => {
+    if (!isCallActive) return;
+    if (document.hidden) {
+      flushStudyDelta(false);
+    } else {
+      acquireWakeLock().catch(() => {});
+      ensureAudioCtx();
+      if (!isAISpeaking && !isRequestInFlight) {
+        startListeningSafely();
+      }
+    }
+  };
   window.addEventListener('pagehide', onPageHide);
+  document.addEventListener('visibilitychange', onVisibilityChange);
 
   function calculateSpeakingScore(totalSecToday, turns) {
     if (totalSecToday <= 0) return 0;
@@ -638,7 +658,7 @@ export function renderSpeaking(container) {
     updatePocketVisual('AI sedang berpikir...', '#1e3a5f');
     ensureTimerStarted();
     userTurnCount++;
-    turnsTxt.textContent = `💬 Interaksi: ${userTurnCount} kali`;
+    turnsTxt.textContent = `${userTurnCount} interaksi`;
     appendTranscript('user', cleaned);
     getAIResponse(cleaned, false);
   }
@@ -709,7 +729,7 @@ export function renderSpeaking(container) {
     if (transcript) {
       ensureTimerStarted();
       userTurnCount++;
-      turnsTxt.textContent = `💬 Interaksi: ${userTurnCount} kali`;
+      turnsTxt.textContent = `${userTurnCount} interaksi`;
       chatHistory.push({ role: 'user', text: transcript });
       appendTranscript('user', transcript);
     }
@@ -1240,9 +1260,9 @@ export function renderSpeaking(container) {
     currentRole = container.querySelector('#select-role').value;
     chosenGender = container.querySelector('#select-gender').value;
 
-    roleLabel.textContent = `Terhubung dengan: ${currentRole}`;
-    turnsTxt.textContent = '💬 Interaksi: 0 kali';
-    timerTxt.textContent = '⏱️ Sesi Ini: 00:00 (mulai saat Anda bicara/kirim)';
+    roleLabel.textContent = currentRole;
+    turnsTxt.textContent = '0 interaksi';
+    timerTxt.textContent = '00:00';
     setupDiv.style.display = 'none';
     reportDiv.style.display = 'none';
     activeDiv.style.display = 'block';
@@ -1266,11 +1286,11 @@ export function renderSpeaking(container) {
     if (!recognition) {
       if (micCompatHint) {
         micCompatHint.style.color = '#047857';
-        micCompatHint.innerHTML = '📡 Mengaktifkan <strong>Mode Live Otomatis (Tanpa Google)</strong> agar langsung terasa seperti telepon...';
+        micCompatHint.innerHTML = '📡 <strong>Mode Live Otomatis</strong> aktif — langsung bicara seperti telepon.';
       }
       startHandsFreeVadMode();
     } else {
-      setMicMeterUI(0, '🎙️ Mode Google Web Speech siap (fallback otomatis ke Live VAD)', '#9ca3af');
+      setMicMeterUI(0, '🎙️ Siap mendengar', '#94a3b8');
     }
   };
 
@@ -1385,6 +1405,7 @@ export function renderSpeaking(container) {
   // Cleanup callback if user navigates to another page
   return () => {
     window.removeEventListener('pagehide', onPageHide);
+    document.removeEventListener('visibilitychange', onVisibilityChange);
     unsubscribeStore();
     stopAudioKeepAlive();
     clearMediaSession();

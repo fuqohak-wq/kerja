@@ -20,32 +20,34 @@ export default async function handler(req, res) {
     const models = ["gemini-3.5-flash", "gemini-2.5-flash"];
     const { exclude = [] } = req.body || {};
 
-    const prompt = `You are an expert English Pedagogy AI.
-Generate a high-frequency vocabulary batch containing EXACTLY 5 practical words (CEFR B1-C1) and EXACTLY 12 varied quiz questions based on those 5 words.
+    const prompt = `You are an expert English Pedagogy AI coaching an Indonesian university lecturer (dosen).
+Generate a high-frequency vocabulary batch containing EXACTLY 5 practical English words (CEFR B1–B2+) that lecturers frequently encounter in SPEAKING (teaching, advising students, seminars, campus discussions, conferences) and READING (academic journals, books, essays, reports), plus EXACTLY 12 varied quiz questions based on those 5 words.
 
 CRITICAL RULES:
 1. Avoid repeating past words. DO NOT generate: ${JSON.stringify(exclude)}.
-2. Provide an Indonesian-friendly phonetic pronunciation guide for each word.
-3. Questions MUST test those 5 words thoroughly (fill-in-the-blank, meaning lookup, definition match).
-4. Randomize and balance the correct answer evenly across positions A, B, C, and D (never put all correct answers in the same position).
+2. Pick truly versatile, high-utility words (e.g., articulate, elaborate, perspective, summarize, relevant, emphasize, demonstrate, clarify, contrast, consistent, evaluate, significant) — NOT obscure archaic words.
+3. Provide an Indonesian-friendly phonetic pronunciation guide and clear Bahasa Indonesia meaning.
+4. Example sentences MUST reflect realistic lecturer life (classroom, seminar, reading papers, student discussion).
+5. Quiz questions should test natural speaking/reading usage (fill-in-the-blank, synonym/definition, meaning). Keep quiz "explanation" in clear Bahasa Indonesia so the learner understands easily.
+6. Randomize and balance the correct answer evenly across positions A, B, C, and D (never put all correct answers in the same position).
 
 Output MUST be strictly valid JSON without markdown tags:
 {
   "words": [
     { 
-      "word": "Collaborate", 
-      "pronunciation": "kolaboret",
-      "meaning": "Bekerja sama", 
-      "example": "We need to collaborate on this project." 
+      "word": "Elaborate", 
+      "pronunciation": "i-la-be-ret",
+      "meaning": "Menjelaskan lebih rinci", 
+      "example": "Could you elaborate on your thesis argument during today's seminar?" 
     }
   ],
   "quizzes": [
     {
       "type": "fill-in-blank", 
-      "question": "Complete sentence: 'We need to _____ on this project before Friday.'",
-      "options": ["collaborate", "resilient", "bandwidth", "encrypted"],
-      "answer": "collaborate",
-      "explanation": "'Collaborate' berarti bekerja sama."
+      "question": "Complete the sentence: 'Could you _____ on that point so the students understand better?'",
+      "options": ["elaborate", "delay", "ignore", "cancel"],
+      "answer": "elaborate",
+      "explanation": "'Elaborate' berarti menjelaskan lebih rinci atau menguraikan gagasan lebih jauh."
     }
   ]
 }`;
@@ -99,19 +101,21 @@ Output MUST be strictly valid JSON without markdown tags:
         }
     }
 
-    // Fallback Lokal
+    // Fallback Lokal (fokus kosakata Speaking & Reading untuk dosen)
     return res.status(200).json({
         words: [
-            { word: "Collaborate", pronunciation: "kolaboret", meaning: "Bekerja sama", example: "We need to collaborate." },
-            { word: "Resilient", pronunciation: "resilien", meaning: "Tangguh / Cepat bangkit", example: "She is very resilient." },
-            { word: "Bandwidth", pronunciation: "bendwid-th", meaning: "Kapasitas waktu/energi", example: "I don't have the bandwidth today." },
-            { word: "Encrypted", pronunciation: "engkripted", meaning: "Tersandi / Terenkripsi", example: "Messages are encrypted." },
-            { word: "Milestone", pronunciation: "mailstoun", meaning: "Pencapaian penting", example: "Graduating was a big milestone." }
+            { word: "Elaborate", pronunciation: "i-la-be-ret", meaning: "Menjelaskan lebih rinci", example: "Could you elaborate on that argument during the seminar?" },
+            { word: "Articulate", pronunciation: "ar-ti-kyu-let", meaning: "Menyampaikan dengan jelas & fasih", example: "Good lecturers articulate complex ideas in simple words." },
+            { word: "Perspective", pronunciation: "per-spek-tif", meaning: "Sudut pandang", example: "This journal article offers a fresh perspective on education." },
+            { word: "Summarize", pronunciation: "sa-me-rais", meaning: "Merangkum inti", example: "Before we finish, let me summarize the three main findings." },
+            { word: "Relevant", pronunciation: "re-le-ven", meaning: "Relevan / berkaitan langsung", example: "Please include relevant references from recent studies." }
         ],
         quizzes: balanceQuizItems([
-            { type: "fill-in-blank", question: "We need to _____ on this project.", options: ["collaborate", "resilient", "bandwidth", "encrypted"], answer: "collaborate", explanation: "'Collaborate' berarti bekerja sama." },
-            { type: "definition", question: "Kata yang berarti 'tangguh' adalah...", options: ["resilient", "encrypted", "milestone", "bandwidth"], answer: "resilient", explanation: "'Resilient' menggambarkan sifat tangguh." },
-            { type: "meaning", question: "Apa arti dari kata 'Milestone'?", options: ["Pencapaian penting", "Bekerja sama", "Kapasitas waktu", "Tersandi"], answer: "Pencapaian penting", explanation: "'Milestone' adalah tonggak pencapaian." }
+            { type: "fill-in-blank", question: "Could you _____ on your main argument so the class understands?", options: ["elaborate", "relevant", "perspective", "summarize"], answer: "elaborate", explanation: "'Elaborate' berarti menjelaskan lebih rinci." },
+            { type: "definition", question: "Which word means 'to express ideas clearly and fluently'?", options: ["articulate", "summarize", "relevant", "perspective"], answer: "articulate", explanation: "'Articulate' berarti mampu menyampaikan gagasan dengan jelas dan fasih." },
+            { type: "meaning", question: "What is the best meaning of 'Perspective'?", options: ["Sudut pandang", "Rangkuman singkat", "Jadwal kuliah", "Kesalahan teknis"], answer: "Sudut pandang", explanation: "'Perspective' berarti sudut pandang atau cara melihat suatu isu." },
+            { type: "fill-in-blank", question: "At the end of the lecture, she tried to _____ the key points.", options: ["summarize", "elaborate", "articulate", "relevant"], answer: "summarize", explanation: "'Summarize' berarti merangkum poin-poin utama." },
+            { type: "fill-in-blank", question: "Students should cite _____ sources when writing their papers.", options: ["relevant", "summarize", "elaborate", "perspective"], answer: "relevant", explanation: "'Relevant' berarti relevan atau berkaitan langsung dengan topik." }
         ], `${getJakartaDateKey()}:vocab`)
     });
 }

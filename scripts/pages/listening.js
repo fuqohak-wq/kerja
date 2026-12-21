@@ -36,7 +36,7 @@ export function renderListening(container) {
         const list = Array.isArray(data?.items) ? data.items : [];
         return list.some((item) => {
             if (!item || typeof item !== 'object') return false;
-            if (hasIndonesianText(item.transcript) || hasIndonesianText(item.question) || hasIndonesianText(item.answer) || hasIndonesianText(item.explanation)) {
+            if (hasIndonesianText(item.transcript) || hasIndonesianText(item.question) || hasIndonesianText(item.answer)) {
                 return true;
             }
             return Array.isArray(item.options) && item.options.some((opt) => hasIndonesianText(opt));
@@ -248,7 +248,7 @@ export function renderListening(container) {
                     e.currentTarget.style.borderColor = '#34a853';
                     explBox.innerHTML = `
                         <div style="border-left:4px solid #34a853; background:#f4faf6; padding:14px; border-radius:8px; color:#137333;">
-                            <strong>🎉 Correct Answer!</strong><br>${item.explanation}
+                            <strong>🎉 Jawaban Benar!</strong><br>${item.explanation}
                         </div>
                     `;
                 } else {
@@ -256,7 +256,7 @@ export function renderListening(container) {
                     e.currentTarget.style.borderColor = '#ea4335';
                     explBox.innerHTML = `
                         <div style="border-left:4px solid #ea4335; background:#fdf5f5; padding:14px; border-radius:8px; color:#c5221f;">
-                            <strong>📌 Not quite right.</strong><br>Correct answer: <strong>${item.answer}</strong><br><small style="margin-top:4px; display:block;">${item.explanation}</small>
+                            <strong>📌 Kurang Tepat.</strong><br>Jawaban yang benar: <strong>${item.answer}</strong><br><small style="margin-top:4px; display:block;">Pembahasan: ${item.explanation}</small>
                         </div>
                     `;
                 }

@@ -4,7 +4,7 @@ export function renderVocab(container) {
     container.innerHTML = `
         <div class="welcome-section">
             <h2>📚 Daily Vocabulary Challenge</h2>
-            <p>5 Kosakata Baru &amp; Latihan Kuis Bervariasi untuk Memperkuat Daya Ingat</p>
+            <p>5 Kosakata Penting untuk Speaking &amp; Reading (Fokus Akademik &amp; Dosen)</p>
         </div>
 
         <div class="reading-container" style="background:#fff; padding:20px; border-radius:12px; border:1px solid #dadce0; max-width:800px; margin:0 auto;">

@@ -37,70 +37,70 @@ const ENGLISH_FALLBACK_ITEMS = [
     question: 'Why was the speaker\'s flight delayed?',
     options: ['Because of heavy rain', 'Because of a lost passport', 'Because the plane needed fuel', 'Because the gate was closed'],
     answer: 'Because of heavy rain',
-    explanation: 'The speaker clearly says the flight was delayed by two hours due to heavy rain.'
+    explanation: 'Pembicara secara jelas menyebutkan bahwa penerbangan tertunda dua jam karena hujan lebat (heavy rain).'
   },
   {
     transcript: 'I noticed the library closes at eight tonight instead of nine. Let us finish our group notes early so we can submit the report before the deadline.',
     question: 'What time does the library close tonight?',
     options: ['At eight o\'clock', 'At nine o\'clock', 'At seven o\'clock', 'At ten o\'clock'],
     answer: 'At eight o\'clock',
-    explanation: 'The speaker states that the library closes at eight tonight instead of nine.'
+    explanation: 'Pembicara mengatakan perpustakaan tutup pukul delapan malam ini (eight tonight), bukan pukul sembilan.'
   },
   {
     transcript: 'Welcome to Morning Brew Cafe! Our oat milk latte is very popular today, and we also serve freshly baked croissants every hour.',
     question: 'Which drink does the speaker say is popular today?',
     options: ['Oat milk latte', 'Hot green tea', 'Iced lemonade', 'Black espresso'],
     answer: 'Oat milk latte',
-    explanation: 'The barista mentions that the oat milk latte is very popular today.'
+    explanation: 'Barista menyebutkan bahwa minuman yang paling populer hari ini adalah oat milk latte.'
   },
   {
     transcript: 'During the golden age of Baghdad, scholars gathered at the House of Wisdom to translate books and exchange ideas in science, medicine, and astronomy.',
     question: 'What did scholars do at the House of Wisdom?',
     options: ['Translated books and shared scientific ideas', 'Built ships for ocean voyages', 'Trained athletes for competitions', 'Sold spices from distant lands'],
     answer: 'Translated books and shared scientific ideas',
-    explanation: 'The transcript explains that scholars gathered there to translate books and exchange ideas.'
+    explanation: 'Dalam audio dijelaskan para cendekiawan berkumpul untuk menerjemahkan buku dan bertukar gagasan ilmiah.'
   },
   {
     transcript: 'Please remember to save your presentation slides on a flash drive as a backup. Sometimes the conference Wi-Fi stops working right before a talk begins.',
     question: 'Why does the speaker recommend using a flash drive?',
     options: ['Because conference Wi-Fi may stop working', 'Because laptops are not allowed', 'Because slides must be printed', 'Because videos are too short'],
     answer: 'Because conference Wi-Fi may stop working',
-    explanation: 'The speaker warns that conference Wi-Fi sometimes stops working right before a talk.'
+    explanation: 'Pembicara mengingatkan bahwa Wi-Fi konferensi kadang mati tepat sebelum presentasi dimulai.'
   },
   {
     transcript: 'I have been practicing English for twenty minutes every morning before breakfast. After one month, I already feel much more confident when speaking with international colleagues.',
     question: 'When does the speaker practice English?',
     options: ['Every morning before breakfast', 'Every night before sleeping', 'Only on weekends', 'During lunch breaks'],
     answer: 'Every morning before breakfast',
-    explanation: 'The speaker practices for twenty minutes every morning before breakfast.'
+    explanation: 'Pembicara rutin berlatih bahasa Inggris setiap pagi sebelum sarapan (every morning before breakfast).'
   },
   {
     transcript: 'Excuse me, does this blue jacket come in a medium size? The large one fits nicely on the shoulders, but the sleeves feel a bit too long for me.',
     question: 'What problem did the shopper have with the large jacket?',
     options: ['The sleeves were too long', 'The color was too bright', 'The zipper was broken', 'The price was missing'],
     answer: 'The sleeves were too long',
-    explanation: 'The shopper mentions that the sleeves feel a bit too long.'
+    explanation: 'Pembeli mengeluhkan bahwa lengan jaket ukuran besar terasa agak terlalu panjang (sleeves feel a bit too long).'
   },
   {
     transcript: 'Good research begins with a clear question and reliable sources. Before writing your conclusion, always double-check your data and compare it with previous studies.',
     question: 'What should researchers do before writing their conclusion?',
     options: ['Double-check data and compare with past studies', 'Delete old notes immediately', 'Change the topic completely', 'Skip the literature review'],
     answer: 'Double-check data and compare with past studies',
-    explanation: 'The speaker advises double-checking data and comparing it with previous studies.'
+    explanation: 'Pembicara menyarankan untuk memeriksa ulang data (double-check) dan membandingkannya dengan penelitian sebelumnya.'
   },
   {
     transcript: 'Thank you for calling Green Valley Clinic. Doctor Rahman is currently seeing another patient, so please take a seat and we will call your name in about ten minutes.',
     question: 'How long will the visitor probably wait?',
     options: ['About ten minutes', 'About one hour', 'Until tomorrow morning', 'Less than one minute'],
     answer: 'About ten minutes',
-    explanation: 'The receptionist says they will call the visitor\'s name in about ten minutes.'
+    explanation: 'Resepsionis menyampaikan bahwa nama pengunjung akan dipanggil dalam waktu sekitar sepuluh menit (about ten minutes).'
   },
   {
     transcript: 'To stay focused while studying, turn off unnecessary phone notifications and take a short five-minute break after every thirty minutes of deep reading.',
     question: 'How long should the study break be?',
     options: ['Five minutes', 'Thirty minutes', 'Twenty minutes', 'One hour'],
     answer: 'Five minutes',
-    explanation: 'The speaker recommends taking a short five-minute break after every thirty minutes of reading.'
+    explanation: 'Pembicara menyarankan istirahat singkat lima menit (five-minute break) setelah 30 menit membaca.'
   }
 ];
 
@@ -142,19 +142,19 @@ export default async function handler(req, res) {
   const todayKey = getJakartaDateKey();
   const seed = `${todayKey}-${Date.now()}`;
 
-  const systemInstruction = `You are an expert English Listening Comprehension Test Creator.
-CRITICAL LANGUAGE RULE: Write 100% of your output strictly in natural, clear, fluent ENGLISH ONLY.
-Every single field ("transcript", "question", "options", "answer", and "explanation") MUST be written exclusively in English.
-NEVER use Indonesian (Bahasa Indonesia) or any other non-English language anywhere in the JSON output.`;
+  const systemInstruction = `You are an expert English Listening Comprehension Test Creator for Indonesian university lecturers.
+CRITICAL LANGUAGE RULE:
+- "transcript", "question", "options", and "answer" MUST be written 100% strictly in natural, clear, fluent ENGLISH ONLY. NEVER write Indonesian inside those 4 fields.
+- "explanation" MUST be written in clear, natural Bahasa Indonesia (1–2 short sentences) so the learner easily understands why the answer is right.`;
 
   const prompt = `Generate exactly 10 multiple-choice English listening comprehension items about the topic: "${englishTheme}" (Seed: ${seed}).
 
 Requirements:
 - Each "transcript" must be 2 short natural spoken English sentences suitable for text-to-speech audio.
-- Each "question" must test comprehension of the English transcript, written strictly in English.
-- Each "options" array must contain exactly 4 distinct, plausible answers written strictly in English.
-- "answer" must exactly match one string from "options".
-- "explanation" must briefly explain the correct answer strictly in English (1 sentence).
+- Each "question" must test comprehension of the English transcript, written STRICTLY in English.
+- Each "options" array must contain exactly 4 distinct, plausible answers written STRICTLY in English.
+- "answer" must exactly match one string from "options" (English).
+- "explanation" must briefly explain the correct answer in clear Bahasa Indonesia (1–2 short sentences).
 - Balance the correct answers evenly across positions A, B, C, and D.`;
 
   const jsonSchema = {

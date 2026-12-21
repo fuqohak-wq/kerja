@@ -352,8 +352,8 @@ async function generateVocabPack() {
 async function generateVocabPackFresh(todayKey) {
   try {
     const raw = await generateTextWithGemini({
-      systemInstruction: 'You are an expert English vocabulary teacher for Indonesian learners. Reply strictly in JSON.',
-      input: 'Generate 5 useful daily English words (B1-B2) with Indonesian meaning and 1 short example sentence, plus 3 multiple-choice quiz questions testing those words.',
+      systemInstruction: 'You are an expert English vocabulary coach for an Indonesian university lecturer (dosen). Reply strictly in JSON.',
+      input: 'Generate 5 high-frequency English words (B1-B2+) frequently used in academic SPEAKING (teaching, seminars, advising students, conferences) and READING (papers, books, articles), with clear Indonesian meaning and 1 realistic campus/lecturer example sentence, plus 3 multiple-choice quiz questions with clear Bahasa Indonesia explanations.',
       expectJson: true,
       jsonSchema: {
         type: 'object',
@@ -396,30 +396,30 @@ async function generateVocabPackFresh(todayKey) {
 
   return {
     words: [
-      { word: 'Consistent', meaning: 'Konsisten', example: 'Being consistent helps you learn faster.' },
-      { word: 'Improve', meaning: 'Meningkatkan', example: 'I want to improve my speaking skills.' },
-      { word: 'Confident', meaning: 'Percaya diri', example: 'She feels confident speaking English.' },
-      { word: 'Opportunity', meaning: 'Kesempatan', example: 'English opens many new opportunities.' },
-      { word: 'Achieve', meaning: 'Mencapai', example: 'You can achieve your daily target!' }
+      { word: 'Elaborate', meaning: 'Menjelaskan lebih rinci', example: 'Could you elaborate on that argument during today\'s seminar?' },
+      { word: 'Articulate', meaning: 'Menyampaikan dengan jelas & fasih', example: 'Good lecturers articulate complex ideas simply.' },
+      { word: 'Perspective', meaning: 'Sudut pandang', example: 'This article offers a fresh perspective on teaching.' },
+      { word: 'Summarize', meaning: 'Merangkum inti', example: 'Let me summarize the three main findings of this paper.' },
+      { word: 'Relevant', meaning: 'Relevan / berkaitan langsung', example: 'Please cite relevant sources in your literature review.' }
     ],
     quizzes: [
       {
-        question: 'Apa arti dari kata "Consistent"?',
-        options: ['Malas', 'Konsisten', 'Cepat marah', 'Bingung'],
+        question: 'Complete: "Could you _____ on your thesis argument?"',
+        options: ['ignore', 'elaborate', 'delay', 'cancel'],
         answerIndex: 1,
-        explanation: '"Consistent" berarti konsisten atau ajek melakukan sesuatu.'
+        explanation: '"Elaborate" berarti menjelaskan lebih rinci atau menguraikan gagasan lebih jauh.'
       },
       {
-        question: 'Complete: "I want to _____ my speaking skills."',
-        options: ['forget', 'improve', 'delay', 'ignore'],
-        answerIndex: 1,
-        explanation: '"Improve" berarti meningkatkan.'
-      },
-      {
-        question: 'Kata yang berarti "Kesempatan" adalah...',
-        options: ['Opportunity', 'Mistake', 'Schedule', 'Silence'],
+        question: 'Which word means "to express ideas clearly and fluently"?',
+        options: ['Articulate', 'Forget', 'Postpone', 'Hesitate'],
         answerIndex: 0,
-        explanation: '"Opportunity" berarti kesempatan atau peluang.'
+        explanation: '"Articulate" berarti menyampaikan gagasan dengan jelas dan fasih.'
+      },
+      {
+        question: 'What is the meaning of "Perspective"?',
+        options: ['Sudut pandang', 'Daftar hadir', 'Kesalahan ketik', 'Batas waktu'],
+        answerIndex: 0,
+        explanation: '"Perspective" berarti sudut pandang dalam memahami sebuah isu atau kajian.'
       }
     ]
   };
@@ -566,8 +566,8 @@ async function generateListeningPack() {
 async function generateListeningPackFresh(todayKey) {
   try {
     const raw = await generateTextWithGemini({
-      systemInstruction: 'Create a short English listening comprehension exercise based on a 2-sentence spoken dialogue. STRICT ENGLISH-ONLY RULE: Write every field (transcript, question, options, explanation) strictly in natural English ONLY. Never use Indonesian.',
-      input: 'Generate 1 realistic coffee shop, teacher, or daily conversation snippet (2 sentences) and 2 multiple-choice quiz questions with short explanations strictly in English.',
+      systemInstruction: 'Create a short English listening comprehension exercise based on a 2-sentence spoken dialogue. LANGUAGE RULE: "transcript", "question", and "options" MUST be written strictly in natural English ONLY. "explanation" MUST be written in clear, natural Bahasa Indonesia so the learner easily understands the correction.',
+      input: 'Generate 1 realistic campus, conference, coffee shop, or daily conversation snippet (2 sentences in English) and 2 multiple-choice quiz questions in English with short explanations in Bahasa Indonesia.',
       expectJson: true,
       jsonSchema: {
         type: 'object',
@@ -606,13 +606,13 @@ async function generateListeningPackFresh(todayKey) {
         question: 'What kind of milk did the customer order?',
         options: ['Regular milk', 'Oat milk', 'Soy milk', 'No milk'],
         answerIndex: 1,
-        explanation: 'The customer answered "Oat milk please."'
+        explanation: 'Pelanggan menjawab "Oat milk please", artinya susu oat.'
       },
       {
         question: 'What special request did the customer make?',
         options: ['Extra hot', 'Less sugar', 'Large cup', 'No ice'],
         answerIndex: 1,
-        explanation: 'The customer asked for "less sugar if possible."'
+        explanation: 'Pelanggan meminta "less sugar if possible" (lebih sedikit gula).'
       }
     ]
   };
