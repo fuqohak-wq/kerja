@@ -84,11 +84,33 @@ function maskChatId(chatId) {
   return `***${s.slice(-4)}`;
 }
 
+function getBotIdFromToken() {
+  const token = getBotToken();
+  const match = token.match(/^(\d+):/);
+  return match ? match[1] : '';
+}
+
+function getRawDefaultChatId() {
+  return (process.env.TELEGRAM_DEFAULT_CHAT_ID || process.env.TELEGRAM_CHAT_ID || '').trim();
+}
+
+function isDefaultChatSameAsBot() {
+  const raw = getRawDefaultChatId();
+  const botId = getBotIdFromToken();
+  return Boolean(raw && botId && raw === botId);
+}
+
+function getDefaultChatId() {
+  const raw = getRawDefaultChatId();
+  if (!raw || isDefaultChatSameAsBot()) return '';
+  return raw;
+}
+
 function getOrCreateLinkRecord(linkCode) {
   const code = normalizeCode(linkCode);
   if (!code) return null;
   if (!linksByCode.has(code)) {
-    const defaultChat = (process.env.TELEGRAM_DEFAULT_CHAT_ID || '').trim();
+    const defaultChat = getDefaultChatId();
     const record = {
       linkCode: code,
       chatId: defaultChat || '',
@@ -96,6 +118,7 @@ function getOrCreateLinkRecord(linkCode) {
       dailyTime: '07:00',
       autoSend: true,
       lastAutoSentDate: '',
+      lastReminder9amDate: '',
       latestSummary: null,
       latestTargets: {
         speaking: 20,
@@ -650,9 +673,11 @@ export async function dispatchTelegramAction(chatId, linkCode, action, payload =
 
   if (action === 'semangat') {
     const mot = payload.quote ? { quote: payload.quote } : await getDailyMotivation({ refresh: Boolean(payload.refresh) });
+    const ptsToday = Math.max(0, Math.round(Number(record?.latestSummary?.totalPoints) || 0));
+    const ptsLine = ptsToday > 0 ? `\n🏆 Poin Hari Ini: ${ptsToday} Poin` : '\n🎯 Yuk mulai kumpulkan poin pertamamu hari ini!';
     await sendMessage(
       targetChatId,
-      `🔥 Kata Penyemangat Harian\n\n"${mot.quote}"\n\nSiap latihan hari ini? Pilih menu di bawah:`,
+      `🔥 Kata Penyemangat Harian\n\n"${mot.quote}"${ptsLine}\n\nPilih latihan cepat di bawah:`,
       mainMenuKeyboard()
     );
     return { sent: true, quote: mot.quote };
@@ -771,6 +796,14 @@ export async function dispatchTelegramAction(chatId, linkCode, action, payload =
   }
 
   if (action === 'points_notify') {
+    const cheers = [
+      'Luar biasa! Konsistensi kecil setiap hari adalah rahasia kefasihan.',
+      'Mantap sekali! Setiap poin hari ini mendekatkan Anda ke bahasa Inggris yang natural.',
+      'Terus melangkah — dosen yang terus belajar selalu menginspirasi!',
+      'Keren! Sedikit demi sedikit, lama-lama jadi fasih.',
+      'Alhamdulillah, progres hari ini bertambah. Semangat kejar target berikutnya!'
+    ];
+    const cheer = cheers[Math.floor(Math.random() * cheers.length)];
     const delta = Math.max(0, Math.round(Number(payload.deltaPoints) || 0));
     const totalPoints = Math.max(0, Math.round(Number(payload.totalPoints ?? record?.latestSummary?.totalPoints) || 0));
     const overallPct = Math.min(100, Math.max(0, Math.round(Number(payload.overallPct ?? record?.latestSummary?.overallPct) || 0)));
@@ -779,8 +812,9 @@ export async function dispatchTelegramAction(chatId, linkCode, action, payload =
       ? payload.reportLines.slice(0, 6).map((l) => `• ${String(l).slice(0, 100)}`).join('\n')
       : '';
 
+    const heading = delta > 0 ? `⭐ +${delta} Poin Baru!` : '⭐ Laporan Poin Hari Ini';
     const msgLines = [
-      `⭐ +${delta} Poin Baru!`,
+      heading,
       `📌 Aktivitas: ${reason}`,
       `🏆 Total Poin Hari Ini: ${totalPoints} Poin`,
       `🎯 Progres Harian: ${overallPct}%`
@@ -788,16 +822,17 @@ export async function dispatchTelegramAction(chatId, linkCode, action, payload =
     if (reportLines) {
       msgLines.push('────────────────────', '📋 Aktivitas Web Hari Ini:', reportLines);
     }
+    msgLines.push('', `💬 ${cheer}`);
 
     await sendMessage(targetChatId, msgLines.join('\n'), mainMenuKeyboard());
-    return { sent: true };
+    return { sent: true, totalPoints, deltaPoints: delta };
   }
 
   if (action === 'reminder9am') {
     const reminderText = await generateTouchingReminder();
     await sendMessage(
       targetChatId,
-      `🌅 Pengingat Hangat Jam 09.00 WIB\n\n${reminderText}\n\nYuk mulai 2 menit saja hari ini — setiap poin kecil mengubah masa depanmu! ✨`,
+      `🌅 Pengingat Hangat Jam 09.00 WIB\n\n${reminderText}\n\n🎯 Target kecil pagi ini: cukup 2 menit latihan atau +10 poin pertama! Klik tombol di bawah untuk langsung mulai ✨`,
       mainMenuKeyboard()
     );
     return { sent: true, reminder: reminderText };
@@ -957,7 +992,7 @@ async function handleQuizAnswer(chatId, callbackQueryId, skill, qIndex, choiceId
 
     await sendMessage(
       chatId,
-      `🎉 Sesi ${skill.toUpperCase()} Selesai!\nSkor: ${score}/100 (${session.correct}/${session.quizzes.length})\n✅ Status tugas ${skill} di Web App otomatis TERPENUHI saat web dibuka/disinkronkan!`,
+      `🎉 Sesi ${skill.toUpperCase()} Selesai!\n⭐ +${score} Poin (Skor: ${score}/100 • Benar ${session.correct}/${session.quizzes.length})\n💬 Kerja bagus! Sedikit demi sedikit kefasihanmu makin terasa.\n✅ Progres otomatis disinkronkan ke Web App!`,
       mainMenuKeyboard()
     );
   }
@@ -1018,7 +1053,7 @@ async function handleWritingReply(chatId, text) {
 
   await sendMessage(
     chatId,
-    `✍️ Hasil Evaluasi Writing\nSkor: ${evalResult.score}/100\n\n💡 Koreksi: ${evalResult.grammarCorrection}\n✨ Versi Native: "${evalResult.improvedVersion}"\n\n✅ Tugas Writing hari ini otomatis TERPENUHI di Web App!`,
+    `✍️ Hasil Evaluasi Writing\n⭐ +${evalResult.score} Poin (Skor: ${evalResult.score}/100)\n\n💡 Koreksi: ${evalResult.grammarCorrection}\n✨ Versi Native: "${evalResult.improvedVersion}"\n\n💬 Bagus sekali sudah berlatih menulis hari ini! Progres otomatis tersinkron ke Web App ✅`,
     mainMenuKeyboard()
   );
   return true;
@@ -1209,16 +1244,24 @@ export async function handleTelegramStatus(req, res) {
         ? 'TELEGRAM_BOT_TOKEN ditolak Telegram (404 Not Found / token sudah diganti atau tidak valid). Periksa token terbaru dari @BotFather di Secrets / Vercel Environment Variables.'
         : '';
   const deepLinkUrl = botUsername && code ? `https://t.me/${botUsername}?start=${encodeURIComponent(code)}` : '';
-  const defaultChatConfigured = Boolean((process.env.TELEGRAM_DEFAULT_CHAT_ID || '').trim());
+  const defaultChatIsBot = isDefaultChatSameAsBot();
+  const defaultChatConfigured = Boolean(getDefaultChatId());
+  const chatIdError = defaultChatIsBot
+    ? `TELEGRAM_DEFAULT_CHAT_ID saat ini berisi ID bot (${botUsername ? `@${botUsername}` : 'bot'}), bukan Chat ID pribadi Anda! Cek ID pribadi Anda di @userinfobot lalu perbarui di Secrets & Vercel.`
+    : '';
+  const { hhmm } = getJakartaNow();
 
   res.json({
     configured,
     tokenValid,
     tokenError,
+    chatIdError,
+    defaultChatIsBot,
     botUsername,
     deepLinkUrl,
     linked: Boolean(record?.chatId),
     defaultChatConfigured,
+    jakartaTime: hhmm,
     chatIdMasked: record?.chatId ? maskChatId(record.chatId) : '',
     webhookUrl: webhookInfo?.url || '',
     webhookError: webhookInfo?.last_error_message || '',
@@ -1322,7 +1365,16 @@ export async function handleTelegramDetect(req, res) {
   const botUsername = botInfo?.username || '';
   const deepLinkUrl = botUsername ? `https://t.me/${botUsername}?start=${encodeURIComponent(code)}` : '';
 
-  const defaultChat = (process.env.TELEGRAM_DEFAULT_CHAT_ID || '').trim();
+  if (isDefaultChatSameAsBot()) {
+    return res.json({
+      ok: false,
+      linked: false,
+      deepLinkUrl,
+      error: `TELEGRAM_DEFAULT_CHAT_ID berisi ID bot (${botUsername ? `@${botUsername}` : 'bot'}), bukan ID Telegram pribadi Anda. Cek Chat ID pribadi Anda di @userinfobot lalu ganti nilai TELEGRAM_DEFAULT_CHAT_ID di Secrets & Vercel.`
+    });
+  }
+
+  const defaultChat = getDefaultChatId();
   if (defaultChat) {
     record.chatId = defaultChat;
     codeByChatId.set(defaultChat, record.linkCode);
@@ -1332,7 +1384,14 @@ export async function handleTelegramDetect(req, res) {
         `✅ Koneksi Inggrisku berhasil diverifikasi!\nKode Sinkron: ${record.linkCode}`,
         mainMenuKeyboard()
       );
-    } catch {}
+    } catch (err) {
+      return res.json({
+        ok: false,
+        linked: false,
+        deepLinkUrl,
+        error: `Gagal kirim ke TELEGRAM_DEFAULT_CHAT_ID: ${err?.message || 'Periksa Chat ID pribadi Anda (bukan ID bot) dan pastikan sudah menekan Start pada bot.'}`
+      });
+    }
     return res.json({
       ok: true,
       linked: true,
@@ -1490,11 +1549,12 @@ export async function handleTelegramCron(req, res) {
   }
 
   const mode = String(req.query?.mode || req.body?.mode || 'morning').toLowerCase();
-  const { dateKey } = getJakartaNow();
+  const forceSend = req.query?.force === '1' || Boolean(req.body?.force);
+  const { dateKey, hhmm } = getJakartaNow();
 
   const sentTargets = new Set();
   const targets = [];
-  const defaultChat = (process.env.TELEGRAM_DEFAULT_CHAT_ID || '').trim();
+  const defaultChat = getDefaultChatId();
   if (defaultChat) {
     const matchedRecord = Array.from(linksByCode.values()).find((r) => r.chatId === defaultChat) || null;
     targets.push({ chatId: defaultChat, linkCode: matchedRecord?.linkCode || 'IG-DEFAULT', record: matchedRecord });
@@ -1507,12 +1567,23 @@ export async function handleTelegramCron(req, res) {
     }
   }
 
+  if (targets.length === 0) {
+    return res.status(200).json({
+      ok: false,
+      skipped: true,
+      mode,
+      jakartaTime: hhmm,
+      reason: 'no_chat_id_configured'
+    });
+  }
+
   const results = [];
   for (const t of targets) {
     try {
       if (mode === 'reminder9am') {
         const sum = t.record?.latestSummary;
         const alreadyStudiedToday =
+          !forceSend &&
           sum &&
           (!sum.date || sum.date === dateKey) &&
           (Number(sum.totalSeconds || 0) > 0 || Number(sum.totalPoints || 0) > 0);
@@ -1531,7 +1602,7 @@ export async function handleTelegramCron(req, res) {
     }
   }
 
-  return res.status(200).json({ ok: true, mode, count: results.length, results });
+  return res.status(200).json({ ok: true, mode, jakartaTime: hhmm, count: results.length, results });
 }
 
 export function startTelegramScheduler() {

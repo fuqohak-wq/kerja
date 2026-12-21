@@ -10,7 +10,8 @@ import {
   detectDeviceLabel,
   fetchTelegramStatus,
   syncFromTelegram,
-  sendTelegramAction
+  sendTelegramAction,
+  getDailyReportPayload
 } from '../services/progressStore.js';
 import { getWakeLockState, setWakeLockEnabled, subscribeWakeLock } from '../services/wakeLock.js';
 
@@ -125,10 +126,12 @@ export function renderSettings(container) {
           <button id="btn-tg-sync-now" type="button" style="background:#f1f3f4; color:#202124; border:1px solid #dadce0; padding:8px 12px; border-radius:8px; font-size:0.8rem; font-weight:600; cursor:pointer;">🔄 Tarik Progres TG</button>
         </div>
 
-        <div style="font-size:0.8rem; font-weight:700; color:#3c4043; margin-bottom:6px;">Kirim Latihan Langsung ke Telegram Sekarang:</div>
+        <div style="font-size:0.8rem; font-weight:700; color:#3c4043; margin-bottom:6px;">Kirim ke Telegram Sekarang (Tes &amp; Latihan):</div>
         <div style="display:grid; grid-template-columns:repeat(3, 1fr); gap:6px;">
+          <button class="tg-quick-btn" data-action="points_notify" type="button" style="padding:8px 4px; border-radius:8px; border:1px solid #f59e0b; background:#fffbeb; color:#92400e; font-size:0.76rem; font-weight:700; cursor:pointer;">⭐ Kirim Poin</button>
+          <button class="tg-quick-btn" data-action="semangat" type="button" style="padding:8px 4px; border-radius:8px; border:1px solid #fb7185; background:#fff1f2; color:#9f1239; font-size:0.76rem; font-weight:700; cursor:pointer;">🔥 Semangat</button>
+          <button class="tg-quick-btn" data-action="reminder9am" type="button" style="padding:8px 4px; border-radius:8px; border:1px solid #34a853; background:#ecfdf5; color:#065f46; font-size:0.76rem; font-weight:700; cursor:pointer;">⏰ Ingat 09.00</button>
           <button class="tg-quick-btn" data-action="speaking" type="button" style="padding:8px 4px; border-radius:8px; border:1px solid #0088cc; background:#e8f4fd; color:#01579b; font-size:0.76rem; font-weight:700; cursor:pointer;">🎤 Speaking</button>
-          <button class="tg-quick-btn" data-action="semangat" type="button" style="padding:8px 4px; border-radius:8px; border:1px solid #dadce0; background:#fff; font-size:0.76rem; font-weight:600; cursor:pointer;">🔥 Semangat</button>
           <button class="tg-quick-btn" data-action="vocab" type="button" style="padding:8px 4px; border-radius:8px; border:1px solid #dadce0; background:#fff; font-size:0.76rem; font-weight:600; cursor:pointer;">📚 Vocab</button>
           <button class="tg-quick-btn" data-action="reading" type="button" style="padding:8px 4px; border-radius:8px; border:1px solid #dadce0; background:#fff; font-size:0.76rem; font-weight:600; cursor:pointer;">📖 Reading</button>
           <button class="tg-quick-btn" data-action="grammar" type="button" style="padding:8px 4px; border-radius:8px; border:1px solid #dadce0; background:#fff; font-size:0.76rem; font-weight:600; cursor:pointer;">⚙️ Grammar</button>
@@ -185,18 +188,25 @@ export function renderSettings(container) {
       tgStatusBox.style.background = '#fce8e6';
       tgStatusBox.style.color = '#c5221f';
       tgStatusBox.textContent = `⚠️ ${status.tokenError}`;
+    } else if (status.chatIdError) {
+      tgStatusBox.style.background = '#fce8e6';
+      tgStatusBox.style.color = '#c5221f';
+      tgStatusBox.textContent = `⚠️ ${status.chatIdError}`;
     } else if (!status.linked) {
       tgStatusBox.style.background = '#e8f0fe';
       tgStatusBox.style.color = '#185abc';
       tgStatusBox.textContent = `Bot aktif${status.botUsername ? ` (@${status.botUsername})` : ''}. Belum tertaut — klik "Buka Bot & Klik Start" atau "Auto-Deteksi Chat".`;
     } else {
       const whNote = status.webhookUrl
-        ? ` • Webhook aktif`
-        : ' • Webhook belum aktif (klik Aktifkan Webhook agar bot membalas otomatis)';
+        ? ' • Webhook aktif'
+        : ' • Webhook belum aktif (klik Aktifkan Webhook)';
+      const cronNote = status.defaultChatConfigured
+        ? ' • Pengingat otomatis 07.00 & 09.00 WIB siap'
+        : ' • Isi TELEGRAM_DEFAULT_CHAT_ID di Vercel agar pengingat 07.00 & 09.00 WIB terkirim walau web tidak dibuka';
       const whErr = status.webhookError ? ` • Peringatan: ${status.webhookError}` : '';
-      tgStatusBox.style.background = '#e6f4ea';
-      tgStatusBox.style.color = '#137333';
-      tgStatusBox.textContent = `✅ Bot tersambung${status.botUsername ? ` (@${status.botUsername})` : ''} • Chat ${status.chatIdMasked}${whNote}${whErr}`;
+      tgStatusBox.style.background = status.defaultChatConfigured ? '#e6f4ea' : '#fff8e1';
+      tgStatusBox.style.color = status.defaultChatConfigured ? '#137333' : '#8c6d00';
+      tgStatusBox.textContent = `✅ Bot tersambung${status.botUsername ? ` (@${status.botUsername})` : ''} • Chat ${status.chatIdMasked}${whNote}${cronNote}${whErr}`;
     }
   }
   refreshTelegramStatus();
@@ -324,10 +334,22 @@ export function renderSettings(container) {
       tgFeedback.style.color = '#5f6368';
       tgFeedback.textContent = `Mengirim ${action} ke Telegram...`;
       try {
-        const res = await sendTelegramAction(action);
+        const extraPayload = action === 'points_notify'
+          ? {
+              deltaPoints: 0,
+              reason: 'Laporan progres & poin harian dari Web',
+              ...getDailyReportPayload()
+            }
+          : {};
+        const res = await sendTelegramAction(action, extraPayload);
         if (res.ok) {
+          const labels = {
+            points_notify: 'Laporan poin & penyemangat',
+            reminder9am: 'Pengingat hangat jam 09.00 WIB',
+            semangat: 'Kata penyemangat harian'
+          };
           tgFeedback.style.color = '#137333';
-          tgFeedback.textContent = `✅ Latihan "${action}" berhasil dikirim ke Telegram Anda!`;
+          tgFeedback.textContent = `✅ ${labels[action] || `Latihan "${action}"`} berhasil dikirim ke Telegram Anda!`;
         } else {
           tgFeedback.style.color = '#c5221f';
           tgFeedback.textContent = `⚠️ ${res.error || 'Gagal mengirim.'}`;

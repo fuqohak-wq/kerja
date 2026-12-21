@@ -529,15 +529,18 @@ export async function initProgressStore() {
 
       // Sync Telegram even when not signed in via Google yet (using local linkCode)
       await syncFromTelegram();
+      await pushProgressToTelegram({ silent: true });
+      maybeTriggerDailyTelegramChecks();
       notify();
     });
   } catch (err) {
     console.warn('Firebase init fallback to local:', err?.message || err);
     state.authReady = true;
+    maybeTriggerDailyTelegramChecks();
     notify();
   }
 
-  // Periodically check for midnight WIB reset & Telegram completions while the app stays open
+  // Periodically check for midnight WIB reset, 07:00/09:00 WIB reminders, & Telegram completions while the app stays open
   setInterval(() => {
     if (ensureTodayFresh()) {
       notify();
@@ -547,6 +550,7 @@ export async function initProgressStore() {
     }
     if (document.visibilityState === 'visible') {
       syncFromTelegram();
+      maybeTriggerDailyTelegramChecks();
     }
   }, 30000);
 
@@ -613,15 +617,78 @@ function saveNotifiedPointsState(next) {
   } catch {}
 }
 
+const STORAGE_DAILY_TG_KEY = 'inggrisku_daily_tg_sent';
+
+function getDailyTgSentState() {
+  const today = getTodayKey();
+  try {
+    const raw = JSON.parse(localStorage.getItem(STORAGE_DAILY_TG_KEY) || '{}');
+    if (raw.date === today) return raw;
+  } catch {}
+  return { date: today, morning: false, reminder9am: false };
+}
+
+function saveDailyTgSentState(next) {
+  try {
+    localStorage.setItem(STORAGE_DAILY_TG_KEY, JSON.stringify(next));
+  } catch {}
+}
+
+function getJakartaHHMMNow() {
+  return new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Jakarta',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false
+  }).format(new Date());
+}
+
+function maybeTriggerDailyTelegramChecks() {
+  if (!state.telegramServerConfigured || state.profile.telegramAutoSend === false) return;
+  const hhmm = getJakartaHHMMNow();
+  const sent = getDailyTgSentState();
+  const summary = computeDailySummary(state.progress, state.profile.dailyTargets);
+  const dailyTime = /^[0-2][0-9]:[0-5][0-9]$/.test(state.profile.telegramDailyTime || '')
+    ? state.profile.telegramDailyTime
+    : '07:00';
+
+  if (!sent.morning && hhmm >= dailyTime) {
+    sent.morning = true;
+    saveDailyTgSentState(sent);
+    sendTelegramAction('semangat').catch((err) => {
+      console.warn('[Telegram Morning Check]:', err?.message || err);
+    });
+    return;
+  }
+
+  if (!sent.reminder9am && hhmm >= '09:00' && summary.totalPoints <= 0 && summary.totalSeconds <= 0) {
+    sent.reminder9am = true;
+    saveDailyTgSentState(sent);
+    sendTelegramAction('reminder9am').catch((err) => {
+      console.warn('[Telegram 9AM Check]:', err?.message || err);
+    });
+  }
+}
+
+export function getDailyReportPayload() {
+  const summary = computeDailySummary(state.progress, state.profile.dailyTargets);
+  return {
+    totalPoints: summary.totalPoints,
+    overallPct: summary.overallPct,
+    reportLines: buildActivityReportLines()
+  };
+}
+
 function maybeNotifyPointsGain({ reason, force = false, previousTotalPoints = 0 }) {
   const summary = computeDailySummary(state.progress, state.profile.dailyTargets);
   const tracker = getNotifiedPointsState();
-  const deltaTotal = summary.totalPoints - Math.max(tracker.lastTotalPts || 0, previousTotalPoints);
-  const deltaDuration = summary.durationPoints - (tracker.lastDurationPts || 0);
+  const baselineTotal = Math.max(tracker.lastTotalPts || 0, previousTotalPoints);
+  const deltaTotal = Math.max(0, summary.totalPoints - baselineTotal);
+  const deltaDuration = Math.max(0, summary.durationPoints - (tracker.lastDurationPts || 0));
 
-  // Notify automatically on any accuracy/completion gain (force), or every +4 Speaking duration points (~2 minutes bicara)
-  if ((force && deltaTotal > 0) || deltaDuration >= 4) {
-    const reportDelta = Math.max(1, deltaTotal > 0 ? deltaTotal : deltaDuration);
+  // Notify automatically on ANY point gain, every +2 Speaking duration points (~1 min bicara), or any completed exercise (force)
+  if (force || deltaTotal > 0 || deltaDuration >= 2) {
+    const reportDelta = deltaTotal > 0 ? deltaTotal : deltaDuration;
     saveNotifiedPointsState({
       date: getTodayKey(),
       lastDurationPts: summary.durationPoints,
@@ -633,7 +700,15 @@ function maybeNotifyPointsGain({ reason, force = false, previousTotalPoints = 0 
       overallPct: summary.overallPct,
       reason,
       reportLines: buildActivityReportLines()
-    }).catch(() => {});
+    })
+      .then((res) => {
+        if (res && res.ok === false) {
+          console.warn('[Telegram Points Notify skipped]:', res.error || res);
+        }
+      })
+      .catch((err) => {
+        console.warn('[Telegram Points Notify error]:', err?.message || err);
+      });
   }
 }
 
