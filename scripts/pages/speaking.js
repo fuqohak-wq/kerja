@@ -65,6 +65,7 @@ export function renderSpeaking(container) {
         </select>
 
         <button id="btn-start-call" class="action-btn" style="width:100%; background:#34a853; color:white; border:none; padding:14px; border-radius:12px; font-weight:700; font-size:1rem; cursor:pointer;">📞 Mulai Panggilan</button>
+        <div id="setup-mic-mode-note" style="font-size:0.75rem; color:#047857; background:#ecfdf5; border:1px solid #a7f3d0; border-radius:10px; padding:7px 10px; margin-top:10px; text-align:center;"></div>
         <button id="btn-tg-voice-setup" type="button" style="width:100%; margin-top:10px; background:#f0f9ff; color:#0369a1; border:1px solid #bae6fd; padding:11px; border-radius:12px; font-weight:600; font-size:0.88rem; cursor:pointer;">✈️ Speaking via Telegram (Layar Mati)</button>
         <div id="tg-voice-setup-msg" style="font-size:0.78rem; color:#137333; margin-top:6px; text-align:center;"></div>
         <p style="font-size:0.74rem; color:#64748b; margin:8px 0 0 0; text-align:center; line-height:1.4;">Saat panggilan aktif, pakai <strong>Mode Saku</strong> agar layar hitam hemat baterai tapi mic tetap lancar. Jika HP dikunci penuh, gunakan <strong>Telegram</strong>.</p>
@@ -132,11 +133,12 @@ export function renderSpeaking(container) {
             </form>
             <label style="display:block; font-size:0.75rem; font-weight:600; color:#475569; margin-bottom:4px;">Mesin Mikrofon</label>
             <select id="select-mic-engine" style="width:100%; padding:7px 9px; border:1px solid #cbd5e1; border-radius:8px; font-size:0.8rem; background:#fff; margin-bottom:8px;">
-              <option value="vad">📡 Live Otomatis — Universal &amp; Huawei (Default, 1 Klik)</option>
-              <option value="google">🎙️ Google Speech (Browser Chrome/Laptop)</option>
+              <option value="auto">✨ Otomatis (HP → Google Speech, Huawei/Tablet → Live)</option>
+              <option value="google">🎙️ Google Speech (Paksa)</option>
+              <option value="vad">📡 Live Otomatis — WAV Universal (Paksa)</option>
             </select>
-            <button id="btn-record-clip" type="button" style="width:100%; background:#ecfdf5; color:#047857; border:1px solid #6ee7b7; padding:8px 12px; border-radius:8px; font-weight:600; cursor:pointer; font-size:0.8rem;">📡 Aktifkan Ulang Live Otomatis</button>
-            <p id="mic-compat-hint" style="font-size:0.72rem; color:#64748b; margin:6px 0 0; line-height:1.35;">Cukup <strong>1 klik Mulai Panggilan</strong> — Mode Live Otomatis langsung aktif. Di HP, pakai <strong>Mode Saku</strong> atau headset agar layar gelap tetap lancar.</p>
+            <button id="btn-record-clip" type="button" style="width:100%; background:#ecfdf5; color:#047857; border:1px solid #6ee7b7; padding:8px 12px; border-radius:8px; font-weight:600; cursor:pointer; font-size:0.8rem;">📡 Sambungkan Ulang Mic Live</button>
+            <p id="mic-compat-hint" style="font-size:0.72rem; color:#64748b; margin:6px 0 0; line-height:1.35;">Mode <strong>Otomatis</strong> memilih <strong>Google Speech</strong> di HP dan <strong>Live Otomatis</strong> di tablet/Huawei. Anda tetap bisa mengubahnya manual di atas.</p>
           </div>
         </details>
       </div>
@@ -221,21 +223,80 @@ export function renderSpeaking(container) {
   let userTurnCount = 0;
   let timerStarted = false;
   let speechServiceBlocked = false;
-  const MIC_ENGINE_KEY = 'inggrisku_mic_engine_v1';
-  const getPreferredMicEngine = () => {
+  const setupMicModeNote = container.querySelector('#setup-mic-mode-note');
+  const MIC_ENGINE_KEY = 'inggrisku_mic_engine_v2';
+
+  const detectDeviceMicMode = () => {
+    const ua = String(navigator.userAgent || '').toLowerCase();
+    const hasSpeechApi = Boolean(window.SpeechRecognition || window.webkitSpeechRecognition);
+    const isHuawei = /huawei|honor|harmonyos|hmscore|emui|dbw-|btk-|bah\d|mrr-|scm-|agm-|ags|kobe|mediapad|matepad/i.test(ua);
+    const isTablet =
+      /ipad|tablet|matepad|mediapad|sm-t|sm-x|sm-p|tab\s|silk|kindle/i.test(ua) ||
+      (/macintosh/i.test(ua) && Number(navigator.maxTouchPoints || 0) > 1) ||
+      (/android/i.test(ua) && !/mobile/i.test(ua));
+    const isPhone = /iphone|ipod|windows phone/i.test(ua) || (/android/i.test(ua) && /mobile/i.test(ua));
+
+    // Rule: Huawei / Tablet -> Live Otomatis (WAV Universal), HP -> Google Speech
+    if (isHuawei || isTablet) {
+      return { engine: 'vad', reason: isHuawei ? 'Huawei' : 'Tablet' };
+    }
+    if (isPhone && hasSpeechApi) {
+      return { engine: 'google', reason: 'HP' };
+    }
+    return { engine: hasSpeechApi ? 'google' : 'vad', reason: hasSpeechApi ? 'Browser' : 'Universal' };
+  };
+
+  const getSavedMicChoice = () => {
     try {
       const saved = localStorage.getItem(MIC_ENGINE_KEY);
-      if (saved === 'google' && recognition) return 'google';
+      if (saved === 'google' || saved === 'vad' || saved === 'auto') return saved;
     } catch {}
-    // Default to Live Otomatis (WAV Universal) so 1-click Mulai Panggilan works instantly on Huawei & all devices!
-    return 'vad';
+    return 'auto';
   };
+
+  const getPreferredMicEngine = () => {
+    const hasSpeechApi = Boolean(window.SpeechRecognition || window.webkitSpeechRecognition);
+    const choice = getSavedMicChoice();
+    if (choice === 'vad') return 'vad';
+    if (choice === 'google' && hasSpeechApi) return 'google';
+    return detectDeviceMicMode().engine;
+  };
+
+  const refreshSetupMicNote = () => {
+    if (!setupMicModeNote) return;
+    const choice = getSavedMicChoice();
+    const detected = detectDeviceMicMode();
+    const activeEngine = getPreferredMicEngine();
+    if (activeEngine === 'google') {
+      setupMicModeNote.style.background = '#eff6ff';
+      setupMicModeNote.style.borderColor = '#bfdbfe';
+      setupMicModeNote.style.color = '#1d4ed8';
+      setupMicModeNote.textContent =
+        choice === 'auto'
+          ? `🎙️ Mode Otomatis (${detected.reason}): Google Speech aktif langsung`
+          : '🎙️ Mode Manual: Google Speech aktif';
+    } else {
+      setupMicModeNote.style.background = '#ecfdf5';
+      setupMicModeNote.style.borderColor = '#a7f3d0';
+      setupMicModeNote.style.color = '#047857';
+      setupMicModeNote.textContent =
+        choice === 'auto'
+          ? `📡 Mode Otomatis (${detected.reason}): Live Otomatis aktif langsung`
+          : '📡 Mode Manual: Live Otomatis aktif';
+    }
+  };
+
   let preferredMicEngine = getPreferredMicEngine();
+  refreshSetupMicNote();
   if (micEngineSelect) {
-    micEngineSelect.value = preferredMicEngine;
+    micEngineSelect.value = getSavedMicChoice();
     micEngineSelect.addEventListener('change', () => {
-      preferredMicEngine = micEngineSelect.value === 'google' && recognition ? 'google' : 'vad';
-      try { localStorage.setItem(MIC_ENGINE_KEY, preferredMicEngine); } catch {}
+      const nextChoice = ['auto', 'google', 'vad'].includes(micEngineSelect.value)
+        ? micEngineSelect.value
+        : 'auto';
+      try { localStorage.setItem(MIC_ENGINE_KEY, nextChoice); } catch {}
+      preferredMicEngine = getPreferredMicEngine();
+      refreshSetupMicNote();
       if (!isCallActive) return;
       if (preferredMicEngine === 'vad') {
         stopListeningSafely();
@@ -693,11 +754,9 @@ export function renderSpeaking(container) {
       if (e.error === 'network' || e.error === 'service-not-allowed') {
         speechServiceBlocked = true;
         preferredMicEngine = 'vad';
-        try { localStorage.setItem(MIC_ENGINE_KEY, 'vad'); } catch {}
-        if (micEngineSelect) micEngineSelect.value = 'vad';
         if (micCompatHint) {
           micCompatHint.style.color = '#047857';
-          micCompatHint.innerHTML = '📡 Otomatis beralih ke <strong>Mode Live Otomatis (Universal)</strong> — mulai berikutnya cukup 1 klik!';
+          micCompatHint.innerHTML = '📡 Google Speech tidak tersedia di browser ini — otomatis beralih ke <strong>Mode Live Otomatis</strong> untuk sesi ini.';
         }
         if (isCallActive && !vadActive && !vadStarting) {
           startHandsFreeVadMode();
@@ -1895,16 +1954,19 @@ export function renderSpeaking(container) {
     statusTxt.textContent = `"${opener}"`;
     speakTextWithWatchdog(opener);
 
-    // 1-click Live Otomatis (WAV Universal): starts directly inside the user click gesture!
-    // Works reliably on Huawei / HarmonyOS / EMUI, iPhone, Android, and Desktop without a second click.
+    // Auto mode: Huawei/Tablet -> Live Otomatis (WAV Universal), HP -> Google Speech!
     if (preferredMicEngine === 'vad' || !recognition) {
       if (micCompatHint) {
         micCompatHint.style.color = '#047857';
-        micCompatHint.innerHTML = '✅ <strong>Mode Live Otomatis aktif dalam 1 klik!</strong> Tunggu AI selesai menyapa, lalu langsung bicara.';
+        micCompatHint.innerHTML = '✅ <strong>Mode Live Otomatis aktif</strong> (cocok untuk Huawei/Tablet). Bicara santai selama yang Anda butuhkan!';
       }
       startHandsFreeVadMode();
     } else {
-      setMicMeterUI(0, '🎙️ Siap mendengar (Google Speech)', '#94a3b8');
+      setMicMeterUI(0, '🎙️ Google Speech aktif (Mode HP)', '#1d4ed8');
+      if (micCompatHint) {
+        micCompatHint.style.color = '#1d4ed8';
+        micCompatHint.innerHTML = '✅ <strong>Google Speech aktif otomatis untuk HP</strong>. Setelah AI selesai menyapa, langsung bicara!';
+      }
     }
   };
 
