@@ -25,6 +25,27 @@ let cachedBotInfo = null;
 let cachedWebhookInfo = null;
 let cachedWebhookInfoAt = 0;
 let schedulerStarted = false;
+// Anti-spam guard: dedup daily automatic messages & enforce minimum cooldown for points_notify
+const autoSendLedger = new Map();
+const POINTS_NOTIFY_COOLDOWN_MS = 30 * 60 * 1000; // min 30 min between any automatic points pushes
+
+function getAutoLedger(chatId, dateKey) {
+  const key = `${chatId}:${dateKey}`;
+  if (!autoSendLedger.has(key)) {
+    autoSendLedger.set(key, {
+      morningSent: false,
+      reminder9amSent: false,
+      lastPointsNotifyAt: 0,
+      lastNotifiedTotalPoints: 0
+    });
+    // Prune old entries so memory never grows unbounded
+    if (autoSendLedger.size > 200) {
+      const oldestKey = autoSendLedger.keys().next().value;
+      autoSendLedger.delete(oldestKey);
+    }
+  }
+  return autoSendLedger.get(key);
+}
 
 const SPEAKING_ROLES = [
   'Guru Bahasa Inggris',
@@ -671,7 +692,14 @@ export async function dispatchTelegramAction(chatId, linkCode, action, payload =
     throw new Error('Akun Telegram belum tertaut. Kirim /start <KODE> ke bot Anda.');
   }
 
+  const isManual = Boolean(payload.manual);
+  const { dateKey: todayDateKey } = getJakartaNow();
+  const ledger = getAutoLedger(targetChatId, todayDateKey);
+
   if (action === 'semangat') {
+    if (!isManual && ledger.morningSent) {
+      return { sent: false, skipped: true, reason: 'already_sent_today' };
+    }
     const mot = payload.quote ? { quote: payload.quote } : await getDailyMotivation({ refresh: Boolean(payload.refresh) });
     const ptsToday = Math.max(0, Math.round(Number(record?.latestSummary?.totalPoints) || 0));
     const ptsLine = ptsToday > 0 ? `\n🏆 Poin Hari Ini: ${ptsToday} Poin` : '\n🎯 Yuk mulai kumpulkan poin pertamamu hari ini!';
@@ -680,6 +708,7 @@ export async function dispatchTelegramAction(chatId, linkCode, action, payload =
       `🔥 Kata Penyemangat Harian\n\n"${mot.quote}"${ptsLine}\n\nPilih latihan cepat di bawah:`,
       mainMenuKeyboard()
     );
+    if (!isManual) ledger.morningSent = true;
     return { sent: true, quote: mot.quote };
   }
 
@@ -796,6 +825,21 @@ export async function dispatchTelegramAction(chatId, linkCode, action, payload =
   }
 
   if (action === 'points_notify') {
+    const totalPoints = Math.max(0, Math.round(Number(payload.totalPoints ?? record?.latestSummary?.totalPoints) || 0));
+    const nowMs = Date.now();
+    // Server-side anti-spam guard: skip automatic points alerts during cooldown or if points did not increase
+    if (!isManual) {
+      if (totalPoints <= 0) {
+        return { sent: false, skipped: true, reason: 'no_points' };
+      }
+      if (nowMs - ledger.lastPointsNotifyAt < POINTS_NOTIFY_COOLDOWN_MS) {
+        return { sent: false, skipped: true, reason: 'cooldown_active' };
+      }
+      if (totalPoints <= ledger.lastNotifiedTotalPoints) {
+        return { sent: false, skipped: true, reason: 'points_unchanged' };
+      }
+    }
+
     const cheers = [
       'Luar biasa! Konsistensi kecil setiap hari adalah rahasia kefasihan.',
       'Mantap sekali! Setiap poin hari ini mendekatkan Anda ke bahasa Inggris yang natural.',
@@ -805,7 +849,6 @@ export async function dispatchTelegramAction(chatId, linkCode, action, payload =
     ];
     const cheer = cheers[Math.floor(Math.random() * cheers.length)];
     const delta = Math.max(0, Math.round(Number(payload.deltaPoints) || 0));
-    const totalPoints = Math.max(0, Math.round(Number(payload.totalPoints ?? record?.latestSummary?.totalPoints) || 0));
     const overallPct = Math.min(100, Math.max(0, Math.round(Number(payload.overallPct ?? record?.latestSummary?.overallPct) || 0)));
     const reason = String(payload.reason || 'Latihan Bahasa Inggris di Web').slice(0, 180);
     const reportLines = Array.isArray(payload.reportLines)
@@ -825,16 +868,24 @@ export async function dispatchTelegramAction(chatId, linkCode, action, payload =
     msgLines.push('', `💬 ${cheer}`);
 
     await sendMessage(targetChatId, msgLines.join('\n'), mainMenuKeyboard());
+    ledger.lastPointsNotifyAt = nowMs;
+    if (totalPoints > ledger.lastNotifiedTotalPoints) {
+      ledger.lastNotifiedTotalPoints = totalPoints;
+    }
     return { sent: true, totalPoints, deltaPoints: delta };
   }
 
   if (action === 'reminder9am') {
+    if (!isManual && ledger.reminder9amSent) {
+      return { sent: false, skipped: true, reason: 'already_sent_today' };
+    }
     const reminderText = await generateTouchingReminder();
     await sendMessage(
       targetChatId,
       `🌅 Pengingat Hangat Jam 09.00 WIB\n\n${reminderText}\n\n🎯 Target kecil pagi ini: cukup 2 menit latihan atau +10 poin pertama! Klik tombol di bawah untuk langsung mulai ✨`,
       mainMenuKeyboard()
     );
+    if (!isManual) ledger.reminder9amSent = true;
     return { sent: true, reminder: reminderText };
   }
 
@@ -1332,7 +1383,8 @@ export async function handleTelegramSend(req, res) {
       totalPoints,
       overallPct,
       reason,
-      reportLines
+      reportLines,
+      manual
     } = req.body || {};
     const result = await dispatchTelegramAction(null, linkCode, action || 'semangat', {
       quote,
@@ -1343,7 +1395,8 @@ export async function handleTelegramSend(req, res) {
       totalPoints,
       overallPct,
       reason,
-      reportLines
+      reportLines,
+      manual: Boolean(manual)
     });
     return res.json({ ok: true, ...result });
   } catch (err) {
@@ -1591,10 +1644,10 @@ export async function handleTelegramCron(req, res) {
           results.push({ chatIdMasked: maskChatId(t.chatId), ok: true, skipped: true, reason: 'already_studied' });
           continue;
         }
-        await dispatchTelegramAction(t.chatId, t.linkCode, 'reminder9am');
+        await dispatchTelegramAction(t.chatId, t.linkCode, 'reminder9am', { manual: forceSend });
         results.push({ chatIdMasked: maskChatId(t.chatId), ok: true, mode });
       } else {
-        await dispatchTelegramAction(t.chatId, t.linkCode, 'semangat');
+        await dispatchTelegramAction(t.chatId, t.linkCode, 'semangat', { manual: forceSend });
         results.push({ chatIdMasked: maskChatId(t.chatId), ok: true, mode: 'morning' });
       }
     } catch (err) {
@@ -1616,18 +1669,19 @@ export function startTelegramScheduler() {
     for (const record of linksByCode.values()) {
       if (!record.chatId || !record.autoSend) continue;
 
-      // 1. Morning motivation push (default 07:00 WIB)
-      if (record.lastAutoSentDate !== dateKey && hhmm >= (record.dailyTime || '07:00')) {
+      // 1. Morning motivation push — ONLY inside the morning window (dailyTime..08:45 WIB) so restarts never spam later!
+      const dailyTime = record.dailyTime || '07:00';
+      if (record.lastAutoSentDate !== dateKey && hhmm >= dailyTime && hhmm < '08:45') {
         record.lastAutoSentDate = dateKey;
         try {
-          await dispatchTelegramAction(record.chatId, record.linkCode, 'semangat');
+          await dispatchTelegramAction(record.chatId, record.linkCode, 'semangat', { manual: false });
         } catch (err) {
           console.warn('[Telegram Scheduler Warning]:', err?.message || err);
         }
       }
 
-      // 2. Heartfelt AI 09:00 WIB reminder if user still has 0 progress today
-      if (record.lastReminder9amDate !== dateKey && hhmm >= '09:00') {
+      // 2. Heartfelt AI 09:00 WIB reminder — ONLY inside 09:00..10:30 WIB if user still has 0 progress today
+      if (record.lastReminder9amDate !== dateKey && hhmm >= '09:00' && hhmm < '10:30') {
         const sum = record.latestSummary;
         const alreadyStudied =
           sum &&
@@ -1636,7 +1690,7 @@ export function startTelegramScheduler() {
         record.lastReminder9amDate = dateKey;
         if (!alreadyStudied) {
           try {
-            await dispatchTelegramAction(record.chatId, record.linkCode, 'reminder9am');
+            await dispatchTelegramAction(record.chatId, record.linkCode, 'reminder9am', { manual: false });
           } catch (err) {
             console.warn('[Telegram 9AM Reminder Warning]:', err?.message || err);
           }

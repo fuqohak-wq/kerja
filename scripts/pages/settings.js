@@ -11,7 +11,9 @@ import {
   fetchTelegramStatus,
   syncFromTelegram,
   sendTelegramAction,
-  getDailyReportPayload
+  getDailyReportPayload,
+  getTelegramPointsMode,
+  setTelegramPointsMode
 } from '../services/progressStore.js';
 import { getWakeLockState, setWakeLockEnabled, subscribeWakeLock } from '../services/wakeLock.js';
 
@@ -110,9 +112,9 @@ export function renderSettings(container) {
           </div>
         </div>
 
-        <div style="display:grid; grid-template-columns:1fr auto; gap:10px; align-items:center; margin-bottom:12px;">
+        <div style="display:grid; grid-template-columns:1fr auto; gap:10px; align-items:center; margin-bottom:10px;">
           <label style="font-size:0.82rem; font-weight:600;">
-            Jadwal Kirim Harian Otomatis (WIB):
+            Jadwal Pengingat Harian (maks. 1x/hari, WIB):
             <input id="tg-daily-time" type="time" value="${escapeHtml(snap.profile.telegramDailyTime || '07:00')}" style="width:100%; height:36px; margin-top:3px; border:1px solid #dadce0; border-radius:8px; padding:0 10px;">
           </label>
           <label style="display:flex; align-items:center; gap:6px; font-size:0.82rem; font-weight:600; margin-top:18px; cursor:pointer;">
@@ -120,6 +122,15 @@ export function renderSettings(container) {
             Otomatis
           </label>
         </div>
+
+        <label style="display:block; font-size:0.82rem; font-weight:600; margin-bottom:12px;">
+          Notifikasi Poin Otomatis (Anti-Spam):
+          <select id="tg-points-mode" style="width:100%; height:38px; margin-top:3px; border:1px solid #dadce0; border-radius:8px; padding:0 10px; background:#fff;">
+            <option value="off" ${getTelegramPointsMode() === 'off' ? 'selected' : ''}>🔕 Mati — hanya kirim saat saya klik tombol (Default)</option>
+            <option value="milestone" ${getTelegramPointsMode() === 'milestone' ? 'selected' : ''}>🏆 Pencapaian saja (maks. 1x tiap 3 jam)</option>
+            <option value="hourly" ${getTelegramPointsMode() === 'hourly' ? 'selected' : ''}>⏱️ Ringkasan tiap 1 jam (saat ada poin baru)</option>
+          </select>
+        </label>
 
         <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:12px;">
           <button id="btn-tg-webhook" type="button" style="background:#0088cc; color:#fff; border:none; padding:8px 12px; border-radius:8px; font-size:0.8rem; font-weight:600; cursor:pointer;">🔗 Aktifkan Webhook</button>
@@ -245,6 +256,17 @@ export function renderSettings(container) {
     await updateProfileSettings({ wakeLockEnabled: enabled });
   };
 
+  container.querySelector('#tg-points-mode').onchange = (e) => {
+    const chosen = setTelegramPointsMode(e.target.value);
+    const desc = {
+      off: '🔕 Notifikasi poin otomatis dimatikan (anti-spam). Telegram hanya dikirim jika Anda menekan tombol manual atau pengingat harian 1x.',
+      milestone: '🏆 Mode pencapaian aktif (maks. 1x tiap 3 jam).',
+      hourly: '⏱️ Mode ringkasan aktif (maks. 1x tiap jam saat ada poin baru).'
+    }[chosen];
+    tgFeedback.style.color = '#137333';
+    tgFeedback.textContent = desc;
+  };
+
   container.querySelector('#btn-save-targets').onclick = async () => {
     const targets = {};
     SKILLS.forEach((s) => {
@@ -336,11 +358,12 @@ export function renderSettings(container) {
       try {
         const extraPayload = action === 'points_notify'
           ? {
+              manual: true,
               deltaPoints: 0,
               reason: 'Laporan progres & poin harian dari Web',
               ...getDailyReportPayload()
             }
-          : {};
+          : { manual: true };
         const res = await sendTelegramAction(action, extraPayload);
         if (res.ok) {
           const labels = {

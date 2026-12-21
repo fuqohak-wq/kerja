@@ -190,7 +190,7 @@ export function renderHome(container, { onNavigate } = {}) {
     fb.textContent = 'Mengirim ke Telegram...';
     try {
       const q = getSnapshot().progress.dailyQuote;
-      const result = await sendTelegramAction('semangat', { quote: q });
+      const result = await sendTelegramAction('semangat', { quote: q, manual: true });
       if (result.ok) {
         fb.style.color = '#137333';
         fb.textContent = '✅ Terkirim ke Telegram Anda!';

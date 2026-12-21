@@ -602,13 +602,32 @@ function buildActivityReportLines() {
   return lines;
 }
 
+const STORAGE_TG_POINTS_MODE_KEY = 'inggrisku_tg_points_mode_v1';
+
+export function getTelegramPointsMode() {
+  try {
+    const val = localStorage.getItem(STORAGE_TG_POINTS_MODE_KEY);
+    if (val === 'milestone' || val === 'hourly' || val === 'off') return val;
+  } catch {}
+  // Default to 'off' (anti-spam: only send points report when user explicitly clicks)
+  return 'off';
+}
+
+export function setTelegramPointsMode(mode) {
+  const clean = mode === 'milestone' || mode === 'hourly' ? mode : 'off';
+  try {
+    localStorage.setItem(STORAGE_TG_POINTS_MODE_KEY, clean);
+  } catch {}
+  return clean;
+}
+
 function getNotifiedPointsState() {
   const today = getTodayKey();
   try {
     const raw = JSON.parse(localStorage.getItem(STORAGE_NOTIFIED_POINTS_KEY) || '{}');
     if (raw.date === today) return raw;
   } catch {}
-  return { date: today, lastDurationPts: 0, lastTotalPts: 0 };
+  return { date: today, lastDurationPts: 0, lastTotalPts: 0, lastSentAt: 0 };
 }
 
 function saveNotifiedPointsState(next) {
@@ -617,57 +636,10 @@ function saveNotifiedPointsState(next) {
   } catch {}
 }
 
-const STORAGE_DAILY_TG_KEY = 'inggrisku_daily_tg_sent';
-
-function getDailyTgSentState() {
-  const today = getTodayKey();
-  try {
-    const raw = JSON.parse(localStorage.getItem(STORAGE_DAILY_TG_KEY) || '{}');
-    if (raw.date === today) return raw;
-  } catch {}
-  return { date: today, morning: false, reminder9am: false };
-}
-
-function saveDailyTgSentState(next) {
-  try {
-    localStorage.setItem(STORAGE_DAILY_TG_KEY, JSON.stringify(next));
-  } catch {}
-}
-
-function getJakartaHHMMNow() {
-  return new Intl.DateTimeFormat('en-GB', {
-    timeZone: 'Asia/Jakarta',
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false
-  }).format(new Date());
-}
-
 function maybeTriggerDailyTelegramChecks() {
-  if (!state.telegramServerConfigured || state.profile.telegramAutoSend === false) return;
-  const hhmm = getJakartaHHMMNow();
-  const sent = getDailyTgSentState();
-  const summary = computeDailySummary(state.progress, state.profile.dailyTargets);
-  const dailyTime = /^[0-2][0-9]:[0-5][0-9]$/.test(state.profile.telegramDailyTime || '')
-    ? state.profile.telegramDailyTime
-    : '07:00';
-
-  if (!sent.morning && hhmm >= dailyTime) {
-    sent.morning = true;
-    saveDailyTgSentState(sent);
-    sendTelegramAction('semangat').catch((err) => {
-      console.warn('[Telegram Morning Check]:', err?.message || err);
-    });
-    return;
-  }
-
-  if (!sent.reminder9am && hhmm >= '09:00' && summary.totalPoints <= 0 && summary.totalSeconds <= 0) {
-    sent.reminder9am = true;
-    saveDailyTgSentState(sent);
-    sendTelegramAction('reminder9am').catch((err) => {
-      console.warn('[Telegram 9AM Check]:', err?.message || err);
-    });
-  }
+  // Intentionally disabled on client tabs!
+  // Vercel Cron (/api/telegram/cron) & server scheduler are the single source of truth
+  // for 07:00 WIB & 09:00 WIB reminders so opening HP/Laptop/Tablet never causes duplicate spam.
 }
 
 export function getDailyReportPayload() {
@@ -680,36 +652,44 @@ export function getDailyReportPayload() {
 }
 
 function maybeNotifyPointsGain({ reason, force = false, previousTotalPoints = 0 }) {
+  const mode = getTelegramPointsMode();
+  if (mode === 'off') return;
+
   const summary = computeDailySummary(state.progress, state.profile.dailyTargets);
   const tracker = getNotifiedPointsState();
+  const nowMs = Date.now();
   const baselineTotal = Math.max(tracker.lastTotalPts || 0, previousTotalPoints);
   const deltaTotal = Math.max(0, summary.totalPoints - baselineTotal);
-  const deltaDuration = Math.max(0, summary.durationPoints - (tracker.lastDurationPts || 0));
+  const elapsedMs = nowMs - (Number(tracker.lastSentAt) || 0);
 
-  // Notify automatically on ANY point gain, every +2 Speaking duration points (~1 min bicara), or any completed exercise (force)
-  if (force || deltaTotal > 0 || deltaDuration >= 2) {
-    const reportDelta = deltaTotal > 0 ? deltaTotal : deltaDuration;
-    saveNotifiedPointsState({
-      date: getTodayKey(),
-      lastDurationPts: summary.durationPoints,
-      lastTotalPts: summary.totalPoints
-    });
-    sendTelegramAction('points_notify', {
-      deltaPoints: reportDelta,
-      totalPoints: summary.totalPoints,
-      overallPct: summary.overallPct,
-      reason,
-      reportLines: buildActivityReportLines()
-    })
-      .then((res) => {
-        if (res && res.ok === false) {
-          console.warn('[Telegram Points Notify skipped]:', res.error || res);
-        }
-      })
-      .catch((err) => {
-        console.warn('[Telegram Points Notify error]:', err?.message || err);
-      });
-  }
+  // Strict anti-spam cooldowns:
+  // - 'milestone': max once per 3 hours (or when reaching a real daily goal milestone)
+  // - 'hourly': max once per 60 minutes when total points actually increased
+  const cooldownMs = mode === 'milestone' ? 3 * 60 * 60 * 1000 : 60 * 60 * 1000;
+  const crossed50 = Math.floor(summary.totalPoints / 50) > Math.floor((tracker.lastTotalPts || 0) / 50);
+  const shouldSend =
+    deltaTotal > 0 &&
+    elapsedMs >= cooldownMs &&
+    (mode === 'hourly' || force || crossed50);
+
+  if (!shouldSend) return;
+
+  saveNotifiedPointsState({
+    date: getTodayKey(),
+    lastDurationPts: summary.durationPoints,
+    lastTotalPts: summary.totalPoints,
+    lastSentAt: nowMs
+  });
+  sendTelegramAction('points_notify', {
+    manual: false,
+    deltaPoints: deltaTotal,
+    totalPoints: summary.totalPoints,
+    overallPct: summary.overallPct,
+    reason,
+    reportLines: buildActivityReportLines()
+  }).catch((err) => {
+    console.warn('[Telegram Points Notify error]:', err?.message || err);
+  });
 }
 
 export async function addStudySeconds(skill, deltaSeconds, options = {}) {
@@ -787,18 +767,14 @@ export async function addStudySeconds(skill, deltaSeconds, options = {}) {
   }
 
   pushProgressToTelegram({
-    silent: !becameCompleted,
-    notifyMessage: becameCompleted
-      ? `🎉 Mantap! Target harian Speaking (${Math.round(targetSeconds / 60)} menit) tercapai 100%! (+20 Poin bonus)`
-      : ''
+    silent: true,
+    notifyMessage: ''
   });
-  // Only Speaking earns points from duration
-  if (isDurationSkill) {
+  // Only notify Speaking milestone when the daily goal is completed (and only if user enabled auto points alerts)
+  if (isDurationSkill && becameCompleted) {
     maybeNotifyPointsGain({
-      reason: becameCompleted
-        ? `Target durasi Speaking tercapai di ${device}`
-        : `Durasi latihan Speaking di ${device}`,
-      force: becameCompleted,
+      reason: `Target durasi Speaking tercapai di ${device}`,
+      force: true,
       previousTotalPoints: prevSummary.totalPoints
     });
   }
