@@ -137,10 +137,10 @@ export default async function handler(req, res) {
   if (req.method === 'OPTIONS') return res.status(200).end();
   if (req.method !== 'POST') return res.status(405).json({ error: 'Metode tidak diizinkan.' });
 
-  const { theme } = req.body || {};
+  const { theme, forceRefresh } = req.body || {};
   const englishTheme = normalizeEnglishTheme(theme);
   const todayKey = getJakartaDateKey();
-  const seed = `${todayKey}-${Date.now()}`;
+  const seed = forceRefresh ? `${todayKey}-${Date.now()}` : todayKey;
 
   const systemInstruction = `You are an expert English Listening Comprehension Test Creator for Indonesian university lecturers.
 CRITICAL LANGUAGE RULE:

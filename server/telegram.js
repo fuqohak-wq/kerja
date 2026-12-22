@@ -1,5 +1,11 @@
 import crypto from 'crypto';
+import fs from 'fs';
 import { getDailyMotivation } from './handlers/motivation.js';
+import { submitScoreToGoogleSheet } from './handlers/submit-score.js';
+import vocabHandler from './handlers/vocab.js';
+import readingHandler from './handlers/reading.js';
+import grammarHandler from './handlers/grammar.js';
+import listeningHandler from './handlers/listening.js';
 import {
   generateTextWithGemini,
   extractJsonFromText,
@@ -10,17 +16,30 @@ import {
   getJakartaDateKey,
   getCachedDailyLesson,
   setCachedDailyLesson,
-  balanceAnswerIndexQuiz,
   hasIndonesianListeningLeak
 } from './dailyLessonLock.js';
 
-// In-memory store for Telegram pairing, active quizzes, synced progress, and event ledger
+// Persistent + in-memory store for Telegram pairing, active quizzes, synced progress, and event ledger
 // Keyed by normalized linkCode (e.g. "IG-AB12CD")
+const TG_STATE_FILE = '/tmp/inggrisku_tg_state.json';
+const TG_SKILLS = ['speaking', 'listening', 'reading', 'writing', 'vocab', 'grammar'];
+const DAILY_LESSON_SKILLS = new Set(['vocab', 'reading', 'grammar', 'listening']);
+const DEFAULT_TARGETS = {
+  speaking: 20,
+  listening: 20,
+  reading: 15,
+  writing: 15,
+  vocab: 10,
+  grammar: 10
+};
+
 const linksByCode = new Map();
 const codeByChatId = new Map();
+const eventsByChatId = new Map();
 const pendingWritingByChatId = new Map();
 const activeQuizByChatId = new Map();
 const activeSpeakingByChatId = new Map();
+let tgStateLoaded = false;
 let cachedBotInfo = null;
 let cachedWebhookInfo = null;
 let cachedWebhookInfoAt = 0;
@@ -127,7 +146,146 @@ function getDefaultChatId() {
   return raw;
 }
 
+function isRecentDateKey(key, todayKey) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(key || ''))) return false;
+  const diffDays = (Date.parse(`${todayKey}T00:00:00Z`) - Date.parse(`${key}T00:00:00Z`)) / 86400000;
+  return diffDays >= -1 && diffDays <= 3;
+}
+
+function ensureTelegramStateLoaded() {
+  if (tgStateLoaded) return;
+  tgStateLoaded = true;
+  try {
+    if (!fs.existsSync(TG_STATE_FILE)) return;
+    const raw = fs.readFileSync(TG_STATE_FILE, 'utf8');
+    if (!raw) return;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return;
+    const { dateKey: todayKey } = getJakartaNow();
+
+    if (parsed.links && typeof parsed.links === 'object') {
+      for (const [code, item] of Object.entries(parsed.links)) {
+        const normCode = normalizeCode(code);
+        if (!normCode || !item || typeof item !== 'object') continue;
+        const eventsMap = new Map();
+        if (item.eventsByDate && typeof item.eventsByDate === 'object') {
+          for (const [dKey, list] of Object.entries(item.eventsByDate)) {
+            if (isRecentDateKey(dKey, todayKey) && Array.isArray(list)) {
+              eventsMap.set(dKey, list.slice(-50));
+            }
+          }
+        }
+        const record = {
+          linkCode: normCode,
+          chatId: String(item.chatId || ''),
+          displayName: String(item.displayName || 'Pelajar').slice(0, 100),
+          dailyTime: /^[0-2][0-9]:[0-5][0-9]$/.test(item.dailyTime || '') ? item.dailyTime : '07:00',
+          autoSend: item.autoSend !== false,
+          lastAutoSentDate: String(item.lastAutoSentDate || ''),
+          lastReminder9amDate: String(item.lastReminder9amDate || ''),
+          latestSummary: item.latestSummary && typeof item.latestSummary === 'object' ? item.latestSummary : null,
+          latestTargets: item.latestTargets && typeof item.latestTargets === 'object'
+            ? { ...DEFAULT_TARGETS, ...item.latestTargets }
+            : { ...DEFAULT_TARGETS },
+          eventsByDate: eventsMap
+        };
+        linksByCode.set(normCode, record);
+        if (record.chatId) {
+          codeByChatId.set(record.chatId, normCode);
+        }
+      }
+    }
+
+    if (parsed.codeByChatId && typeof parsed.codeByChatId === 'object') {
+      for (const [cid, code] of Object.entries(parsed.codeByChatId)) {
+        const normCode = normalizeCode(code);
+        if (cid && normCode && linksByCode.has(normCode)) {
+          codeByChatId.set(String(cid), normCode);
+        }
+      }
+    }
+
+    if (parsed.eventsByChatId && typeof parsed.eventsByChatId === 'object') {
+      for (const [cid, byDate] of Object.entries(parsed.eventsByChatId)) {
+        if (!cid || !byDate || typeof byDate !== 'object') continue;
+        const dateMap = new Map();
+        for (const [dKey, list] of Object.entries(byDate)) {
+          if (isRecentDateKey(dKey, todayKey) && Array.isArray(list)) {
+            dateMap.set(dKey, list.slice(-60));
+          }
+        }
+        if (dateMap.size > 0) eventsByChatId.set(String(cid), dateMap);
+      }
+    }
+  } catch {
+    // Ignore disk read errors in ephemeral environments
+  }
+}
+
+function saveTelegramState() {
+  try {
+    const { dateKey: todayKey } = getJakartaNow();
+    const links = {};
+    for (const [code, rec] of linksByCode.entries()) {
+      const eventsObj = {};
+      for (const [dKey, list] of rec.eventsByDate.entries()) {
+        if (isRecentDateKey(dKey, todayKey) && Array.isArray(list) && list.length > 0) {
+          eventsObj[dKey] = list.slice(-50);
+        }
+      }
+      links[code] = {
+        linkCode: rec.linkCode,
+        chatId: rec.chatId || '',
+        displayName: rec.displayName || 'Pelajar',
+        dailyTime: rec.dailyTime || '07:00',
+        autoSend: rec.autoSend !== false,
+        lastAutoSentDate: rec.lastAutoSentDate || '',
+        lastReminder9amDate: rec.lastReminder9amDate || '',
+        latestSummary: rec.latestSummary || null,
+        latestTargets: rec.latestTargets || { ...DEFAULT_TARGETS },
+        eventsByDate: eventsObj
+      };
+    }
+
+    const codeMapObj = {};
+    for (const [cid, code] of codeByChatId.entries()) {
+      codeMapObj[cid] = code;
+    }
+
+    const chatEventsObj = {};
+    for (const [cid, dateMap] of eventsByChatId.entries()) {
+      const byDate = {};
+      for (const [dKey, list] of dateMap.entries()) {
+        if (isRecentDateKey(dKey, todayKey) && Array.isArray(list) && list.length > 0) {
+          byDate[dKey] = list.slice(-60);
+        }
+      }
+      if (Object.keys(byDate).length > 0) chatEventsObj[cid] = byDate;
+    }
+
+    fs.writeFileSync(
+      TG_STATE_FILE,
+      JSON.stringify({ links, codeByChatId: codeMapObj, eventsByChatId: chatEventsObj }),
+      'utf8'
+    );
+  } catch {
+    // Ignore disk write errors
+  }
+}
+
+function bindDefaultChatToRecord(record) {
+  if (!record) return;
+  const defaultChat = getDefaultChatId();
+  if (defaultChat && !record.chatId) {
+    record.chatId = defaultChat;
+    if (record.linkCode !== 'IG-DEFAULT' || !codeByChatId.has(defaultChat)) {
+      codeByChatId.set(defaultChat, record.linkCode);
+    }
+  }
+}
+
 function getOrCreateLinkRecord(linkCode) {
+  ensureTelegramStateLoaded();
   const code = normalizeCode(linkCode);
   if (!code) return null;
   if (!linksByCode.has(code)) {
@@ -141,25 +299,172 @@ function getOrCreateLinkRecord(linkCode) {
       lastAutoSentDate: '',
       lastReminder9amDate: '',
       latestSummary: null,
-      latestTargets: {
-        speaking: 20,
-        listening: 20,
-        reading: 15,
-        writing: 15,
-        vocab: 10,
-        grammar: 10
-      },
+      latestTargets: { ...DEFAULT_TARGETS },
       eventsByDate: new Map()
     };
     linksByCode.set(code, record);
-    if (defaultChat && !codeByChatId.has(defaultChat)) {
+    if (defaultChat && (code !== 'IG-DEFAULT' || !codeByChatId.has(defaultChat))) {
       codeByChatId.set(defaultChat, code);
     }
   }
-  return linksByCode.get(code);
+  const existing = linksByCode.get(code);
+  bindDefaultChatToRecord(existing);
+  return existing;
+}
+
+function getMergedTelegramEventsForDate(record, targetDate) {
+  ensureTelegramStateLoaded();
+  const seen = new Set();
+  const merged = [];
+  const pushList = (list) => {
+    if (!Array.isArray(list)) return;
+    for (const ev of list) {
+      if (!ev || !ev.id || seen.has(ev.id)) continue;
+      seen.add(ev.id);
+      merged.push(ev);
+    }
+  };
+
+  if (record?.eventsByDate?.has(targetDate)) {
+    pushList(record.eventsByDate.get(targetDate));
+  }
+
+  const defaultChat = getDefaultChatId();
+  const effectiveChatId = String(record?.chatId || defaultChat || '');
+  if (effectiveChatId && eventsByChatId.has(effectiveChatId)) {
+    pushList(eventsByChatId.get(effectiveChatId).get(targetDate));
+  }
+
+  // Fallback merge with IG-DEFAULT so events recorded before web linkCode pairing always appear
+  if (record?.linkCode !== 'IG-DEFAULT') {
+    const igDefault = linksByCode.get('IG-DEFAULT');
+    const sameOwner =
+      !igDefault?.chatId ||
+      !effectiveChatId ||
+      igDefault.chatId === effectiveChatId ||
+      igDefault.chatId === defaultChat;
+    if (igDefault && sameOwner && igDefault.eventsByDate?.has(targetDate)) {
+      pushList(igDefault.eventsByDate.get(targetDate));
+    }
+  }
+
+  return merged;
+}
+
+function buildMergedDailySummary(record, targetDate = getJakartaNow().dateKey) {
+  const baseSum = record?.latestSummary;
+  const sameDayBase = baseSum && (!baseSum.date || baseSum.date === targetDate) ? baseSum : null;
+  const targets = { ...DEFAULT_TARGETS, ...(record?.latestTargets || {}) };
+
+  const skillState = {};
+  for (const skill of TG_SKILLS) {
+    const src = sameDayBase?.skills?.[skill] || {};
+    skillState[skill] = {
+      seconds: Math.max(0, Math.round(Number(src.seconds) || 0)),
+      score: Math.min(100, Math.max(0, Math.round(Number(src.score) || 0))),
+      completed: Boolean(src.completed),
+      targetMinutes: Math.max(1, Number(src.targetMinutes || targets[skill] || DEFAULT_TARGETS[skill]))
+    };
+  }
+
+  // Overlay all merged Telegram events for today (deduped by ev.id).
+  // Use Math.max for scores and preserve completed flags; for speaking, accumulate seconds
+  // only for events not already folded into web summary if web summary exists, or safely take max.
+  const events = getMergedTelegramEventsForDate(record, targetDate);
+  let tgSpeakingSeconds = 0;
+  for (const ev of events) {
+    if (!TG_SKILLS.includes(ev.skill)) continue;
+    const st = skillState[ev.skill];
+    const sec = Math.max(0, Math.round(Number(ev.seconds) || 0));
+    const sc = Math.min(100, Math.max(0, Math.round(Number(ev.score) || 0)));
+    if (ev.skill === 'speaking') {
+      tgSpeakingSeconds += sec;
+    } else if (sec > 0 && !sameDayBase) {
+      st.seconds = Math.min(86400, st.seconds + sec);
+    }
+    if (sc > 0) st.score = Math.max(st.score, sc);
+    if (ev.completed) st.completed = true;
+  }
+  if (tgSpeakingSeconds > 0 && !sameDayBase) {
+    skillState.speaking.seconds = Math.min(86400, skillState.speaking.seconds + tgSpeakingSeconds);
+  } else if (tgSpeakingSeconds > skillState.speaking.seconds) {
+    skillState.speaking.seconds = Math.min(86400, tgSpeakingSeconds);
+  }
+
+  const skills = {};
+  let totalPct = 0;
+  let totalSeconds = 0;
+  let completedCount = 0;
+  let totalScoreSum = 0;
+  let durationPoints = 0;
+  let challengePoints = 0;
+  let bonusPoints = 0;
+
+  for (const skill of TG_SKILLS) {
+    const st = skillState[skill];
+    const isDurationSkill = skill === 'speaking';
+    const targetSeconds = st.targetMinutes * 60;
+    let timePct = 0;
+    let effectivePct = 0;
+    let completed = false;
+    let points = 0;
+
+    if (isDurationSkill) {
+      timePct = Math.min(100, Math.round((st.seconds / targetSeconds) * 100));
+      completed = st.completed || st.seconds >= targetSeconds;
+      effectivePct = completed ? 100 : timePct;
+      const dPts = Math.floor(st.seconds / 30);
+      const bPts = completed ? 20 : 0;
+      durationPoints += dPts;
+      bonusPoints += bPts;
+      points = dPts + bPts;
+    } else {
+      completed = st.completed && st.score > 0;
+      effectivePct = st.score;
+      challengePoints += st.score;
+      points = st.score;
+    }
+
+    skills[skill] = {
+      isDurationSkill,
+      seconds: st.seconds,
+      minutes: +(st.seconds / 60).toFixed(1),
+      targetMinutes: st.targetMinutes,
+      targetSeconds,
+      score: st.score,
+      completed,
+      timePct,
+      effectivePct,
+      points
+    };
+
+    totalPct += effectivePct;
+    totalSeconds += st.seconds;
+    totalScoreSum += st.score;
+    if (completed) completedCount++;
+  }
+
+  const allCompleteBonus = completedCount === TG_SKILLS.length ? 50 : 0;
+  const totalPoints = durationPoints + challengePoints + bonusPoints + allCompleteBonus;
+  const overallPct = Math.round(totalPct / TG_SKILLS.length);
+  const sheetB6Score = Math.round((totalScoreSum / 600) * 100);
+
+  return {
+    date: targetDate,
+    skills,
+    overallPct,
+    totalSeconds,
+    totalMinutes: +(totalSeconds / 60).toFixed(1),
+    completedCount,
+    totalSkills: TG_SKILLS.length,
+    totalPoints,
+    sheetB6Score,
+    hasAnyData: Boolean(sameDayBase || events.length > 0)
+  };
 }
 
 function recordTelegramEvent(linkCode, { skill, seconds = 0, score = 0, completed = false, note = '' }) {
+  ensureTelegramStateLoaded();
   const record = getOrCreateLinkRecord(linkCode);
   if (!record) return null;
   const { dateKey } = getJakartaNow();
@@ -178,6 +483,19 @@ function recordTelegramEvent(linkCode, { skill, seconds = 0, score = 0, complete
   const list = record.eventsByDate.get(dateKey);
   list.push(ev);
   if (list.length > 50) list.splice(0, list.length - 50);
+
+  // Mirror by chatId so any Web linkCode polling the same Telegram user immediately sees this event
+  const effectiveChatId = String(record.chatId || getDefaultChatId() || '');
+  if (effectiveChatId) {
+    if (!eventsByChatId.has(effectiveChatId)) eventsByChatId.set(effectiveChatId, new Map());
+    const dateMap = eventsByChatId.get(effectiveChatId);
+    if (!dateMap.has(dateKey)) dateMap.set(dateKey, []);
+    const chatList = dateMap.get(dateKey);
+    chatList.push(ev);
+    if (chatList.length > 60) chatList.splice(0, chatList.length - 60);
+  }
+
+  saveTelegramState();
   return ev;
 }
 
@@ -278,6 +596,9 @@ function mainMenuKeyboard() {
       ],
       [
         { text: '🎧 Listening', callback_data: 'cmd:listening' }
+      ],
+      [
+        { text: '🚀 Selesai Hari Ini (Kirim Sheet B6)', callback_data: 'cmd:finish' }
       ]
     ]
   };
@@ -327,37 +648,53 @@ async function getWebhookInfoCached(force = false) {
 }
 
 function ensureAutoLinkedCode(chatId) {
+  ensureTelegramStateLoaded();
   const id = String(chatId || '');
   if (!id) return '';
-  if (codeByChatId.has(id)) return codeByChatId.get(id);
-
-  // If this matches TELEGRAM_DEFAULT_CHAT_ID or any known link record, reuse it
-  for (const record of linksByCode.values()) {
-    if (record.chatId === id) {
-      codeByChatId.set(id, record.linkCode);
-      return record.linkCode;
-    }
+  if (codeByChatId.has(id)) {
+    const mapped = codeByChatId.get(id);
+    // Prefer a real web linkCode over IG-DEFAULT when one is registered for this chat
+    if (mapped !== 'IG-DEFAULT') return mapped;
   }
-  const defaultChat = (process.env.TELEGRAM_DEFAULT_CHAT_ID || '').trim();
-  const fallbackCode = id === defaultChat && linksByCode.size > 0
-    ? linksByCode.keys().next().value
-    : 'IG-DEFAULT';
+
+  // Prefer non-default records matching this chatId (and carrying synced web summary)
+  const records = Array.from(linksByCode.values());
+  const exactMatch =
+    records.find((r) => r.chatId === id && r.linkCode !== 'IG-DEFAULT' && r.latestSummary) ||
+    records.find((r) => r.chatId === id && r.linkCode !== 'IG-DEFAULT') ||
+    records.find((r) => r.chatId === id);
+  if (exactMatch) {
+    codeByChatId.set(id, exactMatch.linkCode);
+    return exactMatch.linkCode;
+  }
+
+  const defaultChat = getDefaultChatId();
+  const realWebRecord =
+    id === defaultChat
+      ? records.find((r) => r.linkCode !== 'IG-DEFAULT' && r.latestSummary) ||
+        records.find((r) => r.linkCode !== 'IG-DEFAULT')
+      : null;
+
+  const fallbackCode = realWebRecord ? realWebRecord.linkCode : 'IG-DEFAULT';
   const record = getOrCreateLinkRecord(fallbackCode);
   record.chatId = id;
   codeByChatId.set(id, record.linkCode);
+  saveTelegramState();
   return record.linkCode;
 }
 
 function formatProgressText(record) {
-  const sum = record?.latestSummary;
-  if (!sum || !sum.skills) {
+  const { dateKey } = getJakartaNow();
+  const sum = buildMergedDailySummary(record, dateKey);
+  if (!sum.hasAnyData) {
     return `📊 Progres Hari Ini (${record?.displayName || 'Pelajar'})\nBelum ada data tersinkron dari web. Buka Inggrisku untuk mulai belajar, atau langsung kerjakan tugas lewat menu di bawah!`;
   }
 
   const lines = [
-    `📊 Progres Belajar Hari Ini — ${record.displayName || 'Pelajar'}`,
+    `📊 Progres Belajar Hari Ini — ${record?.displayName || 'Pelajar'}`,
     `⭐ Poin Hari Ini: ${sum.totalPoints || 0} Poin`,
     `🎯 Total Pencapaian: ${sum.overallPct || 0}% (${sum.completedCount || 0}/6 tugas selesai)`,
+    `📝 Estimasi Sheet B6: ${sum.sheetB6Score || 0}%`,
     `⏱️ Total Waktu: ${sum.totalMinutes || 0} menit`,
     '────────────────────'
   ];
@@ -375,290 +712,167 @@ function formatProgressText(record) {
     const s = sum.skills[skill] || {};
     const status = s.completed ? '✅' : '⏳';
     if (skill === 'speaking') {
-      lines.push(`${status} ${labels[skill]}: ${s.minutes || 0}/${s.targetMinutes || 20} mnt (${s.effectivePct || 0}%) • ⭐ ${s.points || 0} Poin`);
+      lines.push(`${status} ${labels[skill]}: ${s.minutes || 0}/${s.targetMinutes || 20} mnt (Skor ${s.score || 0}/100) • ⭐ ${s.points || 0} Poin`);
     } else {
       lines.push(`${status} ${labels[skill]}: Skor ${s.score || 0}/100 • ⭐ ${s.points || 0} Poin`);
     }
   });
 
   lines.push('────────────────────');
-  lines.push('Semua latihan di Telegram otomatis tersinkron ke Web App (Tablet, HP, Laptop)!');
+  lines.push('Tekan "🚀 Selesai Hari Ini (Kirim Sheet B6)" setelah selesai untuk mengirim nilai ke Google Sheet B6!');
   return lines.join('\n');
+}
+
+const WEB_LESSON_HANDLERS = {
+  vocab: vocabHandler,
+  reading: readingHandler,
+  grammar: grammarHandler,
+  listening: listeningHandler
+};
+
+async function invokeWebLessonHandler(skill, todayKey) {
+  const fn = WEB_LESSON_HANDLERS[skill];
+  if (!fn) throw new Error(`Handler materi tidak ditemukan: ${skill}`);
+  let statusCode = 200;
+  let captured = null;
+  const mockReq = {
+    method: 'POST',
+    headers: {},
+    query: {},
+    body: { date: todayKey }
+  };
+  const mockRes = {
+    statusCode: 200,
+    headersSent: false,
+    setHeader() { return this; },
+    status(code) { statusCode = code; this.statusCode = code; return this; },
+    json(data) { captured = data; this.headersSent = true; return this; },
+    end() { this.headersSent = true; return this; }
+  };
+  await fn(mockReq, mockRes);
+  if (statusCode >= 200 && statusCode < 300 && captured && typeof captured === 'object' && !captured.error) {
+    return captured;
+  }
+  throw new Error(captured?.error || `Gagal mengambil materi ${skill}`);
+}
+
+async function getSharedWebLesson(skill, todayKey = getJakartaDateKey()) {
+  const cached = getCachedDailyLesson(skill, todayKey);
+  const badListening = skill === 'listening' && cached && hasIndonesianListeningLeak(cached);
+  if (cached && !badListening) return cached;
+
+  const fresh = await invokeWebLessonHandler(skill, todayKey);
+  const badFresh = skill === 'listening' && hasIndonesianListeningLeak(fresh);
+  if (!badFresh) {
+    setCachedDailyLesson(skill, fresh, todayKey);
+  }
+  return fresh;
+}
+
+function convertWebQuizItemToTelegram(item, transcript = '') {
+  if (!item || !Array.isArray(item.options) || item.options.length < 2) return null;
+  const opts = item.options.slice(0, 4).map((o) => String(o ?? ''));
+  let answerIndex = Number.isInteger(item.answerIndex) ? item.answerIndex : -1;
+  if (answerIndex < 0 || answerIndex >= opts.length) {
+    const rawAns = String(item.answer ?? '').trim();
+    answerIndex = opts.findIndex((o) => o === rawAns);
+    if (answerIndex === -1) {
+      const lower = rawAns.toLowerCase();
+      answerIndex = opts.findIndex((o) => o.trim().toLowerCase() === lower);
+    }
+  }
+  if (answerIndex < 0) answerIndex = 0;
+
+  return {
+    transcript: String(transcript || item.transcript || '').trim(),
+    question: String(item.question || '').trim(),
+    options: opts,
+    answerIndex,
+    explanation: String(item.explanation || '').trim()
+  };
 }
 
 async function generateVocabPack() {
   const todayKey = getJakartaDateKey();
-  const cached = getCachedDailyLesson('tg_vocab', todayKey);
-  if (cached) return cached;
-  return generateVocabPackFresh(todayKey);
-}
-
-async function generateVocabPackFresh(todayKey) {
-  try {
-    const raw = await generateTextWithGemini({
-      systemInstruction: 'You are an expert English vocabulary coach for an Indonesian university lecturer (dosen). Reply strictly in JSON.',
-      input: 'Generate 5 high-frequency English words (B1-B2+) frequently used in academic SPEAKING (teaching, seminars, advising students, conferences) and READING (papers, books, articles), with clear Indonesian meaning and 1 realistic campus/lecturer example sentence, plus 3 multiple-choice quiz questions with clear Bahasa Indonesia explanations.',
-      expectJson: true,
-      jsonSchema: {
-        type: 'object',
-        properties: {
-          words: {
-            type: 'array',
-            items: {
-              type: 'object',
-              properties: {
-                word: { type: 'string' },
-                meaning: { type: 'string' },
-                example: { type: 'string' }
-              },
-              required: ['word', 'meaning', 'example']
-            }
-          },
-          quizzes: {
-            type: 'array',
-            items: {
-              type: 'object',
-              properties: {
-                question: { type: 'string' },
-                options: { type: 'array', items: { type: 'string' } },
-                answerIndex: { type: 'integer' },
-                explanation: { type: 'string' }
-              },
-              required: ['question', 'options', 'answerIndex', 'explanation']
-            }
-          }
-        },
-        required: ['words', 'quizzes']
-      },
-      timeoutMs: 12000
-    });
-    const parsed = extractJsonFromText(raw);
-    if (parsed?.words?.length && parsed?.quizzes?.length) return parsed;
-  } catch (err) {
-    console.warn('[Telegram Vocab Fallback]:', err?.message || err);
-  }
-
-  return {
-    words: [
-      { word: 'Elaborate', meaning: 'Menjelaskan lebih rinci', example: 'Could you elaborate on that argument during today\'s seminar?' },
-      { word: 'Articulate', meaning: 'Menyampaikan dengan jelas & fasih', example: 'Good lecturers articulate complex ideas simply.' },
-      { word: 'Perspective', meaning: 'Sudut pandang', example: 'This article offers a fresh perspective on teaching.' },
-      { word: 'Summarize', meaning: 'Merangkum inti', example: 'Let me summarize the three main findings of this paper.' },
-      { word: 'Relevant', meaning: 'Relevan / berkaitan langsung', example: 'Please cite relevant sources in your literature review.' }
-    ],
-    quizzes: [
-      {
-        question: 'Complete: "Could you _____ on your thesis argument?"',
-        options: ['ignore', 'elaborate', 'delay', 'cancel'],
-        answerIndex: 1,
-        explanation: '"Elaborate" berarti menjelaskan lebih rinci atau menguraikan gagasan lebih jauh.'
-      },
-      {
-        question: 'Which word means "to express ideas clearly and fluently"?',
-        options: ['Articulate', 'Forget', 'Postpone', 'Hesitate'],
-        answerIndex: 0,
-        explanation: '"Articulate" berarti menyampaikan gagasan dengan jelas dan fasih.'
-      },
-      {
-        question: 'What is the meaning of "Perspective"?',
-        options: ['Sudut pandang', 'Daftar hadir', 'Kesalahan ketik', 'Batas waktu'],
-        answerIndex: 0,
-        explanation: '"Perspective" berarti sudut pandang dalam memahami sebuah isu atau kajian.'
-      }
-    ]
-  };
+  const webData = await getSharedWebLesson('vocab', todayKey);
+  const words = Array.isArray(webData.words) ? webData.words : [];
+  const quizzes = (Array.isArray(webData.quizzes) ? webData.quizzes : [])
+    .map((q) => convertWebQuizItemToTelegram(q))
+    .filter((q) => q && q.question && q.options.length >= 2)
+    .slice(0, 5);
+  return { words, quizzes };
 }
 
 async function generateReadingPack() {
   const todayKey = getJakartaDateKey();
-  const cached = getCachedDailyLesson('tg_reading', todayKey);
-  if (cached) return cached;
-  return generateReadingPackFresh(todayKey);
-}
-
-async function generateReadingPackFresh(todayKey) {
-  try {
-    const raw = await generateTextWithGemini({
-      systemInstruction: 'Create a short engaging English reading comprehension exercise for Indonesian learners. Reply strictly in JSON.',
-      input: 'Write a 3-sentence English mini-article about daily habits or technology and 2 multiple-choice comprehension questions with Indonesian explanations.',
-      expectJson: true,
-      jsonSchema: {
-        type: 'object',
-        properties: {
-          title: { type: 'string' },
-          passage: { type: 'string' },
-          quizzes: {
-            type: 'array',
-            items: {
-              type: 'object',
-              properties: {
-                question: { type: 'string' },
-                options: { type: 'array', items: { type: 'string' } },
-                answerIndex: { type: 'integer' },
-                explanation: { type: 'string' }
-              },
-              required: ['question', 'options', 'answerIndex', 'explanation']
-            }
-          }
-        },
-        required: ['title', 'passage', 'quizzes']
-      },
-      timeoutMs: 12000
-    });
-    const parsed = extractJsonFromText(raw);
-    if (parsed?.passage && parsed?.quizzes?.length) return parsed;
-  } catch (err) {
-    console.warn('[Telegram Reading Fallback]:', err?.message || err);
-  }
-
-  return {
-    title: 'Small Daily Habits',
-    passage: 'Practicing English for ten minutes every day is more effective than studying for three hours once a week. When you learn across your phone, tablet, and laptop, every short session adds up. Over time, your brain builds strong language habits naturally.',
-    quizzes: [
-      {
-        question: 'What is more effective according to the passage?',
-        options: ['Studying once a week for 3 hours', 'Practicing 10 minutes every day', 'Never reviewing notes', 'Only reading once a month'],
-        answerIndex: 1,
-        explanation: 'Kalimat pertama menjelaskan bahwa latihan 10 menit setiap hari lebih efektif.'
-      },
-      {
-        question: 'What happens when you learn across multiple devices?',
-        options: ['Your progress is lost', 'Every short session adds up', 'You must start over', 'It takes longer'],
-        answerIndex: 1,
-        explanation: 'Setiap sesi singkat di berbagai perangkat akan terakumulasi.'
-      }
-    ]
-  };
+  const webData = await getSharedWebLesson('reading', todayKey);
+  const title = String(webData.theme || webData.title || 'Daily Reading');
+  const passageParts = [webData.paragraph1, webData.paragraph2, webData.paragraph3]
+    .filter(Boolean)
+    .map((p) => String(p).trim());
+  const passage = passageParts.length > 0 ? passageParts.join('\n\n') : String(webData.passage || '');
+  const vocabularyMap = webData.vocabularyMap && typeof webData.vocabularyMap === 'object'
+    ? webData.vocabularyMap
+    : null;
+  const rawQuizzes = Array.isArray(webData.quizzes)
+    ? webData.quizzes
+    : webData.question
+      ? [{
+          question: webData.question,
+          options: webData.options,
+          answer: webData.answer,
+          explanation: webData.explanation
+        }]
+      : [];
+  const quizzes = rawQuizzes
+    .map((q) => convertWebQuizItemToTelegram(q))
+    .filter((q) => q && q.question && q.options.length >= 2);
+  return { title, passage, vocabularyMap, quizzes };
 }
 
 async function generateGrammarPack() {
   const todayKey = getJakartaDateKey();
-  const cached = getCachedDailyLesson('tg_grammar', todayKey);
-  if (cached) return cached;
-  return generateGrammarPackFresh(todayKey);
-}
-
-async function generateGrammarPackFresh(todayKey) {
-  try {
-    const raw = await generateTextWithGemini({
-      systemInstruction: 'You are an English grammar coach for Indonesian learners. Reply strictly in JSON.',
-      input: 'Create 1 practical grammar focus (B1 level) with Indonesian explanation, formula, 2 examples, and 2 multiple-choice quiz questions.',
-      expectJson: true,
-      jsonSchema: {
-        type: 'object',
-        properties: {
-          topic: { type: 'string' },
-          explanation: { type: 'string' },
-          formula: { type: 'string' },
-          examples: { type: 'array', items: { type: 'string' } },
-          quizzes: {
-            type: 'array',
-            items: {
-              type: 'object',
-              properties: {
-                question: { type: 'string' },
-                options: { type: 'array', items: { type: 'string' } },
-                answerIndex: { type: 'integer' },
-                explanation: { type: 'string' }
-              },
-              required: ['question', 'options', 'answerIndex', 'explanation']
-            }
-          }
-        },
-        required: ['topic', 'explanation', 'formula', 'examples', 'quizzes']
-      },
-      timeoutMs: 12000
-    });
-    const parsed = extractJsonFromText(raw);
-    if (parsed?.topic && parsed?.quizzes?.length) return parsed;
-  } catch (err) {
-    console.warn('[Telegram Grammar Fallback]:', err?.message || err);
-  }
-
+  const webData = await getSharedWebLesson('grammar', todayKey);
+  const examples = (Array.isArray(webData.examples) ? webData.examples : []).map((ex) => {
+    if (typeof ex === 'string') return ex;
+    if (ex && typeof ex === 'object') {
+      const en = String(ex.en || '').trim();
+      const id = String(ex.id || '').trim();
+      return id ? `"${en}"\n  (${id})` : `"${en}"`;
+    }
+    return '';
+  }).filter(Boolean);
+  const quizzes = (Array.isArray(webData.quizzes) ? webData.quizzes : [])
+    .map((q) => convertWebQuizItemToTelegram(q))
+    .filter((q) => q && q.question && q.options.length >= 2)
+    .slice(0, 5);
   return {
-    topic: 'Present Perfect Tense',
-    explanation: 'Digunakan untuk menyatakan aktivitas yang sudah dilakukan dan hasilnya masih terasa sampai sekarang.',
-    formula: 'Subject + have/has + Verb 3',
-    examples: [
-      'I have practiced English today.',
-      'She has finished her vocabulary quiz.'
-    ],
-    quizzes: [
-      {
-        question: 'Choose the correct sentence:',
-        options: ['I have finish my task.', 'I have finished my task.', 'I has finished my task.', 'I finishing my task.'],
-        answerIndex: 1,
-        explanation: 'Subjek "I" memakai "have" diikuti Verb 3 "finished".'
-      },
-      {
-        question: 'She _____ practiced speaking for 15 minutes.',
-        options: ['have', 'has', 'is', 'did'],
-        answerIndex: 1,
-        explanation: 'Subjek tunggal "She" menggunakan "has" pada Present Perfect.'
-      }
-    ]
+    topic: String(webData.topic || 'Daily Grammar'),
+    explanation: String(webData.explanation || ''),
+    formula: String(webData.formula || ''),
+    examples,
+    usageNotes: String(webData.usageNotes || ''),
+    quizzes
   };
 }
 
 async function generateListeningPack() {
   const todayKey = getJakartaDateKey();
-  const cached = getCachedDailyLesson('tg_listening', todayKey);
-  if (cached && !hasIndonesianListeningLeak(cached)) return cached;
-  return generateListeningPackFresh(todayKey);
-}
-
-async function generateListeningPackFresh(todayKey) {
-  try {
-    const raw = await generateTextWithGemini({
-      systemInstruction: 'Create a short English listening comprehension exercise based on a 2-sentence spoken dialogue. LANGUAGE RULE: "transcript", "question", and "options" MUST be written strictly in natural English ONLY. "explanation" MUST be written in clear, natural Bahasa Indonesia so the learner easily understands the correction.',
-      input: 'Generate 1 realistic campus, conference, coffee shop, or daily conversation snippet (2 sentences in English) and 2 multiple-choice quiz questions in English with short explanations in Bahasa Indonesia.',
-      expectJson: true,
-      jsonSchema: {
-        type: 'object',
-        properties: {
-          transcript: { type: 'string' },
-          quizzes: {
-            type: 'array',
-            items: {
-              type: 'object',
-              properties: {
-                question: { type: 'string' },
-                options: { type: 'array', items: { type: 'string' } },
-                answerIndex: { type: 'integer' },
-                explanation: { type: 'string' }
-              },
-              required: ['question', 'options', 'answerIndex', 'explanation']
-            }
-          }
-        },
-        required: ['transcript', 'quizzes']
-      },
-      timeoutMs: 12000
-    });
-    const parsed = extractJsonFromText(raw);
-    if (parsed?.transcript && parsed?.quizzes?.length && !hasIndonesianListeningLeak(parsed)) {
-      return parsed;
-    }
-  } catch (err) {
-    console.warn('[Telegram Listening Fallback]:', err?.message || err);
-  }
-
+  const webData = await getSharedWebLesson('listening', todayKey);
+  const items = Array.isArray(webData.items) ? webData.items : [];
+  const quizzes = items.length > 0
+    ? items
+        .map((it) => convertWebQuizItemToTelegram(it, it.transcript))
+        .filter((q) => q && q.question && q.options.length >= 2)
+        .slice(0, 5)
+    : (Array.isArray(webData.quizzes) ? webData.quizzes : [])
+        .map((q) => convertWebQuizItemToTelegram(q, webData.transcript || ''))
+        .filter((q) => q && q.question && q.options.length >= 2)
+        .slice(0, 5);
   return {
-    transcript: 'Barista: "Good morning! Would you like your iced latte with oat milk or regular milk?" Customer: "Oat milk please, and less sugar if possible."',
-    quizzes: [
-      {
-        question: 'What kind of milk did the customer order?',
-        options: ['Regular milk', 'Oat milk', 'Soy milk', 'No milk'],
-        answerIndex: 1,
-        explanation: 'Pelanggan menjawab "Oat milk please", artinya susu oat.'
-      },
-      {
-        question: 'What special request did the customer make?',
-        options: ['Extra hot', 'Less sugar', 'Large cup', 'No ice'],
-        answerIndex: 1,
-        explanation: 'Pelanggan meminta "less sugar if possible" (lebih sedikit gula).'
-      }
-    ]
+    theme: String(webData.theme || 'Daily Listening'),
+    transcript: String(webData.transcript || ''),
+    quizzes
   };
 }
 
@@ -678,9 +892,10 @@ async function sendQuizQuestion(chatId, skill) {
     ])
   };
 
+  const dialoguePrefix = q.transcript ? `🎧 Dialogue:\n"${q.transcript}"\n\n` : '';
   await sendMessage(
     chatId,
-    `❓ Soal ${session.index + 1}/${session.quizzes.length}:\n${q.question}`,
+    `${dialoguePrefix}❓ Soal ${session.index + 1}/${session.quizzes.length}:\n${q.question}`,
     keyboard
   );
 }
@@ -717,77 +932,130 @@ export async function dispatchTelegramAction(chatId, linkCode, action, payload =
     return { sent: true };
   }
 
+  if (action === 'finish') {
+    const sum = buildMergedDailySummary(record, todayDateKey);
+    const s = sum.skills;
+    const details = {
+      speaking: s.speaking.score,
+      listening: s.listening.score,
+      reading: s.reading.score,
+      writing: s.writing.score,
+      vocab: s.vocab.score,
+      grammar: s.grammar.score
+    };
+    const finalScore = sum.sheetB6Score;
+
+    let sheetOk = false;
+    let sheetError = '';
+    try {
+      await submitScoreToGoogleSheet({ finalScore, details });
+      sheetOk = true;
+    } catch (err) {
+      sheetError = err?.message || 'Gagal terhubung ke Google Apps Script.';
+      console.warn('[Telegram Submit Sheet B6 Error]:', sheetError);
+    }
+
+    const lines = [
+      sheetOk ? '🚀 Laporan Harian Terkirim ke Google Sheet B6!' : '⚠️ Laporan Harian Gagal Terkirim ke Sheet B6',
+      `📅 Tanggal: ${todayDateKey}`,
+      `📊 Nilai Sheet B6: ${finalScore}%`,
+      `🎯 Progres Harian: ${sum.overallPct}% (${sum.completedCount}/6 tugas selesai)`,
+      `⭐ Total Poin: ${sum.totalPoints} Poin`,
+      '────────────────────',
+      `🎤 Speaking: ${details.speaking}/100 (${s.speaking.minutes} mnt)`,
+      `🎧 Listening: ${details.listening}/100`,
+      `📖 Reading: ${details.reading}/100`,
+      `✍️ Writing: ${details.writing}/100`,
+      `📚 Vocab: ${details.vocab}/100`,
+      `⚙️ Grammar: ${details.grammar}/100`,
+      '────────────────────',
+      sheetOk
+        ? '✅ Nilai Sheet B6 sudah tersimpan sama persis seperti tombol di Web!'
+        : `❗ Kendala: ${sheetError}`
+    ];
+
+    await sendMessage(targetChatId, lines.join('\n'), mainMenuKeyboard());
+    return { sent: true, sheetOk, finalScore, details, error: sheetError || undefined };
+  }
+
   if (action === 'vocab') {
-    const todayKey = getJakartaDateKey();
     const pack = await generateVocabPack();
-    pack.questions = balanceAnswerIndexQuiz(pack.questions || [], `${todayKey}:tg_vocab`);
-    setCachedDailyLesson('tg_vocab', pack, todayKey);
-    const wordLines = pack.words.map((w, i) => `${i + 1}. ${w.word} — ${w.meaning}\n   Contoh: "${w.example}"`).join('\n');
-    await sendMessage(targetChatId, `📚 Daily Vocab Hari Ini (Materi Tetap 1 Hari)\n\n${wordLines}\n\nSekarang jawab kuis singkat di bawah agar tugas Vocab di Web otomatis terpenuhi! ✅`);
-    activeQuizByChatId.set(targetChatId, {
-      skill: 'vocab',
-      linkCode: record.linkCode,
-      quizzes: pack.quizzes,
-      index: 0,
-      correct: 0,
-      startedAt: Date.now()
-    });
-    await sendQuizQuestion(targetChatId, 'vocab');
+    const wordLines = pack.words.map((w, i) => {
+      const pron = w.pronunciation ? ` /${w.pronunciation}/` : '';
+      return `${i + 1}. ${w.word}${pron} — ${w.meaning}\n   Contoh: "${w.example}"`;
+    }).join('\n');
+    await sendMessage(targetChatId, `📚 Daily Vocab Hari Ini (Sama Persis dengan Web)\n\n${wordLines}\n\nSekarang jawab ${pack.quizzes.length} kuis di bawah agar tugas Vocab di Web otomatis terpenuhi! ✅`);
+    if (pack.quizzes.length > 0) {
+      activeQuizByChatId.set(targetChatId, {
+        skill: 'vocab',
+        linkCode: record.linkCode,
+        quizzes: pack.quizzes,
+        index: 0,
+        correct: 0,
+        startedAt: Date.now()
+      });
+      await sendQuizQuestion(targetChatId, 'vocab');
+    }
     return { sent: true };
   }
 
   if (action === 'reading') {
-    const todayKey = getJakartaDateKey();
     const pack = await generateReadingPack();
-    pack.questions = balanceAnswerIndexQuiz(pack.questions || [], `${todayKey}:tg_reading`);
-    setCachedDailyLesson('tg_reading', pack, todayKey);
-    await sendMessage(targetChatId, `📖 Mini Reading: ${pack.title} (Materi Tetap 1 Hari)\n\n${pack.passage}\n\nJawab pertanyaan berikut untuk menandai tugas Reading selesai di Web! ✅`);
-    activeQuizByChatId.set(targetChatId, {
-      skill: 'reading',
-      linkCode: record.linkCode,
-      quizzes: pack.quizzes,
-      index: 0,
-      correct: 0,
-      startedAt: Date.now()
-    });
-    await sendQuizQuestion(targetChatId, 'reading');
+    const vocabLines = pack.vocabularyMap
+      ? Object.entries(pack.vocabularyMap)
+          .slice(0, 6)
+          .map(([k, v]) => `• ${k}: ${v}`)
+          .join('\n')
+      : '';
+    const vocabBlock = vocabLines ? `\n\n📌 Kosakata Kunci:\n${vocabLines}` : '';
+    await sendMessage(targetChatId, `📖 Reading: ${pack.title} (Sama Persis dengan Web)\n\n${pack.passage}${vocabBlock}\n\nJawab pertanyaan berikut untuk menandai tugas Reading selesai di Web! ✅`);
+    if (pack.quizzes.length > 0) {
+      activeQuizByChatId.set(targetChatId, {
+        skill: 'reading',
+        linkCode: record.linkCode,
+        quizzes: pack.quizzes,
+        index: 0,
+        correct: 0,
+        startedAt: Date.now()
+      });
+      await sendQuizQuestion(targetChatId, 'reading');
+    }
     return { sent: true };
   }
 
   if (action === 'grammar') {
-    const todayKey = getJakartaDateKey();
     const pack = await generateGrammarPack();
-    pack.questions = balanceAnswerIndexQuiz(pack.questions || [], `${todayKey}:tg_grammar`);
-    setCachedDailyLesson('tg_grammar', pack, todayKey);
-    const examples = (pack.examples || []).map((e) => `• "${e}"`).join('\n');
-    await sendMessage(targetChatId, `⚙️ Grammar Hari Ini: ${pack.topic} (Materi Tetap 1 Hari)\n\n${pack.explanation}\n\nRumus: ${pack.formula}\n${examples}\n\nJawab kuis singkat berikut agar tugas Grammar di Web terpenuhi! ✅`);
-    activeQuizByChatId.set(targetChatId, {
-      skill: 'grammar',
-      linkCode: record.linkCode,
-      quizzes: pack.quizzes,
-      index: 0,
-      correct: 0,
-      startedAt: Date.now()
-    });
-    await sendQuizQuestion(targetChatId, 'grammar');
+    const examples = (pack.examples || []).map((e) => `• ${e}`).join('\n');
+    const noteBlock = pack.usageNotes ? `\n\n💡 Catatan: ${pack.usageNotes}` : '';
+    await sendMessage(targetChatId, `⚙️ Grammar Hari Ini: ${pack.topic} (Sama Persis dengan Web)\n\n${pack.explanation}\n\nRumus: ${pack.formula}\n${examples}${noteBlock}\n\nJawab ${pack.quizzes.length} kuis di bawah agar tugas Grammar di Web terpenuhi! ✅`);
+    if (pack.quizzes.length > 0) {
+      activeQuizByChatId.set(targetChatId, {
+        skill: 'grammar',
+        linkCode: record.linkCode,
+        quizzes: pack.quizzes,
+        index: 0,
+        correct: 0,
+        startedAt: Date.now()
+      });
+      await sendQuizQuestion(targetChatId, 'grammar');
+    }
     return { sent: true };
   }
 
   if (action === 'listening') {
-    const todayKey = getJakartaDateKey();
     const pack = await generateListeningPack();
-    pack.questions = balanceAnswerIndexQuiz(pack.questions || [], `${todayKey}:tg_listening`);
-    setCachedDailyLesson('tg_listening', pack, todayKey);
-    await sendMessage(targetChatId, `🎧 Mini Listening Practice (Materi Tetap 1 Hari)\n\nBaca/simak dialog singkat berikut:\n"${pack.transcript}"\n\nJawab kuis di bawah agar tugas Listening di Web ikut tercatat! ✅`);
-    activeQuizByChatId.set(targetChatId, {
-      skill: 'listening',
-      linkCode: record.linkCode,
-      quizzes: pack.quizzes,
-      index: 0,
-      correct: 0,
-      startedAt: Date.now()
-    });
-    await sendQuizQuestion(targetChatId, 'listening');
+    await sendMessage(targetChatId, `🎧 Listening Hari Ini: ${pack.theme} (Sama Persis dengan Web)\n\nAda ${pack.quizzes.length} soal dialog Bahasa Inggris. Setiap dialog tampil tepat di atas soal agar persis seperti di Web! ✅`);
+    if (pack.quizzes.length > 0) {
+      activeQuizByChatId.set(targetChatId, {
+        skill: 'listening',
+        linkCode: record.linkCode,
+        quizzes: pack.quizzes,
+        index: 0,
+        correct: 0,
+        startedAt: Date.now()
+      });
+      await sendQuizQuestion(targetChatId, 'listening');
+    }
     return { sent: true };
   }
 
@@ -797,7 +1065,8 @@ export async function dispatchTelegramAction(chatId, linkCode, action, payload =
       'Why do you want to speak English fluently? Write 3-5 sentences.',
       'Describe a place you want to visit this year in English.'
     ];
-    const topic = prompts[Math.floor(Math.random() * prompts.length)];
+    const seedNum = todayDateKey.split('-').reduce((acc, part) => acc * 31 + Number(part || 0), 0);
+    const topic = prompts[Math.abs(seedNum) % prompts.length];
     pendingWritingByChatId.set(targetChatId, {
       linkCode: record.linkCode,
       topic,
@@ -1189,6 +1458,7 @@ export async function processTelegramWebhookUpdate(update) {
       const record = getOrCreateLinkRecord(maybeCode);
       record.chatId = chatId;
       codeByChatId.set(chatId, record.linkCode);
+      saveTelegramState();
       await sendMessage(
         chatId,
         `✅ Berhasil terhubung dengan Inggrisku!\nKode Sinkron: ${record.linkCode}\n\nPilih latihan di bawah — termasuk 🎤 Speaking Voice Note yang bisa dipakai walaupun layar HP mati!`,
@@ -1242,7 +1512,9 @@ export async function processTelegramWebhookUpdate(update) {
     '/writing': 'writing',
     '/listening': 'listening',
     '/speaking': 'speaking',
-    '/progress': 'progress'
+    '/progress': 'progress',
+    '/selesai': 'finish',
+    '/kirim': 'finish'
   };
 
   const firstWord = text.split(/\s+/)[0].toLowerCase().split('@')[0];
@@ -1323,12 +1595,14 @@ export async function handleTelegramStatus(req, res) {
 }
 
 export function handleTelegramSync(req, res) {
+  ensureTelegramStateLoaded();
   const code = normalizeCode(req.query?.linkCode || '');
   const { dateKey } = getJakartaNow();
   const targetDate = /^\d{4}-\d{2}-\d{2}$/.test(req.query?.date || '') ? req.query.date : dateKey;
   const record = code ? getOrCreateLinkRecord(code) : null;
+  if (record) bindDefaultChatToRecord(record);
 
-  const events = record ? (record.eventsByDate.get(targetDate) || []) : [];
+  const events = getMergedTelegramEventsForDate(record, targetDate);
   res.json({
     configured: Boolean(getBotToken()),
     linked: Boolean(record?.chatId),
@@ -1339,6 +1613,7 @@ export function handleTelegramSync(req, res) {
 }
 
 export async function handleTelegramPushProgress(req, res) {
+  ensureTelegramStateLoaded();
   const {
     linkCode,
     displayName,
@@ -1346,17 +1621,36 @@ export async function handleTelegramPushProgress(req, res) {
     telegramDailyTime,
     telegramAutoSend,
     summary,
-    notifyMessage
+    notifyMessage,
+    dailyLesson
   } = req.body || {};
 
   const record = getOrCreateLinkRecord(linkCode);
   if (!record) return res.status(400).json({ error: 'linkCode tidak valid.' });
+  bindDefaultChatToRecord(record);
 
   if (displayName) record.displayName = String(displayName).slice(0, 100);
-  if (dailyTargets && typeof dailyTargets === 'object') record.latestTargets = dailyTargets;
+  if (dailyTargets && typeof dailyTargets === 'object') record.latestTargets = { ...DEFAULT_TARGETS, ...dailyTargets };
   if (/^[0-2][0-9]:[0-5][0-9]$/.test(telegramDailyTime || '')) record.dailyTime = telegramDailyTime;
   if (typeof telegramAutoSend === 'boolean') record.autoSend = telegramAutoSend;
   if (summary && typeof summary === 'object') record.latestSummary = summary;
+
+  // Store Web's locked daily lesson so Telegram serves 100% identical content
+  if (dailyLesson && typeof dailyLesson === 'object') {
+    const lessonSkill = String(dailyLesson.skill || '').toLowerCase();
+    const lessonDate = /^\d{4}-\d{2}-\d{2}$/.test(dailyLesson.date || '') ? dailyLesson.date : getJakartaDateKey();
+    const lessonPayload = dailyLesson.payload;
+    if (
+      DAILY_LESSON_SKILLS.has(lessonSkill) &&
+      lessonPayload &&
+      typeof lessonPayload === 'object' &&
+      !(lessonSkill === 'listening' && hasIndonesianListeningLeak(lessonPayload))
+    ) {
+      setCachedDailyLesson(lessonSkill, lessonPayload, lessonDate);
+    }
+  }
+
+  saveTelegramState();
 
   if (notifyMessage && record.chatId && getBotToken()) {
     try {
@@ -1431,6 +1725,7 @@ export async function handleTelegramDetect(req, res) {
   if (defaultChat) {
     record.chatId = defaultChat;
     codeByChatId.set(defaultChat, record.linkCode);
+    saveTelegramState();
     try {
       await sendMessage(
         defaultChat,
@@ -1482,6 +1777,7 @@ export async function handleTelegramDetect(req, res) {
     const chatIdStr = String(detectedChat.id);
     record.chatId = chatIdStr;
     codeByChatId.set(chatIdStr, record.linkCode);
+    saveTelegramState();
     await sendMessage(
       chatIdStr,
       `✅ Berhasil terdeteksi & terhubung dengan Inggrisku!\nKode Sinkron: ${record.linkCode}`,
@@ -1589,6 +1885,7 @@ async function generateTouchingReminder() {
 }
 
 export async function handleTelegramCron(req, res) {
+  ensureTelegramStateLoaded();
   const cronSecret = (process.env.CRON_SECRET || '').trim();
   if (cronSecret) {
     const authHeader = String(req.headers.authorization || '');
@@ -1664,6 +1961,7 @@ export function startTelegramScheduler() {
 
   setInterval(async () => {
     if (!getBotToken()) return;
+    ensureTelegramStateLoaded();
     const { dateKey, hhmm } = getJakartaNow();
 
     for (const record of linksByCode.values()) {
@@ -1673,6 +1971,7 @@ export function startTelegramScheduler() {
       const dailyTime = record.dailyTime || '07:00';
       if (record.lastAutoSentDate !== dateKey && hhmm >= dailyTime && hhmm < '08:45') {
         record.lastAutoSentDate = dateKey;
+        saveTelegramState();
         try {
           await dispatchTelegramAction(record.chatId, record.linkCode, 'semangat', { manual: false });
         } catch (err) {
@@ -1682,12 +1981,12 @@ export function startTelegramScheduler() {
 
       // 2. Heartfelt AI 09:00 WIB reminder — ONLY inside 09:00..10:30 WIB if user still has 0 progress today
       if (record.lastReminder9amDate !== dateKey && hhmm >= '09:00' && hhmm < '10:30') {
-        const sum = record.latestSummary;
+        const sum = buildMergedDailySummary(record, dateKey);
         const alreadyStudied =
-          sum &&
-          (!sum.date || sum.date === dateKey) &&
+          sum.hasAnyData &&
           (Number(sum.totalSeconds || 0) > 0 || Number(sum.totalPoints || 0) > 0);
         record.lastReminder9amDate = dateKey;
+        saveTelegramState();
         if (!alreadyStudied) {
           try {
             await dispatchTelegramAction(record.chatId, record.linkCode, 'reminder9am', { manual: false });

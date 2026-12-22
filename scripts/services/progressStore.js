@@ -937,6 +937,27 @@ export async function resetTodayProgress() {
 // =========================================================
 // CROSS-DEVICE DAILY LESSON LOCK (SAME CONTENT ALL DAY)
 // =========================================================
+const mirroredLessons = new Set();
+
+function mirrorDailyLessonToTelegram(skill, date, payload) {
+  if (!SKILLS.includes(skill) || !payload || typeof payload !== 'object') return;
+  const mirrorKey = `${date}:${skill}`;
+  if (mirroredLessons.has(mirrorKey)) return;
+  if (!state.profile.telegramLinkCode) return;
+  mirroredLessons.add(mirrorKey);
+  fetch('/api/telegram/push-progress', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      linkCode: state.profile.telegramLinkCode,
+      date,
+      dailyLesson: { skill, date, payload }
+    })
+  }).catch(() => {
+    mirroredLessons.delete(mirrorKey);
+  });
+}
+
 export async function loadDailyLesson(skill) {
   if (!SKILLS.includes(skill)) return null;
   const today = getTodayKey();
@@ -946,7 +967,10 @@ export async function loadDailyLesson(skill) {
     const raw = localStorage.getItem(lsKey);
     if (raw) {
       const parsed = JSON.parse(raw);
-      if (parsed && typeof parsed === 'object') return parsed;
+      if (parsed && typeof parsed === 'object') {
+        mirrorDailyLessonToTelegram(skill, today, parsed);
+        return parsed;
+      }
     }
   } catch {}
 
@@ -960,6 +984,7 @@ export async function loadDailyLesson(skill) {
         if (data?.payloadJson) {
           const parsed = JSON.parse(data.payloadJson);
           try { localStorage.setItem(lsKey, data.payloadJson); } catch {}
+          mirrorDailyLessonToTelegram(skill, today, parsed);
           return parsed;
         }
       }
@@ -982,6 +1007,10 @@ export async function saveDailyLesson(skill, payload) {
   } catch {
     return;
   }
+
+  // Always mirror Web's locked daily lesson to Telegram so both share 100% identical content
+  mirroredLessons.delete(`${today}:${skill}`);
+  mirrorDailyLessonToTelegram(skill, today, payload);
 
   if (state.user && state.db) {
     try {

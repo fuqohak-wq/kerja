@@ -38,8 +38,10 @@ export default async function handler(req, res) {
         "Culinary Traditions in Asia"
     ];
 
-    const selectedTheme = bodyData.theme || availableThemes[Math.floor(Math.random() * availableThemes.length)];
-    const seed = Date.now() + "_" + Math.random();
+    const todayKeyForSeed = getJakartaDateKey();
+    const dateSeedNum = todayKeyForSeed.split('-').reduce((acc, part) => acc * 31 + Number(part || 0), 0);
+    const selectedTheme = bodyData.theme || availableThemes[Math.abs(dateSeedNum) % availableThemes.length];
+    const seed = bodyData.forceRefresh ? `${todayKeyForSeed}_${Date.now()}` : todayKeyForSeed;
 
     const prompt = `You are an expert English reading comprehension test creator. Generate an interesting English reading article and exercise tailored to this theme: "${selectedTheme}" (Seed: ${seed}). 
 Respond strictly in JSON format matching this schema:
@@ -138,7 +140,8 @@ Respond strictly in JSON format matching this schema:
     ];
 
     const todayKey = getJakartaDateKey();
-    const randomArticle = fallbackArticles[Math.floor(Math.random() * fallbackArticles.length)];
-    const [balancedFallback] = balanceQuizItems([randomArticle], `${todayKey}:reading`);
-    return res.status(200).json(balancedFallback || randomArticle);
+    const fallbackIdx = Math.abs(dateSeedNum) % fallbackArticles.length;
+    const selectedFallback = fallbackArticles[fallbackIdx];
+    const [balancedFallback] = balanceQuizItems([selectedFallback], `${todayKey}:reading`);
+    return res.status(200).json(balancedFallback || selectedFallback);
 }

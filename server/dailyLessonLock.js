@@ -1,7 +1,45 @@
+import fs from 'fs';
+
 // Shared daily lesson lock (Asia/Jakarta date-keyed) so every device & Telegram
 // sees the exact same lesson content throughout a single day.
 
+const DAILY_LESSON_CACHE_FILE = '/tmp/inggrisku_daily_lessons.json';
 const dailyLessonStore = new Map();
+let diskLoaded = false;
+
+function loadDailyLessonsFromDisk() {
+  if (diskLoaded) return;
+  diskLoaded = true;
+  try {
+    if (!fs.existsSync(DAILY_LESSON_CACHE_FILE)) return;
+    const raw = fs.readFileSync(DAILY_LESSON_CACHE_FILE, 'utf8');
+    if (!raw) return;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return;
+    const todayKey = getJakartaDateKey();
+    for (const [k, v] of Object.entries(parsed)) {
+      if (k.startsWith(`${todayKey}:`) && v && typeof v === 'object') {
+        dailyLessonStore.set(k, v);
+      }
+    }
+  } catch {
+    // Ignore disk read errors in read-only or ephemeral environments
+  }
+}
+
+function saveDailyLessonsToDisk(activeDateKey) {
+  try {
+    const obj = {};
+    for (const [k, v] of dailyLessonStore.entries()) {
+      if (k.startsWith(`${activeDateKey}:`)) {
+        obj[k] = v;
+      }
+    }
+    fs.writeFileSync(DAILY_LESSON_CACHE_FILE, JSON.stringify(obj), 'utf8');
+  } catch {
+    // Ignore disk write errors
+  }
+}
 
 export function getJakartaDateKey(date = new Date()) {
   return new Intl.DateTimeFormat('en-CA', {
@@ -26,12 +64,14 @@ function buildKey(skill, dateKey = getJakartaDateKey(), variant = 'default') {
 }
 
 export function getCachedDailyLesson(skill, dateKey = getJakartaDateKey(), variant = 'default') {
+  loadDailyLessonsFromDisk();
   const key = buildKey(skill, dateKey, variant);
   return dailyLessonStore.get(key) || null;
 }
 
 export function setCachedDailyLesson(skill, payload, dateKey = getJakartaDateKey(), variant = 'default') {
   if (!payload || typeof payload !== 'object') return;
+  loadDailyLessonsFromDisk();
   // Prune stale days automatically so memory stays tiny
   for (const existingKey of dailyLessonStore.keys()) {
     if (!existingKey.startsWith(`${dateKey}:`)) {
@@ -40,6 +80,7 @@ export function setCachedDailyLesson(skill, payload, dateKey = getJakartaDateKey
   }
   const key = buildKey(skill, dateKey, variant);
   dailyLessonStore.set(key, payload);
+  saveDailyLessonsToDisk(dateKey);
 }
 
 function hashSeed(str) {

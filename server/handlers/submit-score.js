@@ -1,3 +1,25 @@
+// URL Web App Google Apps Script yang baru
+export const GOOGLE_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbyGhk7HCM76ortAHo3Nv255HBSjghbwocOXw6fp5PpWhBLMDa4r_GFjH3ULfZGlUggy/exec";
+
+export async function submitScoreToGoogleSheet({ finalScore, details } = {}) {
+    const response = await fetch(GOOGLE_SCRIPT_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+            action: "submit-score",
+            finalScore: Number(finalScore) || 0,
+            details: details || {}
+        })
+    });
+
+    const textResult = await response.text();
+    if (textResult.startsWith("<!DOCTYPE") || textResult.startsWith("<html")) {
+        throw new Error("Google Apps Script mengembalikan HTML. Pastikan Deployment diatur ke 'Anyone'.");
+    }
+
+    return JSON.parse(textResult);
+}
+
 export default async function handler(req, res) {
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Access-Control-Allow-Methods', 'POST, GET, OPTIONS');
@@ -5,30 +27,10 @@ export default async function handler(req, res) {
 
     if (req.method === 'OPTIONS') return res.status(200).end();
 
-    // URL Web App Google Apps Script yang baru
-    const GOOGLE_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbyGhk7HCM76ortAHo3Nv255HBSjghbwocOXw6fp5PpWhBLMDa4r_GFjH3ULfZGlUggy/exec"; 
-
     if (req.method === 'POST') {
         try {
             const { finalScore, details } = req.body || {};
-            
-            // Forward data ke Google Apps Script
-            const response = await fetch(GOOGLE_SCRIPT_URL, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ 
-                    action: "submit-score", 
-                    finalScore: Number(finalScore) || 0,
-                    details: details || {}
-                })
-            });
-
-            const textResult = await response.text();
-            if (textResult.startsWith("<!DOCTYPE") || textResult.startsWith("<html")) {
-                throw new Error("Google Apps Script mengembalikan HTML. Pastikan Deployment diatur ke 'Anyone'.");
-            }
-
-            const jsonResult = JSON.parse(textResult);
+            const jsonResult = await submitScoreToGoogleSheet({ finalScore, details });
             return res.status(200).json(jsonResult);
         } catch (err) {
             return res.status(500).json({ success: false, error: err.message });
