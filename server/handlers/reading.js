@@ -44,6 +44,10 @@ export default async function handler(req, res) {
     const seed = bodyData.forceRefresh ? `${todayKeyForSeed}_${Date.now()}` : todayKeyForSeed;
 
     const prompt = `You are an expert English reading comprehension test creator. Generate an interesting English reading article (3 rich paragraphs) and EXACTLY 5 CHALLENGING comprehension questions tailored to this theme: "${selectedTheme}" (Seed: ${seed}).
+CRITICAL LANGUAGE RULE:
+- Even if the theme name is in Bahasa Indonesia (e.g., Fiqih, Tauhid, Berita Indonesia, Politik, Asmara), ALWAYS write "paragraph1", "paragraph2", "paragraph3", "vocabularyMap" keys, "question", "options", and "answer" in 100% fluent, natural ENGLISH ONLY.
+- Write "vocabularyMap" values and "explanation" in clear Bahasa Indonesia.
+
 Requirements for the 5 questions inside "quizzes":
 1. Test: main idea, specific detail, logical inference, vocabulary-in-context, and author's tone/purpose.
 2. Make all 4 options (A, B, C, D) plausible and subtly grounded in the article so the reader must actually read carefully (avoid silly distractors).

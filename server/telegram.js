@@ -1356,13 +1356,13 @@ export async function sendMessage(chatId, text, replyMarkup = null) {
   return telegramApi('sendMessage', payload);
 }
 
-export async function sendAudioBuffer(chatId, buffer, filename = 'reply.wav', caption = '', replyMarkup = null) {
+export async function sendAudioBuffer(chatId, buffer, filename = 'reply.wav', caption = '', replyMarkup = null, title = 'Inggrisku AI Reply') {
   const token = getBotToken();
   if (!token) throw new Error('TELEGRAM_BOT_TOKEN belum disetel.');
 
   const form = new FormData();
   form.append('chat_id', String(chatId));
-  form.append('title', 'Inggrisku AI Reply');
+  form.append('title', String(title || 'Inggrisku AI Reply').slice(0, 64));
   form.append('performer', 'Inggrisku');
   if (caption) form.append('caption', String(caption).slice(0, 1000));
   if (replyMarkup) form.append('reply_markup', JSON.stringify(replyMarkup));
@@ -1442,6 +1442,45 @@ function speakingActiveKeyboard() {
       ]
     ]
   };
+}
+
+// Exact same 13 Reading topics as Web App (/scripts/pages/reading.js)
+export const READING_THEMES = [
+  { id: 'sosial', label: '👥 Sosial & Masyarakat' },
+  { id: 'bahasa', label: '🗣️ Bahasa & Linguistik' },
+  { id: 'fiqih', label: '📜 Fiqih & Ushul Fiqih' },
+  { id: 'tauhid', label: '🕌 Tauhid & Tasawuf' },
+  { id: 'politik', label: '🏛️ Politik & Tata Negara' },
+  { id: 'agama', label: '📖 Kajian Keagamaan' },
+  { id: 'kesehatan', label: '💪 Kesehatan & Kebugaran' },
+  { id: 'berita_indo', label: '📰 Berita Terbaru Indonesia' },
+  { id: 'berita_dunia', label: '🌍 Berita Mancanegara' },
+  { id: 'ekonomi', label: '📈 Ekonomi & Bisnis' },
+  { id: 'budaya', label: '🎭 Budaya & Seni' },
+  { id: 'asmara', label: '❤️ Cinta & Asmara' },
+  { id: 'sains', label: '🚀 Sains & Teknologi' }
+];
+
+export function readingThemeKeyboard(currentThemeTitle = '') {
+  const rows = [];
+  if (currentThemeTitle) {
+    rows.push([
+      {
+        text: `▶️ Lanjut Hari Ini: ${currentThemeTitle}`.slice(0, 62),
+        callback_data: 'rd:current'
+      }
+    ]);
+  }
+  for (let i = 0; i < READING_THEMES.length; i += 2) {
+    const row = [
+      { text: READING_THEMES[i].label, callback_data: `rd:${READING_THEMES[i].id}` }
+    ];
+    if (READING_THEMES[i + 1]) {
+      row.push({ text: READING_THEMES[i + 1].label, callback_data: `rd:${READING_THEMES[i + 1].id}` });
+    }
+    rows.push(row);
+  }
+  return { inline_keyboard: rows };
 }
 
 async function getWebhookInfoCached(force = false) {
@@ -1541,7 +1580,7 @@ const WEB_LESSON_HANDLERS = {
   listening: listeningHandler
 };
 
-async function invokeWebLessonHandler(skill, todayKey) {
+async function invokeWebLessonHandler(skill, todayKey, extraBody = {}) {
   const fn = WEB_LESSON_HANDLERS[skill];
   if (!fn) throw new Error(`Handler materi tidak ditemukan: ${skill}`);
   let statusCode = 200;
@@ -1550,7 +1589,7 @@ async function invokeWebLessonHandler(skill, todayKey) {
     method: 'POST',
     headers: {},
     query: {},
-    body: { date: todayKey }
+    body: { date: todayKey, ...extraBody }
   };
   const mockRes = {
     statusCode: 200,
@@ -1638,10 +1677,33 @@ async function generateVocabPack(chatId = '') {
   return { words, quizzes };
 }
 
-async function generateReadingPack(chatId = '') {
+async function generateReadingPack(chatId = '', themeId = '') {
   const todayKey = getJakartaDateKey();
-  const webData = await getSharedWebLesson('reading', todayKey, chatId);
-  const title = String(webData.theme || webData.title || 'Daily Reading');
+  const chosenTheme = themeId && themeId !== 'current'
+    ? READING_THEMES.find((t) => t.id === themeId)
+    : null;
+
+  let webData = null;
+  if (chosenTheme) {
+    const existing = getCachedDailyLesson('reading', todayKey);
+    const sameTheme = existing && hasEnoughQuizzes('reading', existing) &&
+      String(existing.theme || '').trim().toLowerCase() === chosenTheme.label.trim().toLowerCase();
+    if (sameTheme) {
+      webData = existing;
+    } else {
+      const fresh = await invokeWebLessonHandler('reading', todayKey, {
+        theme: chosenTheme.label,
+        forceRefresh: true
+      });
+      webData = { ...fresh, theme: fresh.theme || chosenTheme.label, date: todayKey };
+      setCachedDailyLesson('reading', webData, todayKey);
+      await syncDailyLessonBundleToCloud(chatId || getDefaultChatId(), todayKey);
+    }
+  } else {
+    webData = await getSharedWebLesson('reading', todayKey, chatId);
+  }
+
+  const title = String(webData.theme || webData.title || chosenTheme?.label || 'Daily Reading');
   const passageParts = [webData.paragraph1, webData.paragraph2, webData.paragraph3]
     .filter(Boolean)
     .map((p) => String(p).trim());
@@ -1738,6 +1800,11 @@ async function sendQuizQuestion(chatId, skill) {
       callback_data: buildStatelessQuizCallback(skill, session.index, idx, session.correct, tsMin)
     }
   ]);
+  if (skill === 'listening' && q.transcript) {
+    rows.push([
+      { text: '📝 Lihat Teks Transkrip Audio', callback_data: `lt:${session.index}` }
+    ]);
+  }
   if (session.index > 0) {
     rows.push([
       {
@@ -1747,9 +1814,39 @@ async function sendQuizQuestion(chatId, skill) {
     ]);
   }
   const keyboard = { inline_keyboard: rows };
+  const scoreHint = session.index > 0 ? ` • Benar: ${session.correct}/${session.index}` : '';
+
+  // For Listening: send real spoken English audio (playable even with screen off!) and keep transcript hidden until answered
+  if (skill === 'listening' && q.transcript) {
+    const voice = session.index % 2 === 0 ? 'Kore' : 'Charon';
+    const audioCaption = `🎧 Soal ${session.index + 1}/${session.quizzes.length}${scoreHint}\nDengarkan audio di atas, lalu pilih jawaban:\n\n❓ ${q.question}`.slice(0, 1000);
+    try {
+      const { buffer } = await synthesizeSpeechWithGemini({
+        text: q.transcript,
+        voice,
+        timeoutMs: 14000
+      });
+      await sendAudioBuffer(
+        chatId,
+        buffer,
+        `listening-${session.index + 1}.wav`,
+        audioCaption,
+        keyboard,
+        `Listening Soal ${session.index + 1}/${session.quizzes.length}`
+      );
+      return;
+    } catch (err) {
+      console.warn('[Telegram Listening TTS fallback to text]:', err?.message || err);
+      await sendMessage(
+        chatId,
+        `⚠️ Audio sementara belum tersedia, berikut teks dialognya:\n"${q.transcript}"\n\n❓ Soal ${session.index + 1}/${session.quizzes.length}${scoreHint}:\n${q.question}`,
+        keyboard
+      );
+      return;
+    }
+  }
 
   const dialoguePrefix = q.transcript ? `🎧 Dialogue:\n"${q.transcript}"\n\n` : '';
-  const scoreHint = session.index > 0 ? ` • Benar: ${session.correct}/${session.index}` : '';
   await sendMessage(
     chatId,
     `${dialoguePrefix}❓ Soal ${session.index + 1}/${session.quizzes.length}${scoreHint}:\n${q.question}`,
@@ -2055,7 +2152,21 @@ export async function dispatchTelegramAction(chatId, linkCode, action, payload =
   }
 
   if (action === 'reading') {
-    const pack = await generateReadingPack(targetChatId);
+    const requestedThemeId = String(payload.themeId || '').trim();
+    if (!requestedThemeId) {
+      const existing = getCachedDailyLesson('reading', todayDateKey);
+      const currentThemeTitle = existing && hasEnoughQuizzes('reading', existing)
+        ? String(existing.theme || '')
+        : '';
+      await sendMessage(
+        targetChatId,
+        '📖 Pilih Topik Reading (Sama Persis dengan Web App):\n\nPilih tema artikel yang ingin Anda baca hari ini. Artikel & 5 soal pemahaman akan dibuat dalam Bahasa Inggris sesuai topik pilihan Anda!',
+        readingThemeKeyboard(currentThemeTitle)
+      );
+      return { sent: true };
+    }
+
+    const pack = await generateReadingPack(targetChatId, requestedThemeId);
     const vocabLines = pack.vocabularyMap
       ? Object.entries(pack.vocabularyMap)
           .slice(0, 6)
@@ -2063,7 +2174,10 @@ export async function dispatchTelegramAction(chatId, linkCode, action, payload =
           .join('\n')
       : '';
     const vocabBlock = vocabLines ? `\n\n📌 Kosakata Kunci:\n${vocabLines}` : '';
-    await sendMessage(targetChatId, `📖 Reading: ${pack.title} (Sama Persis dengan Web)\n\n${pack.passage}${vocabBlock}\n\nJawab ${pack.quizzes.length} pertanyaan pemahaman berikut untuk menandai tugas Reading selesai di Web! ✅`);
+    await sendMessage(
+      targetChatId,
+      `📖 Reading: ${pack.title}\n\n${pack.passage}${vocabBlock}\n\nJawab ${pack.quizzes.length} pertanyaan pemahaman berikut! (Ketik /reading kapan saja untuk ganti topik)`
+    );
     if (pack.quizzes.length > 0) {
       const startedAt = Date.now();
       const tsMin = getQuizTimestampMinute(startedAt);
@@ -2111,7 +2225,10 @@ export async function dispatchTelegramAction(chatId, linkCode, action, payload =
 
   if (action === 'listening') {
     const pack = await generateListeningPack(targetChatId);
-    await sendMessage(targetChatId, `🎧 Listening Hari Ini: ${pack.theme} (Sama Persis dengan Web)\n\nAda ${pack.quizzes.length} soal dialog Bahasa Inggris. Setiap dialog tampil tepat di atas soal agar persis seperti di Web! ✅`);
+    await sendMessage(
+      targetChatId,
+      `🎧 Listening Hari Ini: ${pack.theme} (Sama Persis dengan Web)\n\nAda ${pack.quizzes.length} soal audio suara Bahasa Inggris asli (bisa diputar walau layar HP mati!). Teks transkrip disembunyikan agar telinga benar-benar terlatih — dan otomatis muncul setelah Anda menjawab! ✅`
+    );
     if (pack.quizzes.length > 0) {
       const startedAt = Date.now();
       const tsMin = getQuizTimestampMinute(startedAt);
@@ -2470,11 +2587,14 @@ async function handleQuizAnswer(chatId, callbackQueryId, skill, qIndex, choiceId
   if (isRight) session.correct++;
 
   const correctLabel = q.options?.[q.answerIndex] || '-';
+  const transcriptReveal = skill === 'listening' && q.transcript
+    ? `\n\n🎧 Transkrip:\n"${q.transcript}"`
+    : '';
   await sendMessage(
     chatId,
     isRight
-      ? `✅ Benar! ${q.explanation || ''}`
-      : `❌ Kurang tepat. Jawaban benar: ${correctLabel}\n${q.explanation || ''}`
+      ? `✅ Benar! ${q.explanation || ''}${transcriptReveal}`
+      : `❌ Kurang tepat. Jawaban benar: ${correctLabel}\n${q.explanation || ''}${transcriptReveal}`
   );
 
   session.index++;
@@ -2677,6 +2797,30 @@ export async function processTelegramWebhookUpdate(update) {
 
     if (data.startsWith('qstop:')) {
       await finishActiveQuizEarly(chatId, data.slice(6));
+      return;
+    }
+
+    if (data.startsWith('rd:')) {
+      const themeId = data.slice(3).trim();
+      await dispatchTelegramAction(chatId, linkedCode, 'reading', { themeId });
+      return;
+    }
+
+    if (data.startsWith('lt:')) {
+      const qIdx = Number(data.slice(3));
+      const { dateKey: todayKey } = getJakartaNow();
+      await loadCloudState(chatId, todayKey);
+      let sess = activeQuizByChatId.get(chatId);
+      let quizItem = sess?.skill === 'listening' ? sess.quizzes?.[qIdx] : null;
+      if (!quizItem) {
+        const pack = await generateListeningPack(chatId);
+        quizItem = pack?.quizzes?.[qIdx] || null;
+      }
+      if (quizItem?.transcript) {
+        await sendMessage(chatId, `📝 Transkrip Soal ${qIdx + 1}:\n"${quizItem.transcript}"`);
+      } else {
+        await sendMessage(chatId, 'Transkrip soal belum tersedia.');
+      }
       return;
     }
 
