@@ -21,15 +21,21 @@ export default async function handler(req, res) {
     const { exclude = [] } = req.body || {};
 
     const prompt = `You are an expert English Pedagogy AI coaching an Indonesian university lecturer (dosen).
-Generate a high-frequency vocabulary batch containing EXACTLY 5 practical English words (CEFR B1–B2+) that lecturers frequently encounter in SPEAKING (teaching, advising students, seminars, campus discussions, conferences) and READING (academic journals, books, essays, reports), plus EXACTLY 12 varied quiz questions based on those 5 words.
+Generate a high-frequency vocabulary batch containing EXACTLY 5 practical English words (CEFR B1–B2+) that lecturers frequently encounter in SPEAKING (teaching, advising students, seminars, campus discussions, conferences) and READING (academic journals, books, essays, reports), plus EXACTLY 20 VERY TRICKY, brain-teasing quiz questions based ONLY on those 5 words.
 
 CRITICAL RULES:
 1. Avoid repeating past words. DO NOT generate: ${JSON.stringify(exclude)}.
 2. Pick truly versatile, high-utility words (e.g., articulate, elaborate, perspective, summarize, relevant, emphasize, demonstrate, clarify, contrast, consistent, evaluate, significant) — NOT obscure archaic words.
 3. Provide an Indonesian-friendly phonetic pronunciation guide and clear Bahasa Indonesia meaning.
 4. Example sentences MUST reflect realistic lecturer life (classroom, seminar, reading papers, student discussion).
-5. Quiz questions should test natural speaking/reading usage (fill-in-the-blank, synonym/definition, meaning). Keep quiz "explanation" in clear Bahasa Indonesia so the learner understands easily.
-6. Randomize and balance the correct answer evenly across positions A, B, C, and D (never put all correct answers in the same position).
+5. **EXACTLY 20 QUIZ QUESTIONS — SUPER TRICKY DISTRACTOR RULE (WAJIB!)**:
+   - Generate a diverse mix of: fill-in-the-blank (context sentence), definition matching (English definition -> target word), meaning matching (word -> Bahasa Indonesia meaning), reverse meaning (Bahasa Indonesia meaning -> target word), and subtle academic nuance/error-check questions.
+   - **ALL 4 OPTIONS (A, B, C, D) MUST BE DRAWN EXCLUSIVELY FROM THE 5 TARGET WORDS YOU GENERATED TODAY** (or exclusively from the 5 Bahasa Indonesia meanings / 5 short English definitions of those 5 target words)!
+   - **FORBIDDEN**: NEVER invent unrelated random words outside today's 5 words (NO "banana", "delay", "cancel", "ignore", "happy", "jadwal kuliah", etc.). Every wrong option must be another one of today's 5 words/meanings so the learner genuinely gets confused unless they truly master all 5 words!
+   - Make sentences realistic and subtly nuanced so guessing is hard (e.g. two target words might both seem to fit a classroom sentence until you check collocation/preposition/exact nuance!).
+   - Keep quiz "explanation" in clear Bahasa Indonesia explaining why the correct word fits AND why the closest distractor does NOT fit.
+6. "answer" must exactly match one string inside "options".
+7. Randomize and balance the correct answer evenly across positions A, B, C, and D (never put all correct answers in the same position).
 
 Output MUST be strictly valid JSON without markdown tags:
 {
@@ -45,9 +51,9 @@ Output MUST be strictly valid JSON without markdown tags:
     {
       "type": "fill-in-blank", 
       "question": "Complete the sentence: 'Could you _____ on that point so the students understand better?'",
-      "options": ["elaborate", "delay", "ignore", "cancel"],
+      "options": ["elaborate", "articulate", "summarize", "relevant"],
       "answer": "elaborate",
-      "explanation": "'Elaborate' berarti menjelaskan lebih rinci atau menguraikan gagasan lebih jauh."
+      "explanation": "'Elaborate' diikuti preposisi 'on' berarti menguraikan lebih rinci. 'Articulate' berarti menyampaikan dengan fasih tanpa 'on', sedangkan 'summarize' berarti meringkas bukan memperinci."
     }
   ]
 }`;
@@ -65,7 +71,7 @@ Output MUST be strictly valid JSON without markdown tags:
                     body: JSON.stringify({
                         contents: [{ parts: [{ text: prompt }] }],
                         generationConfig: { 
-                            temperature: 0.6,
+                            temperature: 0.55,
                             responseMimeType: "application/json" 
                         }
                     })
@@ -89,9 +95,9 @@ Output MUST be strictly valid JSON without markdown tags:
                 }
 
                 const parsed = JSON.parse(rawText);
-                if (parsed.words && parsed.quizzes) {
+                if (Array.isArray(parsed.words) && parsed.words.length >= 5 && Array.isArray(parsed.quizzes) && parsed.quizzes.length >= 15) {
                     const todayKey = getJakartaDateKey();
-                    parsed.quizzes = balanceQuizItems(parsed.quizzes, `${todayKey}:vocab`);
+                    parsed.quizzes = balanceQuizItems(parsed.quizzes.slice(0, 25), `${todayKey}:vocab`);
                     return res.status(200).json(parsed);
                 }
 
@@ -101,7 +107,7 @@ Output MUST be strictly valid JSON without markdown tags:
         }
     }
 
-    // Fallback Lokal (fokus kosakata Speaking & Reading untuk dosen)
+    // Fallback Lokal (20 soal menjebak — semua opsi A/B/C/D murni dari 5 kosakata target!)
     return res.status(200).json({
         words: [
             { word: "Elaborate", pronunciation: "i-la-be-ret", meaning: "Menjelaskan lebih rinci", example: "Could you elaborate on that argument during the seminar?" },
@@ -111,11 +117,26 @@ Output MUST be strictly valid JSON without markdown tags:
             { word: "Relevant", pronunciation: "re-le-ven", meaning: "Relevan / berkaitan langsung", example: "Please include relevant references from recent studies." }
         ],
         quizzes: balanceQuizItems([
-            { type: "fill-in-blank", question: "Could you _____ on your main argument so the class understands?", options: ["elaborate", "relevant", "perspective", "summarize"], answer: "elaborate", explanation: "'Elaborate' berarti menjelaskan lebih rinci." },
-            { type: "definition", question: "Which word means 'to express ideas clearly and fluently'?", options: ["articulate", "summarize", "relevant", "perspective"], answer: "articulate", explanation: "'Articulate' berarti mampu menyampaikan gagasan dengan jelas dan fasih." },
-            { type: "meaning", question: "What is the best meaning of 'Perspective'?", options: ["Sudut pandang", "Rangkuman singkat", "Jadwal kuliah", "Kesalahan teknis"], answer: "Sudut pandang", explanation: "'Perspective' berarti sudut pandang atau cara melihat suatu isu." },
-            { type: "fill-in-blank", question: "At the end of the lecture, she tried to _____ the key points.", options: ["summarize", "elaborate", "articulate", "relevant"], answer: "summarize", explanation: "'Summarize' berarti merangkum poin-poin utama." },
-            { type: "fill-in-blank", question: "Students should cite _____ sources when writing their papers.", options: ["relevant", "summarize", "elaborate", "perspective"], answer: "relevant", explanation: "'Relevant' berarti relevan atau berkaitan langsung dengan topik." }
+            { type: "fill-in-blank", question: "Could you _____ on your main argument so the class understands?", options: ["elaborate", "articulate", "summarize", "relevant"], answer: "elaborate", explanation: "'Elaborate' tepat karena berpasangan dengan 'on' (menguraikan lebih rinci). 'Articulate' tidak memakai 'on'." },
+            { type: "definition", question: "Which word means 'to express complex ideas clearly and fluently'?", options: ["articulate", "elaborate", "summarize", "perspective"], answer: "articulate", explanation: "'Articulate' fokus pada kefasihan & kejelasan menyampaikan ide. 'Elaborate' lebih ke menambah detail." },
+            { type: "meaning", question: "What is the exact Bahasa Indonesia meaning of 'Perspective'?", options: ["Sudut pandang", "Menjelaskan lebih rinci", "Merangkum inti", "Relevan / berkaitan langsung"], answer: "Sudut pandang", explanation: "'Perspective' berarti sudut pandang. Hati-hati jangan tertukar dengan makna kata lain hari ini." },
+            { type: "fill-in-blank", question: "At the end of the lecture, she tried to _____ the key points.", options: ["summarize", "elaborate", "articulate", "perspective"], answer: "summarize", explanation: "'Summarize' berarti merangkum inti di akhir kuliah, kebalikan dari 'elaborate' (memperluas detail)." },
+            { type: "fill-in-blank", question: "Students should cite _____ sources when writing their papers.", options: ["relevant", "perspective", "elaborate", "articulate"], answer: "relevant", explanation: "'Relevant' adalah kata sifat (adjective) yang menerangkan 'sources', sedangkan opsi lainnya kata benda/kerja." },
+            { type: "meaning", question: "Kata mana yang paling tepat untuk arti 'Menjelaskan lebih rinci'?", options: ["Elaborate", "Articulate", "Summarize", "Perspective"], answer: "Elaborate", explanation: "'Elaborate' = menguraikan lebih rinci; 'Articulate' = menyampaikan dengan jelas & fasih." },
+            { type: "fill-in-blank", question: "The reviewer praised the paper for offering a fresh _____ on urban education.", options: ["perspective", "summarize", "elaborate", "relevant"], answer: "perspective", explanation: "Setelah kata sifat 'fresh' dibutuhkan kata benda (noun), yaitu 'perspective'." },
+            { type: "fill-in-blank", question: "She can _____ difficult theories effortlessly in front of international audiences.", options: ["articulate", "elaborate", "summarize", "relevant"], answer: "articulate", explanation: "'Articulate' menekankan kemampuan mengungkapkan teori sulit secara fasih di depan audiens." },
+            { type: "meaning", question: "What is the exact meaning of 'Summarize'?", options: ["Merangkum inti", "Menjelaskan lebih rinci", "Menyampaikan dengan jelas & fasih", "Sudut pandang"], answer: "Merangkum inti", explanation: "'Summarize' = meringkas poin utama, bukan memperinci ('elaborate')." },
+            { type: "fill-in-blank", question: "In one minute, please _____ the entire chapter for your classmates.", options: ["summarize", "elaborate", "articulate", "perspective"], answer: "summarize", explanation: "Karena dibatasi 'in one minute', kata kerja yang tepat adalah 'summarize' (merangkum)." },
+            { type: "definition", question: "Which word means 'closely connected or appropriate to the current topic'?", options: ["relevant", "perspective", "elaborate", "summarize"], answer: "relevant", explanation: "'Relevant' berarti berkaitan langsung dengan topik yang sedang dibahas." },
+            { type: "fill-in-blank", question: "The dean asked me to _____ further on the budget proposal before voting.", options: ["elaborate", "summarize", "articulate", "relevant"], answer: "elaborate", explanation: "Frasa '_____ further on' selalu mengarah ke 'elaborate' (menjelaskan lebih jauh)." },
+            { type: "meaning", question: "Arti paling akurat untuk 'Articulate' (sebagai kata kerja) adalah...", options: ["Menyampaikan dengan jelas & fasih", "Menjelaskan lebih rinci", "Merangkum inti", "Relevan / berkaitan langsung"], answer: "Menyampaikan dengan jelas & fasih", explanation: "'Articulate' berarti mengungkapkan pikiran dengan artikulasi jelas & fasih." },
+            { type: "fill-in-blank", question: "From a historical _____, this policy has evolved significantly.", options: ["perspective", "relevant", "elaborate", "summarize"], answer: "perspective", explanation: "Kolokasi akademik yang tepat adalah 'from a historical perspective'." },
+            { type: "definition", question: "Which word means 'to give a brief statement of the main points'?", options: ["summarize", "elaborate", "articulate", "perspective"], answer: "summarize", explanation: "'Brief statement of the main points' adalah definisi langsung dari 'summarize'." },
+            { type: "fill-in-blank", question: "Please make sure your interview questions remain _____ to the research objective.", options: ["relevant", "perspective", "articulate", "elaborate"], answer: "relevant", explanation: "Setelah 'remain' diikuti adjective 'relevant to...' (relevan terhadap)." },
+            { type: "meaning", question: "Kata mana yang memiliki arti 'Relevan / berkaitan langsung'?", options: ["Relevant", "Perspective", "Articulate", "Elaborate"], answer: "Relevant", explanation: "'Relevant' berasal dari makna keterkaitan langsung dengan pokok bahasan." },
+            { type: "fill-in-blank", question: "He struggled to _____ his emotions during the farewell speech.", options: ["articulate", "summarize", "elaborate", "relevant"], answer: "articulate", explanation: "Mengungkapkan perasaan dengan kata-kata yang jelas menggunakan 'articulate'." },
+            { type: "definition", question: "Which word means 'to add more detail concerning what has already been said'?", options: ["elaborate", "summarize", "articulate", "perspective"], answer: "elaborate", explanation: "'Add more detail' adalah ciri khas kata 'elaborate', kebalikan dari 'summarize'." },
+            { type: "fill-in-blank", question: "Hearing a student's _____ often helps lecturers evaluate their own teaching.", options: ["perspective", "relevant", "summarize", "elaborate"], answer: "perspective", explanation: "Setelah possessive 'student's' dibutuhkan kata benda (noun), yaitu 'perspective'." }
         ], `${getJakartaDateKey()}:vocab`)
     });
 }

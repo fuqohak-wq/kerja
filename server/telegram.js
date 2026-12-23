@@ -6,6 +6,7 @@ import vocabHandler from './handlers/vocab.js';
 import readingHandler from './handlers/reading.js';
 import grammarHandler from './handlers/grammar.js';
 import listeningHandler from './handlers/listening.js';
+import writingHandler from './handlers/writing.js';
 import {
   generateTextWithGemini,
   extractJsonFromText,
@@ -217,6 +218,21 @@ function ensureTelegramStateLoaded() {
         if (dateMap.size > 0) eventsByChatId.set(String(cid), dateMap);
       }
     }
+    if (parsed.activeQuizzes && typeof parsed.activeQuizzes === 'object') {
+      for (const [cid, qSess] of Object.entries(parsed.activeQuizzes)) {
+        if (cid && qSess && Array.isArray(qSess.quizzes) && qSess.quizzes.length > 0) {
+          activeQuizByChatId.set(String(cid), qSess);
+        }
+      }
+    }
+
+    if (parsed.pendingWritings && typeof parsed.pendingWritings === 'object') {
+      for (const [cid, wSess] of Object.entries(parsed.pendingWritings)) {
+        if (cid && wSess && typeof wSess === 'object') {
+          pendingWritingByChatId.set(String(cid), wSess);
+        }
+      }
+    }
   } catch {
     // Ignore disk read errors in ephemeral environments
   }
@@ -263,9 +279,29 @@ function saveTelegramState() {
       if (Object.keys(byDate).length > 0) chatEventsObj[cid] = byDate;
     }
 
+    const activeQuizzesObj = {};
+    for (const [cid, qSess] of activeQuizByChatId.entries()) {
+      if (qSess && Array.isArray(qSess.quizzes) && qSess.quizzes.length > 0) {
+        activeQuizzesObj[cid] = qSess;
+      }
+    }
+
+    const pendingWritingsObj = {};
+    for (const [cid, wSess] of pendingWritingByChatId.entries()) {
+      if (wSess && typeof wSess === 'object') {
+        pendingWritingsObj[cid] = wSess;
+      }
+    }
+
     fs.writeFileSync(
       TG_STATE_FILE,
-      JSON.stringify({ links, codeByChatId: codeMapObj, eventsByChatId: chatEventsObj }),
+      JSON.stringify({
+        links,
+        codeByChatId: codeMapObj,
+        eventsByChatId: chatEventsObj,
+        activeQuizzes: activeQuizzesObj,
+        pendingWritings: pendingWritingsObj
+      }),
       'utf8'
     );
   } catch {
@@ -756,10 +792,24 @@ async function invokeWebLessonHandler(skill, todayKey) {
   throw new Error(captured?.error || `Gagal mengambil materi ${skill}`);
 }
 
+const MIN_QUIZ_COUNT = {
+  vocab: 15,
+  grammar: 15,
+  reading: 5
+};
+
+function hasEnoughQuizzes(skill, payload) {
+  const min = MIN_QUIZ_COUNT[skill] || 0;
+  if (!min) return true;
+  const list = Array.isArray(payload?.quizzes) ? payload.quizzes : [];
+  return list.length >= min;
+}
+
 async function getSharedWebLesson(skill, todayKey = getJakartaDateKey()) {
   const cached = getCachedDailyLesson(skill, todayKey);
   const badListening = skill === 'listening' && cached && hasIndonesianListeningLeak(cached);
-  if (cached && !badListening) return cached;
+  const tooFewQuizzes = cached && !hasEnoughQuizzes(skill, cached);
+  if (cached && !badListening && !tooFewQuizzes) return cached;
 
   const fresh = await invokeWebLessonHandler(skill, todayKey);
   const badFresh = skill === 'listening' && hasIndonesianListeningLeak(fresh);
@@ -799,7 +849,7 @@ async function generateVocabPack() {
   const quizzes = (Array.isArray(webData.quizzes) ? webData.quizzes : [])
     .map((q) => convertWebQuizItemToTelegram(q))
     .filter((q) => q && q.question && q.options.length >= 2)
-    .slice(0, 5);
+    .slice(0, 25);
   return { words, quizzes };
 }
 
@@ -826,7 +876,8 @@ async function generateReadingPack() {
       : [];
   const quizzes = rawQuizzes
     .map((q) => convertWebQuizItemToTelegram(q))
-    .filter((q) => q && q.question && q.options.length >= 2);
+    .filter((q) => q && q.question && q.options.length >= 2)
+    .slice(0, 5);
   return { title, passage, vocabularyMap, quizzes };
 }
 
@@ -845,7 +896,7 @@ async function generateGrammarPack() {
   const quizzes = (Array.isArray(webData.quizzes) ? webData.quizzes : [])
     .map((q) => convertWebQuizItemToTelegram(q))
     .filter((q) => q && q.question && q.options.length >= 2)
-    .slice(0, 5);
+    .slice(0, 25);
   return {
     topic: String(webData.topic || 'Daily Grammar'),
     explanation: String(webData.explanation || ''),
@@ -883,20 +934,209 @@ async function sendQuizQuestion(chatId, skill) {
   if (!q) return;
 
   const opts = (q.options || []).slice(0, 4);
-  const keyboard = {
-    inline_keyboard: opts.map((opt, idx) => [
-      {
-        text: `${String.fromCharCode(65 + idx)}. ${opt}`.slice(0, 60),
-        callback_data: `ans:${skill}:${session.index}:${idx}`
-      }
-    ])
-  };
+  const rows = opts.map((opt, idx) => [
+    {
+      text: `${String.fromCharCode(65 + idx)}. ${opt}`.slice(0, 62),
+      callback_data: `ans:${skill}:${session.index}:${idx}`
+    }
+  ]);
+  if (session.index > 0) {
+    rows.push([
+      { text: `🛑 Selesai & Simpan Nilai (${session.correct}/${session.index})`, callback_data: `qstop:${skill}` }
+    ]);
+  }
+  const keyboard = { inline_keyboard: rows };
 
   const dialoguePrefix = q.transcript ? `🎧 Dialogue:\n"${q.transcript}"\n\n` : '';
+  const scoreHint = session.index > 0 ? ` • Benar: ${session.correct}/${session.index}` : '';
   await sendMessage(
     chatId,
-    `${dialoguePrefix}❓ Soal ${session.index + 1}/${session.quizzes.length}:\n${q.question}`,
+    `${dialoguePrefix}❓ Soal ${session.index + 1}/${session.quizzes.length}${scoreHint}:\n${q.question}`,
     keyboard
+  );
+}
+
+async function invokeWritingHandler(body) {
+  let statusCode = 200;
+  let captured = null;
+  const mockReq = {
+    method: 'POST',
+    headers: {},
+    query: {},
+    body
+  };
+  const mockRes = {
+    statusCode: 200,
+    headersSent: false,
+    setHeader() { return this; },
+    status(code) { statusCode = code; this.statusCode = code; return this; },
+    json(data) { captured = data; this.headersSent = true; return this; },
+    end() { this.headersSent = true; return this; }
+  };
+  await writingHandler(mockReq, mockRes);
+  if (statusCode >= 200 && statusCode < 300 && captured && typeof captured === 'object' && !captured.error) {
+    return captured;
+  }
+  throw new Error(captured?.error || 'Gagal memproses latihan Writing.');
+}
+
+function writingMenuKeyboard() {
+  return {
+    inline_keyboard: [
+      [
+        { text: '🇮🇩 → 🇬🇧 Terjemah Indo ke Inggris', callback_data: 'wrt:id_to_en:medium' }
+      ],
+      [
+        { text: '🇬🇧 → 🇮🇩 Terjemah Inggris ke Indo', callback_data: 'wrt:en_to_id:medium' }
+      ],
+      [
+        { text: '🎯 Tantangan Misi Menulis', callback_data: 'wrt:challenge:medium' }
+      ],
+      [
+        { text: '🏆 Esai / Topik Harian', callback_data: 'wrt:essay:medium' }
+      ]
+    ]
+  };
+}
+
+function writingTranslationControlsKeyboard(direction, difficulty) {
+  const oppDir = direction === 'en_to_id' ? 'id_to_en' : 'en_to_id';
+  const oppLabel = direction === 'en_to_id' ? '🔄 Ubah ke 🇮🇩→🇬🇧' : '🔄 Ubah ke 🇬🇧→🇮🇩';
+  return {
+    inline_keyboard: [
+      [
+        { text: `${difficulty === 'easy' ? '● ' : ''}Dasar`, callback_data: `wrt:${direction}:easy` },
+        { text: `${difficulty === 'medium' ? '● ' : ''}Menengah`, callback_data: `wrt:${direction}:medium` },
+        { text: `${difficulty === 'hard' ? '● ' : ''}Akademik`, callback_data: `wrt:${direction}:hard` }
+      ],
+      [
+        { text: oppLabel, callback_data: `wrt:${oppDir}:${difficulty}` },
+        { text: '🔁 Kalimat Baru', callback_data: `wrt:${direction}:${difficulty}` }
+      ],
+      [
+        { text: '✍️ Menu Writing', callback_data: 'cmd:writing' }
+      ]
+    ]
+  };
+}
+
+async function startTelegramWritingMode(chatId, linkCode, mode, difficulty = 'medium') {
+  const key = String(chatId);
+  const diff = ['easy', 'medium', 'hard'].includes(difficulty) ? difficulty : 'medium';
+  const { dateKey: todayDateKey } = getJakartaNow();
+
+  if (mode === 'id_to_en' || mode === 'en_to_id') {
+    const item = await invokeWritingHandler({
+      mode: 'generate_translation',
+      direction: mode,
+      difficulty: diff
+    });
+    pendingWritingByChatId.set(key, {
+      kind: 'translation',
+      linkCode,
+      direction: mode,
+      difficulty: diff,
+      topic: item.topic || 'Umum',
+      sourceText: item.sourceText,
+      sampleAnswer: item.sampleAnswer || '',
+      startedAt: Date.now()
+    });
+    saveTelegramState();
+
+    const dirTitle = mode === 'en_to_id'
+      ? '🇬🇧 → 🇮🇩 Terjemahkan ke Bahasa Indonesia'
+      : '🇮🇩 → 🇬🇧 Terjemahkan ke Bahasa Inggris';
+    const diffLabel = diff === 'easy' ? 'Dasar' : diff === 'hard' ? 'Akademik' : 'Menengah';
+    const vocabHint = Array.isArray(item.keyVocab) && item.keyVocab.length > 0
+      ? `\n\n🔑 Kosakata Bantu:\n${item.keyVocab.map((v) => `• ${v.word} = ${v.meaning}`).join('\n')}`
+      : '';
+    const ctxHint = item.contextHint ? `\n💡 Petunjuk: ${item.contextHint}` : '';
+
+    await sendMessage(
+      key,
+      `${dirTitle} (${diffLabel} • ${item.topic || 'Umum'})\n\n"${item.sourceText}"${ctxHint}${vocabHint}\n\nBalas pesan ini langsung dengan terjemahan Anda! AI akan menilai ketepatan makna, grammar & gaya alami seperti di Web.`,
+      writingTranslationControlsKeyboard(mode, diff)
+    );
+    return;
+  }
+
+  if (mode === 'challenge') {
+    const chal = await invokeWritingHandler({
+      mode: 'generate_challenge',
+      difficulty: diff
+    });
+    pendingWritingByChatId.set(key, {
+      kind: 'challenge',
+      linkCode,
+      difficulty: diff,
+      title: chal.title,
+      scenario: chal.scenario || '',
+      instruction: chal.instruction || '',
+      targetWords: Number(chal.targetWords || 35),
+      requiredKeywords: Array.isArray(chal.requiredKeywords) ? chal.requiredKeywords : [],
+      tone: chal.tone || '',
+      startedAt: Date.now()
+    });
+    saveTelegramState();
+
+    const kwLine = (chal.requiredKeywords || []).length > 0
+      ? `\n🏷️ Kata kunci wajib: ${chal.requiredKeywords.join(', ')}`
+      : '';
+    const starterLine = chal.exampleStarter ? `\n✨ Contoh pembuka: "${chal.exampleStarter}"` : '';
+
+    await sendMessage(
+      key,
+      `🎯 Tantangan Misi Menulis: ${chal.title}\n\n📌 Situasi: ${chal.scenario}\n✍️ Tugas: ${chal.instruction}\n📏 Target: ~${chal.targetWords || 35} kata${kwLine}\n🎭 Nada: ${chal.tone || 'Natural'}${starterLine}\n\nBalas pesan ini dengan tulisan Bahasa Inggris Anda!`,
+      {
+        inline_keyboard: [
+          [
+            { text: `${diff === 'easy' ? '● ' : ''}Santai`, callback_data: 'wrt:challenge:easy' },
+            { text: `${diff === 'medium' ? '● ' : ''}Menengah`, callback_data: 'wrt:challenge:medium' },
+            { text: `${diff === 'hard' ? '● ' : ''}Menantang`, callback_data: 'wrt:challenge:hard' }
+          ],
+          [
+            { text: '🎲 Tantangan Baru', callback_data: `wrt:challenge:${diff}` },
+            { text: '✍️ Menu Writing', callback_data: 'cmd:writing' }
+          ]
+        ]
+      }
+    );
+    return;
+  }
+
+  // Default: essay / daily topic matching Web's Writing Academy
+  const prompts = [
+    { title: 'Morning Warm-up', prompt: 'Describe your typical morning routine before starting your main activities of the day.', minWords: 25, keywords: ['usually', 'morning'] },
+    { title: 'Memorable Teaching Moment', prompt: 'Tell a short story about a memorable moment with your students that made you feel proud or inspired.', minWords: 35, keywords: ['students', 'inspired'] },
+    { title: 'Technology in Class', prompt: 'Do digital tools and AI make university students better learners, or do they reduce deep thinking? Share your view.', minWords: 45, keywords: ['however', 'learning'] },
+    { title: 'Tough Student Question', prompt: 'Explain how you respond when a student respectfully challenges your opinion during a classroom discussion.', minWords: 45, keywords: ['perspective', 'evidence'] },
+    { title: 'Why Reading Still Matters', prompt: 'Write a persuasive paragraph encouraging young people to read full books instead of relying only on short videos.', minWords: 50, keywords: ['therefore', 'critical'] }
+  ];
+  const seedNum = todayDateKey.split('-').reduce((acc, part) => acc * 31 + Number(part || 0), 0);
+  const picked = prompts[Math.abs(seedNum) % prompts.length];
+
+  pendingWritingByChatId.set(key, {
+    kind: 'essay',
+    linkCode,
+    title: picked.title,
+    topic: picked.prompt,
+    minWords: picked.minWords,
+    requiredKeywords: picked.keywords,
+    startedAt: Date.now()
+  });
+  saveTelegramState();
+
+  await sendMessage(
+    key,
+    `🏆 Esai Harian: ${picked.title}\n\n"${picked.prompt}"\n\n📏 Target: ~${picked.minWords} kata\n🏷️ Kata kunci disarankan: ${picked.keywords.join(', ')}\n\nBalas pesan ini langsung dengan paragraf Bahasa Inggris Anda (minimal 5 kata). AI akan mengoreksi grammar, kosakata, & versi native! ✅`,
+    {
+      inline_keyboard: [
+        [
+          { text: '🇮🇩→🇬🇧 Coba Terjemahan', callback_data: 'wrt:id_to_en:medium' },
+          { text: '✍️ Menu Writing', callback_data: 'cmd:writing' }
+        ]
+      ]
+    }
   );
 }
 
@@ -984,7 +1224,7 @@ export async function dispatchTelegramAction(chatId, linkCode, action, payload =
       const pron = w.pronunciation ? ` /${w.pronunciation}/` : '';
       return `${i + 1}. ${w.word}${pron} — ${w.meaning}\n   Contoh: "${w.example}"`;
     }).join('\n');
-    await sendMessage(targetChatId, `📚 Daily Vocab Hari Ini (Sama Persis dengan Web)\n\n${wordLines}\n\nSekarang jawab ${pack.quizzes.length} kuis di bawah agar tugas Vocab di Web otomatis terpenuhi! ✅`);
+    await sendMessage(targetChatId, `📚 Daily Vocab Hari Ini (Sama Persis dengan Web)\n\n${wordLines}\n\nSekarang jawab ${pack.quizzes.length} soal menjebak di bawah (semua opsi A–D murni dari 5 kosakata hari ini)! ✅`);
     if (pack.quizzes.length > 0) {
       activeQuizByChatId.set(targetChatId, {
         skill: 'vocab',
@@ -994,6 +1234,7 @@ export async function dispatchTelegramAction(chatId, linkCode, action, payload =
         correct: 0,
         startedAt: Date.now()
       });
+      saveTelegramState();
       await sendQuizQuestion(targetChatId, 'vocab');
     }
     return { sent: true };
@@ -1008,7 +1249,7 @@ export async function dispatchTelegramAction(chatId, linkCode, action, payload =
           .join('\n')
       : '';
     const vocabBlock = vocabLines ? `\n\n📌 Kosakata Kunci:\n${vocabLines}` : '';
-    await sendMessage(targetChatId, `📖 Reading: ${pack.title} (Sama Persis dengan Web)\n\n${pack.passage}${vocabBlock}\n\nJawab pertanyaan berikut untuk menandai tugas Reading selesai di Web! ✅`);
+    await sendMessage(targetChatId, `📖 Reading: ${pack.title} (Sama Persis dengan Web)\n\n${pack.passage}${vocabBlock}\n\nJawab ${pack.quizzes.length} pertanyaan pemahaman berikut untuk menandai tugas Reading selesai di Web! ✅`);
     if (pack.quizzes.length > 0) {
       activeQuizByChatId.set(targetChatId, {
         skill: 'reading',
@@ -1018,6 +1259,7 @@ export async function dispatchTelegramAction(chatId, linkCode, action, payload =
         correct: 0,
         startedAt: Date.now()
       });
+      saveTelegramState();
       await sendQuizQuestion(targetChatId, 'reading');
     }
     return { sent: true };
@@ -1027,7 +1269,7 @@ export async function dispatchTelegramAction(chatId, linkCode, action, payload =
     const pack = await generateGrammarPack();
     const examples = (pack.examples || []).map((e) => `• ${e}`).join('\n');
     const noteBlock = pack.usageNotes ? `\n\n💡 Catatan: ${pack.usageNotes}` : '';
-    await sendMessage(targetChatId, `⚙️ Grammar Hari Ini: ${pack.topic} (Sama Persis dengan Web)\n\n${pack.explanation}\n\nRumus: ${pack.formula}\n${examples}${noteBlock}\n\nJawab ${pack.quizzes.length} kuis di bawah agar tugas Grammar di Web terpenuhi! ✅`);
+    await sendMessage(targetChatId, `⚙️ Grammar Hari Ini: ${pack.topic} (Sama Persis dengan Web)\n\n${pack.explanation}\n\nRumus: ${pack.formula}\n${examples}${noteBlock}\n\nJawab ${pack.quizzes.length} soal latihan di bawah agar benar-benar menguasai topik hari ini! ✅`);
     if (pack.quizzes.length > 0) {
       activeQuizByChatId.set(targetChatId, {
         skill: 'grammar',
@@ -1037,6 +1279,7 @@ export async function dispatchTelegramAction(chatId, linkCode, action, payload =
         correct: 0,
         startedAt: Date.now()
       });
+      saveTelegramState();
       await sendQuizQuestion(targetChatId, 'grammar');
     }
     return { sent: true };
@@ -1054,27 +1297,22 @@ export async function dispatchTelegramAction(chatId, linkCode, action, payload =
         correct: 0,
         startedAt: Date.now()
       });
+      saveTelegramState();
       await sendQuizQuestion(targetChatId, 'listening');
     }
     return { sent: true };
   }
 
   if (action === 'writing') {
-    const prompts = [
-      'Write 3-5 sentences about your favorite part of the day.',
-      'Why do you want to speak English fluently? Write 3-5 sentences.',
-      'Describe a place you want to visit this year in English.'
-    ];
-    const seedNum = todayDateKey.split('-').reduce((acc, part) => acc * 31 + Number(part || 0), 0);
-    const topic = prompts[Math.abs(seedNum) % prompts.length];
-    pendingWritingByChatId.set(targetChatId, {
-      linkCode: record.linkCode,
-      topic,
-      startedAt: Date.now()
-    });
+    const requestedMode = String(payload.writingMode || '').trim();
+    if (requestedMode) {
+      await startTelegramWritingMode(targetChatId, record.linkCode, requestedMode, payload.difficulty || 'medium');
+      return { sent: true };
+    }
     await sendMessage(
       targetChatId,
-      `✍️ Latihan Writing Hari Ini\n\nTopik: "${topic}"\n\nBalas pesan ini langsung dengan paragraf Bahasa Inggris Anda (minimal 5 kata). AI akan mengoreksi & otomatis menyelesaikan tugas Writing di Web! ✅`
+      '✍️ Pilih Mode Writing (Sama Persis dengan Web):\n\n• 🇮🇩 → 🇬🇧 Terjemahkan kalimat Indonesia ke Bahasa Inggris\n• 🇬🇧 → 🇮🇩 Terjemahkan kalimat Inggris ke Bahasa Indonesia\n• 🎯 Tantangan Misi Menulis dengan kata kunci wajib\n• 🏆 Esai / Topik Harian dengan koreksi AI lengkap',
+      writingMenuKeyboard()
     );
     return { sent: true };
   }
@@ -1271,7 +1509,36 @@ async function finishTelegramSpeaking(chatId, linkCode) {
   );
 }
 
+async function finishActiveQuizEarly(chatId, skill) {
+  ensureTelegramStateLoaded();
+  const key = String(chatId);
+  const session = activeQuizByChatId.get(key);
+  if (!session || (skill && session.skill !== skill)) {
+    await sendMessage(chatId, 'Tidak ada kuis aktif saat ini. Ketik /menu untuk mulai latihan.', mainMenuKeyboard());
+    return;
+  }
+  const answered = Math.max(1, session.index);
+  const score = Math.round((session.correct / answered) * 100);
+  const elapsedSec = Math.max(120, Math.min(1800, Math.round((Date.now() - session.startedAt) / 1000)));
+  recordTelegramEvent(session.linkCode, {
+    skill: session.skill,
+    seconds: elapsedSec,
+    score,
+    completed: true,
+    note: `Kuis ${session.skill} disimpan (${session.correct}/${answered} terjawab dari ${session.quizzes.length})`
+  });
+  activeQuizByChatId.delete(key);
+  saveTelegramState();
+
+  await sendMessage(
+    chatId,
+    `✅ Kuis ${session.skill.toUpperCase()} Disimpan!\n⭐ Skor sementara: ${score}/100 (Benar ${session.correct}/${answered} soal terjawab)\nProgres otomatis tersinkron ke Web App!`,
+    mainMenuKeyboard()
+  );
+}
+
 async function handleQuizAnswer(chatId, callbackQueryId, skill, qIndex, choiceIdx) {
+  ensureTelegramStateLoaded();
   const key = String(chatId);
   const session = activeQuizByChatId.get(key);
   try {
@@ -1297,10 +1564,11 @@ async function handleQuizAnswer(chatId, callbackQueryId, skill, qIndex, choiceId
 
   session.index++;
   if (session.index < session.quizzes.length) {
+    saveTelegramState();
     await sendQuizQuestion(chatId, skill);
   } else {
     const score = Math.round((session.correct / session.quizzes.length) * 100);
-    const elapsedSec = Math.max(120, Math.min(900, Math.round((Date.now() - session.startedAt) / 1000)));
+    const elapsedSec = Math.max(120, Math.min(1800, Math.round((Date.now() - session.startedAt) / 1000)));
     recordTelegramEvent(session.linkCode, {
       skill,
       seconds: elapsedSec,
@@ -1309,6 +1577,7 @@ async function handleQuizAnswer(chatId, callbackQueryId, skill, qIndex, choiceId
       note: `Kuis ${skill} selesai di Telegram (${session.correct}/${session.quizzes.length})`
     });
     activeQuizByChatId.delete(key);
+    saveTelegramState();
 
     await sendMessage(
       chatId,
@@ -1319,62 +1588,120 @@ async function handleQuizAnswer(chatId, callbackQueryId, skill, qIndex, choiceId
 }
 
 async function handleWritingReply(chatId, text) {
+  ensureTelegramStateLoaded();
   const key = String(chatId);
   const pending = pendingWritingByChatId.get(key);
   if (!pending) return false;
-  if (text.trim().split(/\s+/).length < 5) {
+  const wordCount = text.trim().split(/\s+/).filter(Boolean).length;
+
+  if (pending.kind === 'translation') {
+    if (wordCount < 2) {
+      await sendMessage(chatId, 'Terjemahan terlalu pendek. Tulis minimal 2 kata ya!');
+      return true;
+    }
+    pendingWritingByChatId.delete(key);
+    saveTelegramState();
+
+    let evalResult = {
+      score: 78,
+      accuracyFeedback: 'Makna utama cukup tertangkap.',
+      grammarCorrection: 'Perhatikan ketepatan tenses dan pilihan kata.',
+      naturalnessFeedback: 'Usahakan menerjemahkan makna secara utuh.',
+      improvedVersion: pending.sampleAnswer || text.trim(),
+      alternativePhrasing: '',
+      keyTip: 'Bandingkan jawaban Anda dengan terjemahan ideal di atas.'
+    };
+
+    try {
+      evalResult = await invokeWritingHandler({
+        mode: 'evaluate_translation',
+        direction: pending.direction,
+        sourceText: pending.sourceText,
+        userTranslation: text.trim(),
+        sampleAnswer: pending.sampleAnswer || ''
+      });
+    } catch (err) {
+      console.warn('[Telegram Translation Eval Fallback]:', err?.message || err);
+    }
+
+    const score = Math.min(100, Math.max(0, Math.round(Number(evalResult.score) || 0)));
+    const elapsedSec = Math.max(120, Math.min(900, Math.round((Date.now() - pending.startedAt) / 1000)));
+    recordTelegramEvent(pending.linkCode, {
+      skill: 'writing',
+      seconds: elapsedSec,
+      score,
+      completed: true,
+      note: `Terjemahan ${pending.direction === 'en_to_id' ? 'EN→ID' : 'ID→EN'} di Telegram (Skor ${score})`
+    });
+
+    const altLine = evalResult.alternativePhrasing ? `\nAlternatif lain: "${evalResult.alternativePhrasing}"` : '';
+    const tipLine = evalResult.keyTip ? `\n\n📌 Tips: ${evalResult.keyTip}` : '';
+
+    await sendMessage(
+      chatId,
+      `🌐 Hasil Terjemahan (${pending.direction === 'en_to_id' ? '🇬🇧→🇮🇩' : '🇮🇩→🇬🇧'})\n⭐ Skor: ${score}/100\n\n✨ Terjemahan Ideal:\n"${evalResult.improvedVersion}"${altLine}\n\n🎯 Makna: ${evalResult.accuracyFeedback}\n🔍 Grammar & Kata: ${evalResult.grammarCorrection}\n💡 Gaya Alami: ${evalResult.naturalnessFeedback}${tipLine}\n\n✅ Progres otomatis tersinkron ke Web App!`,
+      writingTranslationControlsKeyboard(pending.direction, pending.difficulty || 'medium')
+    );
+    return true;
+  }
+
+  if (wordCount < 5) {
     await sendMessage(chatId, 'Tulisan terlalu pendek. Mohon tulis minimal 5 kata dalam Bahasa Inggris.');
     return true;
   }
 
   pendingWritingByChatId.delete(key);
+  saveTelegramState();
+
   let evalResult = {
-    score: 82,
+    score: 80,
     grammarCorrection: 'Kalimat sudah mudah dipahami. Perhatikan penggunaan tenses secara konsisten.',
-    improvedVersion: text.trim()
+    vocabCorrection: '',
+    naturalExpression: '',
+    challengeFeedback: '',
+    improvedVersion: text.trim(),
+    indonesianTranslation: '',
+    keywordHits: []
   };
 
   try {
-    const raw = await generateTextWithGemini({
-      systemInstruction: 'Evaluate this Indonesian learner English writing briefly. Reply strictly in JSON.',
-      input: `Topic: "${pending.topic}"\nWriting: "${text.trim()}"\nReturn score (0-100), grammarCorrection (Indonesian, max 200 chars), improvedVersion (polished English).`,
-      expectJson: true,
-      jsonSchema: {
-        type: 'object',
-        properties: {
-          score: { type: 'number' },
-          grammarCorrection: { type: 'string' },
-          improvedVersion: { type: 'string' }
-        },
-        required: ['score', 'grammarCorrection', 'improvedVersion']
-      },
-      timeoutMs: 12000
+    evalResult = await invokeWritingHandler({
+      mode: 'evaluate_essay',
+      text: text.trim(),
+      prompt: pending.kind === 'challenge'
+        ? `${pending.title}: ${pending.scenario} — ${pending.instruction}`
+        : pending.topic,
+      stageTitle: pending.title || 'Esai Harian',
+      challengeGoal: pending.instruction || '',
+      requiredKeywords: pending.requiredKeywords || [],
+      minWords: Number(pending.minWords || pending.targetWords || 0),
+      tone: pending.tone || ''
     });
-    const parsed = extractJsonFromText(raw);
-    if (parsed?.improvedVersion) {
-      evalResult = {
-        score: Math.min(100, Math.max(0, Math.round(Number(parsed.score) || 80))),
-        grammarCorrection: String(parsed.grammarCorrection || '').slice(0, 300),
-        improvedVersion: String(parsed.improvedVersion || text.trim()).slice(0, 600)
-      };
-    }
   } catch (err) {
     console.warn('[Telegram Writing Fallback]:', err?.message || err);
   }
 
+  const score = Math.min(100, Math.max(0, Math.round(Number(evalResult.score) || 0)));
   const elapsedSec = Math.max(180, Math.min(900, Math.round((Date.now() - pending.startedAt) / 1000)));
   recordTelegramEvent(pending.linkCode, {
     skill: 'writing',
     seconds: elapsedSec,
-    score: evalResult.score,
+    score,
     completed: true,
-    note: `Writing selesai & dikoreksi AI di Telegram (Skor ${evalResult.score})`
+    note: `${pending.kind === 'challenge' ? 'Tantangan Writing' : 'Esai Writing'} selesai di Telegram (Skor ${score})`
   });
+
+  const kwLine = Array.isArray(evalResult.keywordHits) && evalResult.keywordHits.length > 0
+    ? `\n🏷️ Kata kunci: ${evalResult.keywordHits.map((k) => `${k.hit ? '✅' : '❌'} ${k.keyword}`).join('  ')}`
+    : '';
+  const vocabLine = evalResult.vocabCorrection ? `\n📚 Kosakata: ${evalResult.vocabCorrection}` : '';
+  const natLine = evalResult.naturalExpression ? `\n💡 Alur Native: ${evalResult.naturalExpression}` : '';
+  const idLine = evalResult.indonesianTranslation ? `\n🇮🇩 Arti: "${evalResult.indonesianTranslation}"` : '';
 
   await sendMessage(
     chatId,
-    `✍️ Hasil Evaluasi Writing\n⭐ +${evalResult.score} Poin (Skor: ${evalResult.score}/100)\n\n💡 Koreksi: ${evalResult.grammarCorrection}\n✨ Versi Native: "${evalResult.improvedVersion}"\n\n💬 Bagus sekali sudah berlatih menulis hari ini! Progres otomatis tersinkron ke Web App ✅`,
-    mainMenuKeyboard()
+    `✍️ Hasil Evaluasi ${pending.kind === 'challenge' ? 'Tantangan Menulis' : 'Esai Writing'}\n⭐ Skor: ${score}/100${kwLine}\n\n🔍 Grammar: ${evalResult.grammarCorrection}${vocabLine}${natLine}\n\n✨ Versi Native:\n"${evalResult.improvedVersion}"${idLine}\n\n✅ Progres otomatis tersinkron ke Web App!`,
+    writingMenuKeyboard()
   );
   return true;
 }
@@ -1398,6 +1725,17 @@ export async function processTelegramWebhookUpdate(update) {
     try {
       await telegramApi('answerCallbackQuery', { callback_query_id: cq.id });
     } catch {}
+
+    if (data.startsWith('qstop:')) {
+      await finishActiveQuizEarly(chatId, data.slice(6));
+      return;
+    }
+
+    if (data.startsWith('wrt:')) {
+      const [, wrtMode, wrtDiff] = data.split(':');
+      await startTelegramWritingMode(chatId, linkedCode, wrtMode, wrtDiff || 'medium');
+      return;
+    }
 
     if (data === 'spk:stop') {
       await finishTelegramSpeaking(chatId, linkedCode);
@@ -1636,6 +1974,7 @@ export async function handleTelegramPushProgress(req, res) {
   if (summary && typeof summary === 'object') record.latestSummary = summary;
 
   // Store Web's locked daily lesson so Telegram serves 100% identical content
+  // Never downgrade an already-upgraded 20/20/5 lesson with an older shorter cache
   if (dailyLesson && typeof dailyLesson === 'object') {
     const lessonSkill = String(dailyLesson.skill || '').toLowerCase();
     const lessonDate = /^\d{4}-\d{2}-\d{2}$/.test(dailyLesson.date || '') ? dailyLesson.date : getJakartaDateKey();
@@ -1646,7 +1985,12 @@ export async function handleTelegramPushProgress(req, res) {
       typeof lessonPayload === 'object' &&
       !(lessonSkill === 'listening' && hasIndonesianListeningLeak(lessonPayload))
     ) {
-      setCachedDailyLesson(lessonSkill, lessonPayload, lessonDate);
+      const existing = getCachedDailyLesson(lessonSkill, lessonDate);
+      const existingGood = existing && hasEnoughQuizzes(lessonSkill, existing);
+      const incomingGood = hasEnoughQuizzes(lessonSkill, lessonPayload);
+      if (!existingGood || incomingGood) {
+        setCachedDailyLesson(lessonSkill, lessonPayload, lessonDate);
+      }
     }
   }
 

@@ -64,11 +64,16 @@ export default async function handler(req, res) {
 
     const activeTheme = grammarThemes[(dayOfMonth - 1) % grammarThemes.length];
 
-    const prompt = `You are a Master English Grammar Educator.
+    const prompt = `You are a Master English Grammar Educator coaching an Indonesian university lecturer.
 Target Focus: "${activeTheme}".
 
-Generate ONE SINGLE highly-detailed grammar lesson on this topic, followed by 6 quiz questions.
-Randomize and balance the correct answer evenly across positions A, B, C, and D (do NOT put all answers in the first or second slot).
+Generate ONE SINGLE highly-detailed grammar lesson on this topic, followed by **EXACTLY 20 CHALLENGING, TRICKY quiz questions** so the learner truly masters the rules.
+CRITICAL RULES FOR THE 20 QUESTIONS:
+1. Mix formats: sentence completion, spotting the ONLY grammatically correct sentence, spotting the subtle error, choosing the right nuance/tense/auxiliary/word order.
+2. **TRICKY DISTRACTORS**: Make all 4 options (A, B, C, D) look VERY plausible (minimal-pair grammar traps: wrong word order, subtle tense mismatch, missing auxiliary, double negation, lookalike connector). NEVER use obviously silly wrong answers!
+3. Every "answer" must exactly match one string inside "options".
+4. Write every "explanation" clearly in Bahasa Indonesia, explaining why the answer is right AND why the closest trap option is wrong.
+5. Randomize and balance the correct answer evenly across positions A, B, C, and D.
 
 Output MUST be strictly valid JSON without markdown tags, matching this exact structure:
 {
@@ -86,7 +91,7 @@ Output MUST be strictly valid JSON without markdown tags, matching this exact st
       "question": "Question text in English?",
       "options": ["Option 1", "Option 2", "Option 3", "Option 4"],
       "answer": "Exact matching text of the correct option",
-      "explanation": "Penjelasan detail kenapa jawaban ini benar."
+      "explanation": "Penjelasan detail kenapa jawaban ini benar dan kenapa jebakan terdekat salah."
     }
   ]
 }`;
@@ -104,7 +109,7 @@ Output MUST be strictly valid JSON without markdown tags, matching this exact st
                     body: JSON.stringify({
                         contents: [{ parts: [{ text: prompt }] }],
                         generationConfig: { 
-                            temperature: 0.4,
+                            temperature: 0.45,
                             responseMimeType: "application/json" 
                         }
                     })
@@ -128,9 +133,9 @@ Output MUST be strictly valid JSON without markdown tags, matching this exact st
                 }
 
                 const parsed = JSON.parse(rawText);
-                if (parsed.topic && parsed.quizzes) {
+                if (parsed.topic && Array.isArray(parsed.quizzes) && parsed.quizzes.length >= 15) {
                     const todayKey = getJakartaDateKey();
-                    parsed.quizzes = balanceQuizItems(parsed.quizzes, `${todayKey}:grammar`);
+                    parsed.quizzes = balanceQuizItems(parsed.quizzes.slice(0, 25), `${todayKey}:grammar`);
                     return res.status(200).json(parsed);
                 }
 
@@ -140,30 +145,38 @@ Output MUST be strictly valid JSON without markdown tags, matching this exact st
         }
     }
 
-    // Fallback Lokal Detail jika API offline
+    // Fallback Lokal Detail (20 soal menjebak tentang Inversion) jika API offline
     return res.status(200).json({
-        topic: activeTheme,
+        topic: "Inversion after Negative Adverbials",
         explanation: "PENGGUNAAN INVERSION: Pembalikan posisi subjek dan auxiliary verb (kata kerja bantu) yang dilakukan ketika kalimat diawali oleh kata keterangan bernada negatif atau terbatas.",
-        formula: "Negative Adverb + Auxiliary Verb (do/does/did/have/is) + Subject + Main Verb",
+        formula: "Negative Adverb + Auxiliary Verb (do/does/did/have/had/should/is) + Subject + Main Verb",
         examples: [
             { en: "Not only did he finish the report, but he also presented it.", id: "Dia tidak hanya menyelesaikan laporan, tetapi juga mempresentasikannya." },
             { en: "Rarely have I seen such a dedicated student.", id: "Jarang sekali saya melihat siswa yang sededikasi itu." },
             { en: "Under no circumstances should you leave the door unlocked.", id: "Dalam kondisi bagaimanapun Anda tidak boleh membiarkan pintu tidak terkunci." }
         ],
-        usageNotes: "Ingat! Setelah adverb negatif, pola kalimat berubah seperti bentuk kalimat tanya (auxiliary ditaruh sebelum subjek).",
+        usageNotes: "Ingat! Setelah adverb negatif, pola kalimat berubah seperti bentuk kalimat tanya (auxiliary ditaruh sebelum subjek), dan kata kerja utamanya tetap dasar (bukan V2 setelah 'did').",
         quizzes: balanceQuizItems([
-            {
-                question: "Hardly _____ the house when it started to rain heavily.",
-                options: ["had I left", "I had left", "did I left", "I left"],
-                answer: "had I left",
-                explanation: "Struktur inversi masa lalu membutuhkan kata bantu 'had' sebelum subjek 'I'."
-            },
-            {
-                question: "Seldom _____ such an inspiring speech.",
-                options: ["we hear", "do we hear", "we do hear", "heard we"],
-                answer: "do we hear",
-                explanation: "Kata 'Seldom' di awal kalimat mewajibkan pemakaian auxiliary verb 'do' sebelum subjek 'we'."
-            }
+            { question: "Hardly _____ the house when it started to rain heavily.", options: ["had I left", "I had left", "did I left", "I left"], answer: "had I left", explanation: "Inversi past perfect memakai 'had + S + V3'. 'Did I left' salah karena setelah 'did' harus V1." },
+            { question: "Seldom _____ such an inspiring speech.", options: ["do we hear", "we hear", "we do hear", "did we heard"], answer: "do we hear", explanation: "'Seldom' di awal kalimat mewajibkan auxiliary 'do' sebelum subjek 'we'." },
+            { question: "Never _____ such a confusing research methodology before.", options: ["have I encountered", "I have encountered", "did I encountered", "had I encounter"], answer: "have I encountered", explanation: "'Never ... before' memakai present perfect inversion 'have I encountered'." },
+            { question: "Not only _____ late, but he also forgot the presentation slides.", options: ["did he arrive", "he arrived", "did he arrived", "he did arrive"], answer: "did he arrive", explanation: "Setelah 'Not only' di awal klausa: did + subjek + V1 ('arrive')." },
+            { question: "Under no circumstances _____ students share their exam passwords.", options: ["should", "students should", "do should", "mustn't"], answer: "should", explanation: "Modal 'should' ditaruh sebelum subjek. Jangan gunakan 'mustn't' karena 'under no circumstances' sudah negatif." },
+            { question: "Little _____ that his small article would change the entire field.", options: ["did he realize", "he realized", "did he realized", "he did realize"], answer: "did he realize", explanation: "'Little' bermakna negatif ('tidak menyangka'), maka diinversi menjadi 'did he realize'." },
+            { question: "No sooner _____ the lecture than the microphone stopped working.", options: ["had she begun", "she had begun", "did she begun", "had she began"], answer: "had she begun", explanation: "'No sooner ... than' memakai 'had + S + V3 (begun)', bukan 'began'." },
+            { question: "Only after reading the full journal _____ the contradiction.", options: ["did I notice", "I noticed", "I did notice", "did I noticed"], answer: "did I notice", explanation: "Inversi terjadi pada klausa utama ('did I notice'), bukan setelah 'only after'." },
+            { question: "Rarely _____ students question the assumptions in their textbook.", options: ["do", "are", "does", "have"], answer: "do", explanation: "Subjek jamak 'students' + verb dasar 'question' membutuhkan auxiliary 'do'." },
+            { question: "At no time _____ permission to record the confidential meeting.", options: ["was he given", "he was given", "did he given", "was given he"], answer: "was he given", explanation: "Kalimat pasif dengan inversi menempatkan 'was' tepat sebelum subjek 'he'." },
+            { question: "Scarcely _____ asleep when the morning alarm rang.", options: ["had he fallen", "he had fallen", "did he fell", "had he fell"], answer: "had he fallen", explanation: "'Scarcely ... when' memakai 'had + S + V3 (fallen)'." },
+            { question: "Not until the deadline passed _____ the missing appendix.", options: ["did they submit", "they submitted", "did they submitted", "they did submit"], answer: "did they submit", explanation: "Setelah 'Not until + klausa waktu', klausa utama wajib diinversi: 'did they submit'." },
+            { question: "On no account _____ this draft be distributed before review.", options: ["must", "must not", "it must", "does must"], answer: "must", explanation: "'On no account' sudah bermakna negatif, jadi cukup 'must' (bukan 'must not')." },
+            { question: "Choose the ONLY grammatically correct sentence:", options: ["Never has she missed a seminar.", "Never she has missed a seminar.", "Never has missed she a seminar.", "Never did she missed a seminar."], answer: "Never has she missed a seminar.", explanation: "Struktur benar: Negative Adverb + Auxiliary (has) + Subject (she) + V3 (missed)." },
+            { question: "In no way _____ responsible for the software outage.", options: ["is our department", "our department is", "does our department", "are our department"], answer: "is our department", explanation: "Subjek tunggal 'our department' dengan adjective 'responsible' memakai 'is' sebelum subjek." },
+            { question: "Only by practicing daily _____ genuine speaking fluency.", options: ["can you build", "you can build", "do you can build", "can build you"], answer: "can you build", explanation: "Setelah 'Only by + V-ing', modal 'can' ditaruh sebelum subjek 'you'." },
+            { question: "Neither the dean nor the lecturers _____ informed of the schedule shift.", options: ["were", "was", "have", "had been"], answer: "were", explanation: "Pada 'neither ... nor', kata kerja mengikuti subjek terdekat ('the lecturers' -> jamak -> 'were')." },
+            { question: "So complex _____ that even experienced scholars debated it.", options: ["was the theorem", "the theorem was", "did the theorem", "were the theorem"], answer: "was the theorem", explanation: "Setelah 'So + adjective', to be tunggal 'was' ditaruh sebelum subjek 'the theorem'." },
+            { question: "Choose the sentence that contains NO grammar error:", options: ["Seldom does he speak without solid evidence.", "Seldom he speaks without solid evidence.", "Seldom does he speaks without solid evidence.", "Seldom did he spoke without solid evidence."], answer: "Seldom does he speak without solid evidence.", explanation: "Setelah 'does', kata kerja kembali ke bentuk dasar 'speak' (tanpa -s)." },
+            { question: "Not once _____ an apology for arriving half an hour late.", options: ["did he offer", "he offered", "did he offered", "offered he"], answer: "did he offer", explanation: "'Not once' di awal kalimat memicu inversi past simple: 'did he offer'." }
         ], `${getJakartaDateKey()}:grammar`)
     });
 }
