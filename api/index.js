@@ -66,6 +66,24 @@ function enhanceResponse(res) {
       return res;
     };
   }
+  if (typeof res.send !== 'function') {
+    res.send = (body) => {
+      if (Buffer.isBuffer(body) || body instanceof Uint8Array) {
+        if (!res.headersSent) {
+          res.setHeader('Content-Length', String(body.byteLength));
+        }
+        res.end(body);
+      } else if (body && typeof body === 'object') {
+        if (!res.headersSent) {
+          res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        }
+        res.end(JSON.stringify(body));
+      } else {
+        res.end(body ?? '');
+      }
+      return res;
+    };
+  }
   return res;
 }
 

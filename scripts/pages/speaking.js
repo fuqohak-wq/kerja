@@ -209,11 +209,42 @@ export function renderSpeaking(container) {
   let ttsResumeTimer = null;
   let currentAudioSource = null;
   let currentHtmlAudio = null;
+  let unlockedHtmlAudio = null;
   let currentAudioBlobUrl = '';
   let ttsPlaybackGen = 0;
   let echoGuardTimer = null;
   const ttsAudioCache = new Map();
   let audioCtx = null;
+  const SILENT_WAV_DATA_URL = 'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA';
+
+  function unlockMobileAudio() {
+    try {
+      ensureAudioCtx();
+      if (!unlockedHtmlAudio) {
+        unlockedHtmlAudio = new Audio();
+        unlockedHtmlAudio.setAttribute('playsinline', '');
+        unlockedHtmlAudio.playsInline = true;
+      }
+      if (!isAISpeaking) {
+        unlockedHtmlAudio.muted = true;
+        unlockedHtmlAudio.src = SILENT_WAV_DATA_URL;
+        const p = unlockedHtmlAudio.play();
+        if (p && typeof p.then === 'function') {
+          p.then(() => {
+            try {
+              unlockedHtmlAudio.pause();
+              unlockedHtmlAudio.currentTime = 0;
+              unlockedHtmlAudio.muted = false;
+            } catch {}
+          }).catch(() => {
+            try { unlockedHtmlAudio.muted = false; } catch {}
+          });
+        } else {
+          unlockedHtmlAudio.muted = false;
+        }
+      }
+    } catch {}
+  }
   let keepAliveOsc = null;
   let flushInterval = null;
   let timerInterval = null;
@@ -1583,6 +1614,7 @@ export function renderSpeaking(container) {
 
   if (repeatBtn) {
     repeatBtn.onclick = () => {
+      unlockMobileAudio();
       if (isCallActive && lastAiReply) speakTextWithWatchdog(lastAiReply);
     };
   }
@@ -1706,42 +1738,54 @@ export function renderSpeaking(container) {
   async function playNaturalWavBuffer(arrayBuf, mimeType, myGen, finishSpeaking) {
     if (myGen !== ttsPlaybackGen || !isCallActive) return false;
 
-    // 1. Primary: Web Audio API (bypasses Huawei/iOS broken SpeechSynthesis & HTMLAudio autoplay blocks!)
+    // 1. Primary: Web Audio API (only if AudioContext truly reaches 'running' within 1.2s!)
     const ctx = ensureAudioCtx();
     if (ctx) {
       try {
         if (ctx.state === 'suspended') {
-          await ctx.resume().catch(() => {});
+          await Promise.race([
+            ctx.resume().catch(() => {}),
+            new Promise((resolve) => setTimeout(resolve, 1200))
+          ]);
         }
-        const decoded = await ctx.decodeAudioData(arrayBuf.slice(0));
         if (myGen !== ttsPlaybackGen || !isCallActive) return true;
+        if (ctx.state === 'running') {
+          const decoded = await ctx.decodeAudioData(arrayBuf.slice(0));
+          if (myGen !== ttsPlaybackGen || !isCallActive) return true;
 
-        const src = ctx.createBufferSource();
-        src.buffer = decoded;
-        src.connect(ctx.destination);
-        currentAudioSource = src;
-        src.onended = () => {
-          if (myGen !== ttsPlaybackGen) return;
-          currentAudioSource = null;
-          finishSpeaking();
-        };
-        const durMs = Math.max(1500, Math.ceil((decoded.duration || 3) * 1000) + 1500);
-        ttsWatchdog = setTimeout(() => {
-          if (myGen === ttsPlaybackGen) finishSpeaking();
-        }, durMs);
-        src.start(0);
-        return true;
+          const src = ctx.createBufferSource();
+          src.buffer = decoded;
+          src.connect(ctx.destination);
+          currentAudioSource = src;
+          src.onended = () => {
+            if (myGen !== ttsPlaybackGen) return;
+            currentAudioSource = null;
+            finishSpeaking();
+          };
+          const durMs = Math.max(1500, Math.ceil((decoded.duration || 3) * 1000) + 1500);
+          ttsWatchdog = setTimeout(() => {
+            if (myGen === ttsPlaybackGen) finishSpeaking();
+          }, durMs);
+          src.start(0);
+          return true;
+        }
+        console.warn('AudioContext still not running (' + ctx.state + '), switching to HTMLAudio.');
       } catch (decodeErr) {
         console.warn('WebAudio TTS decode fallback to HTMLAudio:', decodeErr?.message || decodeErr);
       }
     }
 
-    // 2. Secondary: HTMLAudioElement
+    // 2. Secondary: Unlocked HTMLAudioElement (survives async fetch & mobile gesture restrictions!)
     try {
       const blob = new Blob([arrayBuf], { type: mimeType || 'audio/wav' });
       const url = URL.createObjectURL(blob);
       currentAudioBlobUrl = url;
-      const audio = new Audio(url);
+      const audio = unlockedHtmlAudio || new Audio();
+      audio.setAttribute('playsinline', '');
+      audio.playsInline = true;
+      audio.muted = false;
+      audio.volume = 1;
+      audio.src = url;
       currentHtmlAudio = audio;
       audio.onended = () => {
         if (myGen !== ttsPlaybackGen) return;
@@ -1758,6 +1802,11 @@ export function renderSpeaking(container) {
       return true;
     } catch (playErr) {
       console.warn('HTMLAudio TTS play failed:', playErr?.message || playErr);
+      if (currentAudioBlobUrl) {
+        try { URL.revokeObjectURL(currentAudioBlobUrl); } catch {}
+        currentAudioBlobUrl = '';
+      }
+      clearWatchdog();
       return false;
     }
   }
@@ -1820,7 +1869,7 @@ export function renderSpeaking(container) {
         audioMime = cached.mimeType;
       } else {
         const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), 9500);
+        const timeoutId = setTimeout(() => controller.abort(), 7500);
         const res = await fetch('/api/speaking', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -1843,7 +1892,10 @@ export function renderSpeaking(container) {
       console.warn('Gemini natural TTS fetch warning:', err?.message || err);
     }
 
-    if (myGen !== ttsPlaybackGen || !isCallActive) return;
+    if (myGen !== ttsPlaybackGen || !isCallActive) {
+      if (isAISpeaking && !isRequestInFlight) isAISpeaking = false;
+      return;
+    }
 
     if (audioBuf) {
       const played = await playNaturalWavBuffer(audioBuf, audioMime, myGen, finishSpeaking);
@@ -1851,7 +1903,11 @@ export function renderSpeaking(container) {
     }
 
     // Only fallback to browser voice if neural TTS is unreachable or audio play blocked
-    speakBrowserFallback(cleanText, finishSpeaking, myGen);
+    try {
+      speakBrowserFallback(cleanText, finishSpeaking, myGen);
+    } catch {
+      finishSpeaking();
+    }
   }
 
   async function getAIResponse(userText, isOpener = false) {
@@ -1941,7 +1997,7 @@ export function renderSpeaking(container) {
     isCallActive = true;
 
     stopHandsFreeVadMode();
-    ensureAudioCtx();
+    unlockMobileAudio();
     startAudioKeepAlive();
     setupMediaSession();
     acquireWakeLock().catch(() => {});

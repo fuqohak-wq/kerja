@@ -269,8 +269,9 @@ export default async function handler(req, res) {
     const audio = await trySynthesizeTts(cleanTtsText, gender, 9000);
     if (audio?.buffer) {
       res.setHeader('Content-Type', audio.mimeType || 'audio/wav');
+      res.setHeader('Content-Length', String(audio.buffer.length));
       res.setHeader('Cache-Control', 'no-store');
-      return res.status(200).send(audio.buffer);
+      return res.status(200).end(audio.buffer);
     }
     return res.status(503).json({ error: 'Suara AI natural sementara sibuk.' });
   }
