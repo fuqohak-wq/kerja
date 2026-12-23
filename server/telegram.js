@@ -17,6 +17,7 @@ import {
   getJakartaDateKey,
   getCachedDailyLesson,
   setCachedDailyLesson,
+  getAllCachedDailyLessons,
   hasIndonesianListeningLeak
 } from './dailyLessonLock.js';
 
@@ -40,6 +41,7 @@ const eventsByChatId = new Map();
 const pendingWritingByChatId = new Map();
 const activeQuizByChatId = new Map();
 const activeSpeakingByChatId = new Map();
+const cloudMetaByChatId = new Map();
 let tgStateLoaded = false;
 let cachedBotInfo = null;
 let cachedWebhookInfo = null;
@@ -48,6 +50,26 @@ let schedulerStarted = false;
 // Anti-spam guard: dedup daily automatic messages & enforce minimum cooldown for points_notify
 const autoSendLedger = new Map();
 const POINTS_NOTIFY_COOLDOWN_MS = 30 * 60 * 1000; // min 30 min between any automatic points pushes
+const SCOREBOARD_MARKER = '#SYNC:';
+const SKILL_TO_CODE = {
+  speaking: 's',
+  listening: 'l',
+  reading: 'r',
+  writing: 'w',
+  vocab: 'v',
+  grammar: 'g'
+};
+const CODE_TO_SKILL = {
+  s: 'speaking',
+  l: 'listening',
+  r: 'reading',
+  w: 'writing',
+  v: 'vocab',
+  g: 'grammar'
+};
+const CLOUD_LOAD_TTL_MS = 2500;
+const PUSH_CLOUD_LOAD_TTL_MS = 12000;
+const QUIZ_TS_MOD = 100000;
 
 function getAutoLedger(chatId, dateKey) {
   const key = `${chatId}:${dateKey}`;
@@ -233,6 +255,23 @@ function ensureTelegramStateLoaded() {
         }
       }
     }
+
+    if (parsed.cloudMeta && typeof parsed.cloudMeta === 'object') {
+      for (const [cid, meta] of Object.entries(parsed.cloudMeta)) {
+        if (cid && meta && typeof meta === 'object') {
+          cloudMetaByChatId.set(String(cid), {
+            scoreboardMsgId: Number(meta.scoreboardMsgId) || 0,
+            archiveMsgId: Number(meta.archiveMsgId) || 0,
+            archiveDate: String(meta.archiveDate || ''),
+            archiveFileId: String(meta.archiveFileId || ''),
+            archiveHash: String(meta.archiveHash || ''),
+            lastLoadedAt: 0,
+            lastQuizState: Array.isArray(meta.lastQuizState) ? meta.lastQuizState : null,
+            lastScoreSig: String(meta.lastScoreSig || '')
+          });
+        }
+      }
+    }
   } catch {
     // Ignore disk read errors in ephemeral environments
   }
@@ -293,6 +332,21 @@ function saveTelegramState() {
       }
     }
 
+    const cloudMetaObj = {};
+    for (const [cid, meta] of cloudMetaByChatId.entries()) {
+      if (meta && typeof meta === 'object') {
+        cloudMetaObj[cid] = {
+          scoreboardMsgId: Number(meta.scoreboardMsgId) || 0,
+          archiveMsgId: Number(meta.archiveMsgId) || 0,
+          archiveDate: String(meta.archiveDate || ''),
+          archiveFileId: String(meta.archiveFileId || ''),
+          archiveHash: String(meta.archiveHash || ''),
+          lastQuizState: Array.isArray(meta.lastQuizState) ? meta.lastQuizState : null,
+          lastScoreSig: String(meta.lastScoreSig || '')
+        };
+      }
+    }
+
     fs.writeFileSync(
       TG_STATE_FILE,
       JSON.stringify({
@@ -300,7 +354,8 @@ function saveTelegramState() {
         codeByChatId: codeMapObj,
         eventsByChatId: chatEventsObj,
         activeQuizzes: activeQuizzesObj,
-        pendingWritings: pendingWritingsObj
+        pendingWritings: pendingWritingsObj,
+        cloudMeta: cloudMetaObj
       }),
       'utf8'
     );
@@ -559,6 +614,726 @@ async function telegramApi(method, payload = {}) {
   return data.result;
 }
 
+// =========================================================
+// STATELESS CROSS-INSTANCE CLOUD PERSISTENCE (ZERO-COST)
+// Stores daily scores, synced events, active writing prompt,
+// active quiz pointer, and ONE daily lesson archive file_id
+// inside a single silent pinned scoreboard message in the DM.
+// =========================================================
+
+function getCloudMeta(chatId) {
+  const key = String(chatId || '');
+  if (!cloudMetaByChatId.has(key)) {
+    cloudMetaByChatId.set(key, {
+      scoreboardMsgId: 0,
+      archiveMsgId: 0,
+      archiveDate: '',
+      archiveFileId: '',
+      archiveHash: '',
+      lastLoadedAt: 0,
+      lastQuizState: null,
+      lastScoreSig: ''
+    });
+  }
+  return cloudMetaByChatId.get(key);
+}
+
+function getQuizTimestampMinute(nowMs = Date.now()) {
+  return Math.floor(nowMs / 60000) % QUIZ_TS_MOD;
+}
+
+function estimateStartedAtFromTsMin(tsMin) {
+  const nowMin = getQuizTimestampMinute();
+  let diffMin = nowMin - (Number(tsMin) || 0);
+  if (diffMin < 0) diffMin += QUIZ_TS_MOD;
+  if (diffMin > 720) diffMin = 2; // clamp stale wraparound safely
+  return Date.now() - Math.max(0, diffMin) * 60000;
+}
+
+export function buildStatelessQuizCallback(skill, qIndex, choiceIdx, correctSoFar, tsMin) {
+  const sChar = SKILL_TO_CODE[skill] || 'v';
+  return `aq:${sChar}:${Number(qIndex) || 0}:${Number(choiceIdx) || 0}:${Number(correctSoFar) || 0}:${Number(tsMin) || 0}`.slice(0, 64);
+}
+
+export function parseStatelessQuizCallback(data) {
+  const parts = String(data || '').split(':');
+  if (parts.length !== 6 || parts[0] !== 'aq') return null;
+  const skill = CODE_TO_SKILL[parts[1]];
+  if (!skill || !DAILY_LESSON_SKILLS.has(skill)) return null;
+  const qIndex = Number(parts[2]);
+  const choiceIdx = Number(parts[3]);
+  const correctSoFar = Number(parts[4]);
+  const tsMin = Number(parts[5]);
+  if (
+    !Number.isInteger(qIndex) || qIndex < 0 || qIndex > 200 ||
+    !Number.isInteger(choiceIdx) || choiceIdx < 0 || choiceIdx > 10 ||
+    !Number.isInteger(correctSoFar) || correctSoFar < 0 || correctSoFar > 200 ||
+    !Number.isInteger(tsMin) || tsMin < 0
+  ) {
+    return null;
+  }
+  return { skill, qIndex, choiceIdx, correctSoFar, tsMin };
+}
+
+function buildStatelessQuizStopCallback(skill, answered, correctSoFar, tsMin) {
+  const sChar = SKILL_TO_CODE[skill] || 'v';
+  return `qs:${sChar}:${Number(answered) || 0}:${Number(correctSoFar) || 0}:${Number(tsMin) || 0}`.slice(0, 64);
+}
+
+function parseStatelessQuizStopCallback(data) {
+  const parts = String(data || '').split(':');
+  if (parts.length !== 5 || parts[0] !== 'qs') return null;
+  const skill = CODE_TO_SKILL[parts[1]];
+  if (!skill || !DAILY_LESSON_SKILLS.has(skill)) return null;
+  const answered = Number(parts[2]);
+  const correctSoFar = Number(parts[3]);
+  const tsMin = Number(parts[4]);
+  if (
+    !Number.isInteger(answered) || answered < 0 || answered > 200 ||
+    !Number.isInteger(correctSoFar) || correctSoFar < 0 || correctSoFar > 200 ||
+    !Number.isInteger(tsMin) || tsMin < 0
+  ) {
+    return null;
+  }
+  return { skill, answered, correctSoFar, tsMin };
+}
+
+function mergeDailySummaries(existingSummary, incomingSummary, dateKey = getJakartaNow().dateKey) {
+  const aSame = existingSummary && (!existingSummary.date || existingSummary.date === dateKey) ? existingSummary : null;
+  const bSame = incomingSummary && (!incomingSummary.date || incomingSummary.date === dateKey) ? incomingSummary : null;
+  if (!aSame && !bSame) return null;
+  if (aSame && !bSame) return aSame;
+  if (!aSame && bSame) return bSame;
+
+  const mergedSkills = {};
+  for (const skill of TG_SKILLS) {
+    const sa = aSame.skills?.[skill] || {};
+    const sb = bSame.skills?.[skill] || {};
+    const seconds = Math.max(
+      Math.max(0, Math.round(Number(sa.seconds) || 0)),
+      Math.max(0, Math.round(Number(sb.seconds) || 0))
+    );
+    const score = Math.min(
+      100,
+      Math.max(
+        Math.max(0, Math.round(Number(sa.score) || 0)),
+        Math.max(0, Math.round(Number(sb.score) || 0))
+      )
+    );
+    const completed = Boolean(sa.completed || sb.completed);
+    const targetMinutes = Math.max(1, Number(sb.targetMinutes || sa.targetMinutes || DEFAULT_TARGETS[skill]));
+    mergedSkills[skill] = {
+      ...sa,
+      ...sb,
+      seconds,
+      minutes: +(seconds / 60).toFixed(1),
+      score,
+      completed,
+      targetMinutes
+    };
+  }
+
+  return {
+    ...aSame,
+    ...bSame,
+    date: dateKey,
+    skills: mergedSkills
+  };
+}
+
+function serializePendingWriting(w) {
+  if (!w || typeof w !== 'object') return null;
+  const clip = (v, n) => String(v || '').trim().slice(0, n);
+  if (w.kind === 'translation') {
+    return {
+      k: 't',
+      dir: w.direction === 'en_to_id' ? 'en_to_id' : 'id_to_en',
+      df: ['easy', 'medium', 'hard'].includes(w.difficulty) ? w.difficulty : 'medium',
+      lc: clip(w.linkCode, 20),
+      tp: clip(w.topic, 60),
+      src: clip(w.sourceText, 380),
+      ans: clip(w.sampleAnswer, 320),
+      ts: Number(w.startedAt) || Date.now()
+    };
+  }
+  if (w.kind === 'challenge') {
+    return {
+      k: 'c',
+      df: ['easy', 'medium', 'hard'].includes(w.difficulty) ? w.difficulty : 'medium',
+      lc: clip(w.linkCode, 20),
+      ti: clip(w.title, 80),
+      sn: clip(w.scenario, 260),
+      in: clip(w.instruction, 220),
+      tw: Number(w.targetWords) || 35,
+      kw: Array.isArray(w.requiredKeywords) ? w.requiredKeywords.slice(0, 6).map((x) => clip(x, 30)) : [],
+      tn: clip(w.tone, 40),
+      ts: Number(w.startedAt) || Date.now()
+    };
+  }
+  if (w.kind === 'essay') {
+    return {
+      k: 'e',
+      lc: clip(w.linkCode, 20),
+      ti: clip(w.title, 80),
+      tp: clip(w.topic, 280),
+      mw: Number(w.minWords) || 30,
+      kw: Array.isArray(w.requiredKeywords) ? w.requiredKeywords.slice(0, 6).map((x) => clip(x, 30)) : [],
+      ts: Number(w.startedAt) || Date.now()
+    };
+  }
+  return null;
+}
+
+function deserializePendingWriting(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  if (raw.k === 't' && raw.src) {
+    return {
+      kind: 'translation',
+      linkCode: String(raw.lc || 'IG-DEFAULT'),
+      direction: raw.dir === 'en_to_id' ? 'en_to_id' : 'id_to_en',
+      difficulty: ['easy', 'medium', 'hard'].includes(raw.df) ? raw.df : 'medium',
+      topic: String(raw.tp || 'Umum'),
+      sourceText: String(raw.src),
+      sampleAnswer: String(raw.ans || ''),
+      startedAt: Number(raw.ts) || Date.now()
+    };
+  }
+  if (raw.k === 'c' && (raw.ti || raw.sn)) {
+    return {
+      kind: 'challenge',
+      linkCode: String(raw.lc || 'IG-DEFAULT'),
+      difficulty: ['easy', 'medium', 'hard'].includes(raw.df) ? raw.df : 'medium',
+      title: String(raw.ti || 'Tantangan Menulis'),
+      scenario: String(raw.sn || ''),
+      instruction: String(raw.in || ''),
+      targetWords: Number(raw.tw) || 35,
+      requiredKeywords: Array.isArray(raw.kw) ? raw.kw.map(String) : [],
+      tone: String(raw.tn || ''),
+      startedAt: Number(raw.ts) || Date.now()
+    };
+  }
+  if (raw.k === 'e' && raw.tp) {
+    return {
+      kind: 'essay',
+      linkCode: String(raw.lc || 'IG-DEFAULT'),
+      title: String(raw.ti || 'Esai Harian'),
+      topic: String(raw.tp),
+      minWords: Number(raw.mw) || 30,
+      requiredKeywords: Array.isArray(raw.kw) ? raw.kw.map(String) : [],
+      startedAt: Number(raw.ts) || Date.now()
+    };
+  }
+  return null;
+}
+
+function computeSummarySignature(sum) {
+  if (!sum || !sum.skills) return '';
+  return TG_SKILLS.map((sk) => {
+    const s = sum.skills[sk] || {};
+    return `${Math.round(Number(s.seconds) || 0)}:${Math.round(Number(s.score) || 0)}:${s.completed ? 1 : 0}`;
+  }).join('|');
+}
+
+function buildCompactCloudPayload(chatId, record, todayKey = getJakartaNow().dateKey) {
+  const sum = buildMergedDailySummary(record, todayKey);
+  const s = {};
+  for (const sk of TG_SKILLS) {
+    const item = sum.skills[sk] || {};
+    const short = SKILL_TO_CODE[sk] === 's' ? 'sp'
+      : SKILL_TO_CODE[sk] === 'l' ? 'li'
+      : SKILL_TO_CODE[sk] === 'r' ? 're'
+      : SKILL_TO_CODE[sk] === 'w' ? 'wr'
+      : SKILL_TO_CODE[sk] === 'v' ? 'vo'
+      : 'gr';
+    s[short] = [
+      Math.max(0, Math.round(Number(item.seconds) || 0)),
+      Math.min(100, Math.max(0, Math.round(Number(item.score) || 0))),
+      item.completed ? 1 : 0
+    ];
+  }
+
+  const meta = getCloudMeta(chatId);
+  const mergedEvents = getMergedTelegramEventsForDate(record, todayKey);
+  const compactEvents = mergedEvents.slice(-18).map((ev) => ({
+    id: String(ev.id || '').slice(0, 40),
+    k: SKILL_TO_CODE[ev.skill] || 'v',
+    sc: Math.min(100, Math.max(0, Math.round(Number(ev.score) || 0))),
+    sec: Math.max(0, Math.round(Number(ev.seconds) || 0)),
+    c: ev.completed ? 1 : 0
+  })).filter((ev) => ev.id);
+
+  const payload = {
+    d: todayKey,
+    s,
+    ev: compactEvents
+  };
+
+  if (record?.linkCode && record.linkCode !== 'IG-DEFAULT') {
+    payload.lc = record.linkCode;
+  }
+
+  const pendingW = serializePendingWriting(pendingWritingByChatId.get(String(chatId)));
+  if (pendingW) payload.w = pendingW;
+
+  if (Array.isArray(meta.lastQuizState) && meta.lastQuizState.length === 4) {
+    payload.q = meta.lastQuizState;
+  }
+
+  if (meta.archiveFileId && meta.archiveDate === todayKey) {
+    payload.lf = {
+      d: meta.archiveDate,
+      id: meta.archiveFileId,
+      m: Number(meta.archiveMsgId) || 0,
+      h: String(meta.archiveHash || '').slice(0, 12)
+    };
+  } else if (meta.archiveMsgId) {
+    // Preserve previous archive message ID so editMessageMedia keeps zero chat clutter
+    payload.lf = {
+      d: meta.archiveDate || '',
+      id: '',
+      m: Number(meta.archiveMsgId) || 0,
+      h: ''
+    };
+  }
+
+  // Strictly guarantee #SYNC JSON fits comfortably inside Telegram's 4096-char message limit
+  let json = JSON.stringify(payload);
+  while (json.length > 2600 && payload.ev.length > 0) {
+    payload.ev.shift();
+    json = JSON.stringify(payload);
+  }
+  if (json.length > 2600 && payload.w) {
+    delete payload.w;
+    json = JSON.stringify(payload);
+  }
+  return { payload, sum, json };
+}
+
+export function formatCloudScoreboardText(record, todayKey = getJakartaNow().dateKey, chatId = '') {
+  const { sum, json } = buildCompactCloudPayload(chatId || record?.chatId || '', record, todayKey);
+  const sk = sum.skills;
+  const mark = (it) => (it?.completed ? '✅' : '⏳');
+  const lines = [
+    `📒 Papan Progres Harian — ${todayKey}`,
+    `⭐ ${sum.totalPoints} Poin • 🎯 ${sum.overallPct}% (${sum.completedCount}/6) • Sheet B6: ${sum.sheetB6Score}%`,
+    '────────────────────',
+    `${mark(sk.speaking)} Speaking: ${sk.speaking.minutes}/${sk.speaking.targetMinutes} mnt (Skor ${sk.speaking.score})`,
+    `${mark(sk.listening)} Listening: ${sk.listening.score}/100`,
+    `${mark(sk.reading)} Reading: ${sk.reading.score}/100`,
+    `${mark(sk.writing)} Writing: ${sk.writing.score}/100`,
+    `${mark(sk.vocab)} Vocab: ${sk.vocab.score}/100`,
+    `${mark(sk.grammar)} Grammar: ${sk.grammar.score}/100`,
+    '',
+    'Disimpan otomatis agar nilai Telegram & Web tetap sinkron tanpa restart.',
+    `${SCOREBOARD_MARKER}${json}`
+  ];
+  return lines.join('\n').slice(0, 4050);
+}
+
+export function parseCloudStateFromText(text) {
+  const str = String(text || '');
+  const idx = str.lastIndexOf(SCOREBOARD_MARKER);
+  if (idx === -1) return null;
+  const rawJson = str.slice(idx + SCOREBOARD_MARKER.length).trim();
+  if (!rawJson) return null;
+  try {
+    const parsed = JSON.parse(rawJson);
+    if (!parsed || typeof parsed !== 'object') return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function applyParsedCloudState(chatId, record, parsed, todayKey) {
+  if (!parsed || typeof parsed !== 'object') return;
+  const key = String(chatId || '');
+  const meta = getCloudMeta(key);
+
+  // Always preserve archiveMsgId even across days so editMessageMedia reuses the single message
+  if (parsed.lf && typeof parsed.lf === 'object') {
+    const mId = Number(parsed.lf.m) || 0;
+    if (mId > 0) meta.archiveMsgId = mId;
+    if (parsed.lf.d === todayKey && parsed.lf.id) {
+      meta.archiveDate = todayKey;
+      meta.archiveFileId = String(parsed.lf.id);
+      meta.archiveHash = String(parsed.lf.h || '');
+    }
+  }
+
+  // Only merge scores/events/writing/quiz if the pinned scoreboard is for today
+  if (parsed.d !== todayKey) return;
+
+  if (parsed.lc && record && record.linkCode === 'IG-DEFAULT') {
+    const lc = normalizeCode(parsed.lc);
+    if (lc) {
+      const targetRec = getOrCreateLinkRecord(lc);
+      targetRec.chatId = key;
+      codeByChatId.set(key, lc);
+    }
+  }
+
+  const shortMap = {
+    sp: 'speaking',
+    li: 'listening',
+    re: 'reading',
+    wr: 'writing',
+    vo: 'vocab',
+    gr: 'grammar'
+  };
+
+  if (parsed.s && typeof parsed.s === 'object' && record) {
+    const cloudSkills = {};
+    for (const [short, full] of Object.entries(shortMap)) {
+      const tuple = parsed.s[short];
+      if (!Array.isArray(tuple)) continue;
+      cloudSkills[full] = {
+        seconds: Math.max(0, Math.round(Number(tuple[0]) || 0)),
+        score: Math.min(100, Math.max(0, Math.round(Number(tuple[1]) || 0))),
+        completed: Boolean(tuple[2])
+      };
+    }
+    record.latestSummary = mergeDailySummaries(
+      record.latestSummary,
+      { date: todayKey, skills: cloudSkills },
+      todayKey
+    );
+  }
+
+  if (Array.isArray(parsed.ev)) {
+    if (!eventsByChatId.has(key)) eventsByChatId.set(key, new Map());
+    const chatDateMap = eventsByChatId.get(key);
+    if (!chatDateMap.has(todayKey)) chatDateMap.set(todayKey, []);
+    const chatList = chatDateMap.get(todayKey);
+    const seenChat = new Set(chatList.map((e) => e.id));
+
+    let recList = null;
+    let seenRec = null;
+    if (record) {
+      if (!record.eventsByDate.has(todayKey)) record.eventsByDate.set(todayKey, []);
+      recList = record.eventsByDate.get(todayKey);
+      seenRec = new Set(recList.map((e) => e.id));
+    }
+
+    for (const item of parsed.ev) {
+      if (!item || !item.id) continue;
+      const skill = CODE_TO_SKILL[item.k];
+      if (!skill) continue;
+      const ev = {
+        id: String(item.id),
+        date: todayKey,
+        skill,
+        seconds: Math.max(0, Math.round(Number(item.sec) || 0)),
+        score: Math.min(100, Math.max(0, Math.round(Number(item.sc) || 0))),
+        completed: Boolean(item.c),
+        note: `Selesai via Telegram (${skill})`
+      };
+      if (!seenChat.has(ev.id)) {
+        chatList.push(ev);
+        seenChat.add(ev.id);
+      }
+      if (recList && !seenRec.has(ev.id)) {
+        recList.push(ev);
+        seenRec.add(ev.id);
+      }
+    }
+    if (chatList.length > 60) chatList.splice(0, chatList.length - 60);
+    if (recList && recList.length > 50) recList.splice(0, recList.length - 50);
+  }
+
+  if (parsed.w && !pendingWritingByChatId.has(key)) {
+    const restored = deserializePendingWriting(parsed.w);
+    if (restored) pendingWritingByChatId.set(key, restored);
+  }
+
+  if (Array.isArray(parsed.q) && parsed.q.length === 4) {
+    meta.lastQuizState = parsed.q;
+  }
+
+  saveTelegramState();
+}
+
+async function loadCloudState(chatId, todayKey = getJakartaNow().dateKey, { force = false, ttlMs = CLOUD_LOAD_TTL_MS } = {}) {
+  const key = String(chatId || getDefaultChatId() || '');
+  if (!key || !getBotToken()) return null;
+  const meta = getCloudMeta(key);
+  if (!force && meta.lastLoadedAt > 0 && Date.now() - meta.lastLoadedAt < ttlMs) {
+    return meta;
+  }
+
+  try {
+    const chat = await telegramApi('getChat', { chat_id: key });
+    meta.lastLoadedAt = Date.now();
+    const pinned = chat?.pinned_message;
+    const pinnedText = String(pinned?.text || pinned?.caption || '');
+    if (pinned?.message_id && pinnedText.includes(SCOREBOARD_MARKER)) {
+      meta.scoreboardMsgId = Number(pinned.message_id);
+      const parsed = parseCloudStateFromText(pinnedText);
+      if (parsed) {
+        const linkedCode = ensureAutoLinkedCode(key);
+        const record = getOrCreateLinkRecord(linkedCode);
+        applyParsedCloudState(key, record, parsed, todayKey);
+        meta.lastScoreSig = computeSummarySignature(buildMergedDailySummary(record, todayKey));
+      }
+    }
+    saveTelegramState();
+    return meta;
+  } catch (err) {
+    console.warn('[Telegram Cloud Load Warning]:', err?.message || err);
+    return meta;
+  }
+}
+
+async function saveCloudState(chatId, todayKey = getJakartaNow().dateKey, recordOverride = null, { allowCreate = true } = {}) {
+  const key = String(chatId || recordOverride?.chatId || getDefaultChatId() || '');
+  if (!key || !getBotToken()) return false;
+
+  const meta = getCloudMeta(key);
+  const record = recordOverride || getOrCreateLinkRecord(ensureAutoLinkedCode(key));
+  const text = formatCloudScoreboardText(record, todayKey, key);
+  meta.lastScoreSig = computeSummarySignature(buildMergedDailySummary(record, todayKey));
+
+  const tryEdit = async (msgId) => {
+    try {
+      await telegramApi('editMessageText', {
+        chat_id: key,
+        message_id: msgId,
+        text
+      });
+      return true;
+    } catch (err) {
+      const msg = String(err?.message || '');
+      if (/message is not modified/i.test(msg)) return true;
+      if (/message to edit not found|message can't be edited|MESSAGE_ID_INVALID/i.test(msg)) return false;
+      console.warn('[Telegram Cloud Edit Warning]:', msg);
+      return false;
+    }
+  };
+
+  if (meta.scoreboardMsgId > 0) {
+    const edited = await tryEdit(meta.scoreboardMsgId);
+    if (edited) {
+      saveTelegramState();
+      return true;
+    }
+    meta.scoreboardMsgId = 0;
+  }
+
+  // Try discovering existing pinned scoreboard before creating a new one (prevents duplicates across cold starts)
+  if (!meta.lastLoadedAt) {
+    await loadCloudState(key, todayKey, { force: true });
+    if (meta.scoreboardMsgId > 0) {
+      const edited = await tryEdit(meta.scoreboardMsgId);
+      if (edited) {
+        saveTelegramState();
+        return true;
+      }
+      meta.scoreboardMsgId = 0;
+    }
+  }
+
+  if (!allowCreate) return false;
+
+  try {
+    const sent = await telegramApi('sendMessage', {
+      chat_id: key,
+      text,
+      disable_notification: true
+    });
+    if (sent?.message_id) {
+      meta.scoreboardMsgId = Number(sent.message_id);
+      meta.lastLoadedAt = Date.now();
+      saveTelegramState();
+      try {
+        await telegramApi('pinChatMessage', {
+          chat_id: key,
+          message_id: sent.message_id,
+          disable_notification: true
+        });
+      } catch (pinErr) {
+        console.warn('[Telegram Pin Warning]:', pinErr?.message || pinErr);
+      }
+      return true;
+    }
+  } catch (err) {
+    console.warn('[Telegram Cloud Create Warning]:', err?.message || err);
+  }
+  return false;
+}
+
+function computeLessonBundleHash(lessons) {
+  const summary = Array.from(DAILY_LESSON_SKILLS)
+    .sort()
+    .map((sk) => {
+      const p = lessons[sk];
+      if (!p) return `${sk}:0`;
+      const len = JSON.stringify(p).length;
+      const qCount = Array.isArray(p.quizzes) ? p.quizzes.length : Array.isArray(p.items) ? p.items.length : 0;
+      return `${sk}:${qCount}:${len}`;
+    })
+    .join('|');
+  return crypto.createHash('sha1').update(summary).digest('hex').slice(0, 12);
+}
+
+async function uploadDailyLessonBundle(chatId, todayKey, lessons, meta) {
+  const token = getBotToken();
+  if (!token || !chatId) return null;
+  const key = String(chatId);
+  const hash = computeLessonBundleHash(lessons);
+  if (meta.archiveDate === todayKey && meta.archiveFileId && meta.archiveHash === hash) {
+    return meta;
+  }
+
+  const bundleObj = { date: todayKey, lessons };
+  const blob = new Blob([JSON.stringify(bundleObj)], { type: 'application/json' });
+  const filename = `inggrisku-${todayKey}.json`;
+  const caption = `🔒 Arsip sinkron materi harian Inggrisku (${todayKey}). Jangan dihapus agar soal Web & Telegram selalu sama dan kuis tidak restart.`;
+
+  // Reuse existing archive message via editMessageMedia so zero extra chat clutter is ever sent
+  if (meta.archiveMsgId > 0) {
+    try {
+      const form = new FormData();
+      form.append('chat_id', key);
+      form.append('message_id', String(meta.archiveMsgId));
+      form.append(
+        'media',
+        JSON.stringify({
+          type: 'document',
+          media: 'attach://file',
+          caption
+        })
+      );
+      form.append('file', blob, filename);
+
+      const res = await fetch(`https://api.telegram.org/bot${token}/editMessageMedia`, {
+        method: 'POST',
+        body: form
+      });
+      const data = await res.json().catch(() => ({ ok: false }));
+      if (data.ok && data.result?.document?.file_id) {
+        meta.archiveDate = todayKey;
+        meta.archiveFileId = String(data.result.document.file_id);
+        meta.archiveHash = hash;
+        meta.archiveMsgId = Number(data.result.message_id || meta.archiveMsgId);
+        saveTelegramState();
+        return meta;
+      }
+    } catch {
+      // Fallback below to creating a fresh single archive message
+    }
+  }
+
+  try {
+    const form = new FormData();
+    form.append('chat_id', key);
+    form.append('disable_notification', 'true');
+    form.append('caption', caption);
+    form.append('document', blob, filename);
+
+    const res = await fetch(`https://api.telegram.org/bot${token}/sendDocument`, {
+      method: 'POST',
+      body: form
+    });
+    const data = await res.json().catch(() => ({ ok: false }));
+    if (data.ok && data.result?.document?.file_id) {
+      meta.archiveDate = todayKey;
+      meta.archiveFileId = String(data.result.document.file_id);
+      meta.archiveHash = hash;
+      meta.archiveMsgId = Number(data.result.message_id) || 0;
+      saveTelegramState();
+      return meta;
+    }
+  } catch (err) {
+    console.warn('[Telegram Lesson Archive Upload Warning]:', err?.message || err);
+  }
+  return null;
+}
+
+async function downloadDailyLessonBundle(fileId, todayKey) {
+  const token = getBotToken();
+  if (!token || !fileId) return false;
+  try {
+    const info = await telegramApi('getFile', { file_id: fileId });
+    if (!info?.file_path) return false;
+    const res = await fetch(`https://api.telegram.org/file/bot${token}/${info.file_path}`);
+    if (!res.ok) return false;
+    const parsed = await res.json().catch(() => null);
+    if (!parsed || parsed.date !== todayKey || !parsed.lessons || typeof parsed.lessons !== 'object') {
+      return false;
+    }
+    let loadedCount = 0;
+    for (const [sk, payload] of Object.entries(parsed.lessons)) {
+      if (!DAILY_LESSON_SKILLS.has(sk) || !payload || typeof payload !== 'object') continue;
+      if (sk === 'listening' && hasIndonesianListeningLeak(payload)) continue;
+      const existing = getCachedDailyLesson(sk, todayKey);
+      const existingGood = existing && hasEnoughQuizzes(sk, existing);
+      const incomingGood = hasEnoughQuizzes(sk, payload);
+      if (!existing || (!existingGood && incomingGood)) {
+        setCachedDailyLesson(sk, payload, todayKey);
+        loadedCount++;
+      }
+    }
+    return loadedCount > 0;
+  } catch (err) {
+    console.warn('[Telegram Lesson Archive Download Warning]:', err?.message || err);
+    return false;
+  }
+}
+
+async function syncDailyLessonBundleToCloud(chatId, todayKey = getJakartaDateKey(), recordOverride = null) {
+  const key = String(chatId || recordOverride?.chatId || getDefaultChatId() || '');
+  if (!key || !getBotToken()) return false;
+  const meta = getCloudMeta(key);
+  if (!meta.lastLoadedAt) {
+    await loadCloudState(key, todayKey, { force: true });
+  }
+  // Pull existing archive first so we merge rather than overwrite other skills
+  if (meta.archiveDate === todayKey && meta.archiveFileId) {
+    await downloadDailyLessonBundle(meta.archiveFileId, todayKey);
+  }
+  const lessons = getAllCachedDailyLessons(todayKey);
+  const filtered = {};
+  for (const sk of DAILY_LESSON_SKILLS) {
+    if (lessons[sk] && !(sk === 'listening' && hasIndonesianListeningLeak(lessons[sk]))) {
+      filtered[sk] = lessons[sk];
+    }
+  }
+  if (Object.keys(filtered).length === 0) return false;
+  const prevHash = meta.archiveHash;
+  const prevDate = meta.archiveDate;
+  const uploaded = await uploadDailyLessonBundle(key, todayKey, filtered, meta);
+  if (uploaded && (prevHash !== meta.archiveHash || prevDate !== meta.archiveDate)) {
+    await saveCloudState(key, todayKey, recordOverride);
+    return true;
+  }
+  return false;
+}
+
+export async function ensureDailyLessonLoadedFromCloud(skill, todayKey = getJakartaDateKey(), chatId = '') {
+  const key = String(chatId || getDefaultChatId() || '');
+  if (!key || !getBotToken()) return null;
+  const meta = await loadCloudState(key, todayKey, { ttlMs: PUSH_CLOUD_LOAD_TTL_MS });
+  if (meta?.archiveDate === todayKey && meta?.archiveFileId) {
+    await downloadDailyLessonBundle(meta.archiveFileId, todayKey);
+  }
+  const cached = getCachedDailyLesson(skill, todayKey);
+  if (cached && !(skill === 'listening' && hasIndonesianListeningLeak(cached)) && hasEnoughQuizzes(skill, cached)) {
+    return cached;
+  }
+  return null;
+}
+
+export async function persistDailyLessonToCloud(skill, payload, todayKey = getJakartaDateKey()) {
+  if (!DAILY_LESSON_SKILLS.has(skill) || !payload || typeof payload !== 'object') return false;
+  const defaultChat = getDefaultChatId();
+  if (!defaultChat || !getBotToken()) return false;
+  try {
+    return await syncDailyLessonBundleToCloud(defaultChat, todayKey);
+  } catch {
+    return false;
+  }
+}
+
 export async function getBotInfo() {
   if (!getBotToken()) return null;
   if (cachedBotInfo) return cachedBotInfo;
@@ -805,16 +1580,26 @@ function hasEnoughQuizzes(skill, payload) {
   return list.length >= min;
 }
 
-async function getSharedWebLesson(skill, todayKey = getJakartaDateKey()) {
+async function getSharedWebLesson(skill, todayKey = getJakartaDateKey(), chatId = '') {
+  const isValidLesson = (item) => {
+    if (!item || typeof item !== 'object') return false;
+    if (skill === 'listening' && hasIndonesianListeningLeak(item)) return false;
+    if (!hasEnoughQuizzes(skill, item)) return false;
+    return true;
+  };
+
   const cached = getCachedDailyLesson(skill, todayKey);
-  const badListening = skill === 'listening' && cached && hasIndonesianListeningLeak(cached);
-  const tooFewQuizzes = cached && !hasEnoughQuizzes(skill, cached);
-  if (cached && !badListening && !tooFewQuizzes) return cached;
+  if (isValidLesson(cached)) return cached;
+
+  // On a cold Vercel serverless container, restore the exact daily lesson from Telegram archive first!
+  const cloudLesson = await ensureDailyLessonLoadedFromCloud(skill, todayKey, chatId);
+  if (isValidLesson(cloudLesson)) return cloudLesson;
 
   const fresh = await invokeWebLessonHandler(skill, todayKey);
   const badFresh = skill === 'listening' && hasIndonesianListeningLeak(fresh);
   if (!badFresh) {
     setCachedDailyLesson(skill, fresh, todayKey);
+    await syncDailyLessonBundleToCloud(chatId || getDefaultChatId(), todayKey);
   }
   return fresh;
 }
@@ -842,9 +1627,9 @@ function convertWebQuizItemToTelegram(item, transcript = '') {
   };
 }
 
-async function generateVocabPack() {
+async function generateVocabPack(chatId = '') {
   const todayKey = getJakartaDateKey();
-  const webData = await getSharedWebLesson('vocab', todayKey);
+  const webData = await getSharedWebLesson('vocab', todayKey, chatId);
   const words = Array.isArray(webData.words) ? webData.words : [];
   const quizzes = (Array.isArray(webData.quizzes) ? webData.quizzes : [])
     .map((q) => convertWebQuizItemToTelegram(q))
@@ -853,9 +1638,9 @@ async function generateVocabPack() {
   return { words, quizzes };
 }
 
-async function generateReadingPack() {
+async function generateReadingPack(chatId = '') {
   const todayKey = getJakartaDateKey();
-  const webData = await getSharedWebLesson('reading', todayKey);
+  const webData = await getSharedWebLesson('reading', todayKey, chatId);
   const title = String(webData.theme || webData.title || 'Daily Reading');
   const passageParts = [webData.paragraph1, webData.paragraph2, webData.paragraph3]
     .filter(Boolean)
@@ -881,9 +1666,9 @@ async function generateReadingPack() {
   return { title, passage, vocabularyMap, quizzes };
 }
 
-async function generateGrammarPack() {
+async function generateGrammarPack(chatId = '') {
   const todayKey = getJakartaDateKey();
-  const webData = await getSharedWebLesson('grammar', todayKey);
+  const webData = await getSharedWebLesson('grammar', todayKey, chatId);
   const examples = (Array.isArray(webData.examples) ? webData.examples : []).map((ex) => {
     if (typeof ex === 'string') return ex;
     if (ex && typeof ex === 'object') {
@@ -907,9 +1692,9 @@ async function generateGrammarPack() {
   };
 }
 
-async function generateListeningPack() {
+async function generateListeningPack(chatId = '') {
   const todayKey = getJakartaDateKey();
-  const webData = await getSharedWebLesson('listening', todayKey);
+  const webData = await getSharedWebLesson('listening', todayKey, chatId);
   const items = Array.isArray(webData.items) ? webData.items : [];
   const quizzes = items.length > 0
     ? items
@@ -927,22 +1712,38 @@ async function generateListeningPack() {
   };
 }
 
+async function loadQuizPackForSkill(skill, chatId = '') {
+  if (skill === 'vocab') return generateVocabPack(chatId);
+  if (skill === 'reading') return generateReadingPack(chatId);
+  if (skill === 'grammar') return generateGrammarPack(chatId);
+  if (skill === 'listening') return generateListeningPack(chatId);
+  return { quizzes: [] };
+}
+
 async function sendQuizQuestion(chatId, skill) {
   const session = activeQuizByChatId.get(String(chatId));
   if (!session || session.skill !== skill) return;
   const q = session.quizzes[session.index];
   if (!q) return;
 
+  const tsMin = Number.isInteger(session.tsMin)
+    ? session.tsMin
+    : getQuizTimestampMinute(session.startedAt || Date.now());
+  session.tsMin = tsMin;
+
   const opts = (q.options || []).slice(0, 4);
   const rows = opts.map((opt, idx) => [
     {
       text: `${String.fromCharCode(65 + idx)}. ${opt}`.slice(0, 62),
-      callback_data: `ans:${skill}:${session.index}:${idx}`
+      callback_data: buildStatelessQuizCallback(skill, session.index, idx, session.correct, tsMin)
     }
   ]);
   if (session.index > 0) {
     rows.push([
-      { text: `🛑 Selesai & Simpan Nilai (${session.correct}/${session.index})`, callback_data: `qstop:${skill}` }
+      {
+        text: `🛑 Selesai & Simpan Nilai (${session.correct}/${session.index})`,
+        callback_data: buildStatelessQuizStopCallback(skill, session.index, session.correct, tsMin)
+      }
     ]);
   }
   const keyboard = { inline_keyboard: rows };
@@ -1042,6 +1843,7 @@ async function startTelegramWritingMode(chatId, linkCode, mode, difficulty = 'me
       startedAt: Date.now()
     });
     saveTelegramState();
+    await saveCloudState(key, todayDateKey);
 
     const dirTitle = mode === 'en_to_id'
       ? '🇬🇧 → 🇮🇩 Terjemahkan ke Bahasa Indonesia'
@@ -1078,6 +1880,7 @@ async function startTelegramWritingMode(chatId, linkCode, mode, difficulty = 'me
       startedAt: Date.now()
     });
     saveTelegramState();
+    await saveCloudState(key, todayDateKey);
 
     const kwLine = (chal.requiredKeywords || []).length > 0
       ? `\n🏷️ Kata kunci wajib: ${chal.requiredKeywords.join(', ')}`
@@ -1125,6 +1928,7 @@ async function startTelegramWritingMode(chatId, linkCode, mode, difficulty = 'me
     startedAt: Date.now()
   });
   saveTelegramState();
+  await saveCloudState(key, todayDateKey);
 
   await sendMessage(
     key,
@@ -1150,6 +1954,11 @@ export async function dispatchTelegramAction(chatId, linkCode, action, payload =
   const isManual = Boolean(payload.manual);
   const { dateKey: todayDateKey } = getJakartaNow();
   const ledger = getAutoLedger(targetChatId, todayDateKey);
+
+  // Always hydrate latest persistent scores/events from Telegram pinned scoreboard on cold containers
+  if (['progress', 'finish', 'semangat', 'vocab', 'reading', 'grammar', 'listening', 'writing'].includes(action)) {
+    await loadCloudState(targetChatId, todayDateKey, { force: action === 'finish' || action === 'progress' });
+  }
 
   if (action === 'semangat') {
     if (!isManual && ledger.morningSent) {
@@ -1219,29 +2028,34 @@ export async function dispatchTelegramAction(chatId, linkCode, action, payload =
   }
 
   if (action === 'vocab') {
-    const pack = await generateVocabPack();
+    const pack = await generateVocabPack(targetChatId);
     const wordLines = pack.words.map((w, i) => {
       const pron = w.pronunciation ? ` /${w.pronunciation}/` : '';
       return `${i + 1}. ${w.word}${pron} — ${w.meaning}\n   Contoh: "${w.example}"`;
     }).join('\n');
     await sendMessage(targetChatId, `📚 Daily Vocab Hari Ini (Sama Persis dengan Web)\n\n${wordLines}\n\nSekarang jawab ${pack.quizzes.length} soal menjebak di bawah (semua opsi A–D murni dari 5 kosakata hari ini)! ✅`);
     if (pack.quizzes.length > 0) {
+      const startedAt = Date.now();
+      const tsMin = getQuizTimestampMinute(startedAt);
       activeQuizByChatId.set(targetChatId, {
         skill: 'vocab',
         linkCode: record.linkCode,
         quizzes: pack.quizzes,
         index: 0,
         correct: 0,
-        startedAt: Date.now()
+        startedAt,
+        tsMin
       });
+      getCloudMeta(targetChatId).lastQuizState = [SKILL_TO_CODE.vocab, 0, 0, tsMin];
       saveTelegramState();
+      await saveCloudState(targetChatId, todayDateKey, record);
       await sendQuizQuestion(targetChatId, 'vocab');
     }
     return { sent: true };
   }
 
   if (action === 'reading') {
-    const pack = await generateReadingPack();
+    const pack = await generateReadingPack(targetChatId);
     const vocabLines = pack.vocabularyMap
       ? Object.entries(pack.vocabularyMap)
           .slice(0, 6)
@@ -1251,53 +2065,68 @@ export async function dispatchTelegramAction(chatId, linkCode, action, payload =
     const vocabBlock = vocabLines ? `\n\n📌 Kosakata Kunci:\n${vocabLines}` : '';
     await sendMessage(targetChatId, `📖 Reading: ${pack.title} (Sama Persis dengan Web)\n\n${pack.passage}${vocabBlock}\n\nJawab ${pack.quizzes.length} pertanyaan pemahaman berikut untuk menandai tugas Reading selesai di Web! ✅`);
     if (pack.quizzes.length > 0) {
+      const startedAt = Date.now();
+      const tsMin = getQuizTimestampMinute(startedAt);
       activeQuizByChatId.set(targetChatId, {
         skill: 'reading',
         linkCode: record.linkCode,
         quizzes: pack.quizzes,
         index: 0,
         correct: 0,
-        startedAt: Date.now()
+        startedAt,
+        tsMin
       });
+      getCloudMeta(targetChatId).lastQuizState = [SKILL_TO_CODE.reading, 0, 0, tsMin];
       saveTelegramState();
+      await saveCloudState(targetChatId, todayDateKey, record);
       await sendQuizQuestion(targetChatId, 'reading');
     }
     return { sent: true };
   }
 
   if (action === 'grammar') {
-    const pack = await generateGrammarPack();
+    const pack = await generateGrammarPack(targetChatId);
     const examples = (pack.examples || []).map((e) => `• ${e}`).join('\n');
     const noteBlock = pack.usageNotes ? `\n\n💡 Catatan: ${pack.usageNotes}` : '';
     await sendMessage(targetChatId, `⚙️ Grammar Hari Ini: ${pack.topic} (Sama Persis dengan Web)\n\n${pack.explanation}\n\nRumus: ${pack.formula}\n${examples}${noteBlock}\n\nJawab ${pack.quizzes.length} soal latihan di bawah agar benar-benar menguasai topik hari ini! ✅`);
     if (pack.quizzes.length > 0) {
+      const startedAt = Date.now();
+      const tsMin = getQuizTimestampMinute(startedAt);
       activeQuizByChatId.set(targetChatId, {
         skill: 'grammar',
         linkCode: record.linkCode,
         quizzes: pack.quizzes,
         index: 0,
         correct: 0,
-        startedAt: Date.now()
+        startedAt,
+        tsMin
       });
+      getCloudMeta(targetChatId).lastQuizState = [SKILL_TO_CODE.grammar, 0, 0, tsMin];
       saveTelegramState();
+      await saveCloudState(targetChatId, todayDateKey, record);
       await sendQuizQuestion(targetChatId, 'grammar');
     }
     return { sent: true };
   }
 
   if (action === 'listening') {
-    const pack = await generateListeningPack();
+    const pack = await generateListeningPack(targetChatId);
     await sendMessage(targetChatId, `🎧 Listening Hari Ini: ${pack.theme} (Sama Persis dengan Web)\n\nAda ${pack.quizzes.length} soal dialog Bahasa Inggris. Setiap dialog tampil tepat di atas soal agar persis seperti di Web! ✅`);
     if (pack.quizzes.length > 0) {
+      const startedAt = Date.now();
+      const tsMin = getQuizTimestampMinute(startedAt);
       activeQuizByChatId.set(targetChatId, {
         skill: 'listening',
         linkCode: record.linkCode,
         quizzes: pack.quizzes,
         index: 0,
         correct: 0,
-        startedAt: Date.now()
+        startedAt,
+        tsMin
       });
+      getCloudMeta(targetChatId).lastQuizState = [SKILL_TO_CODE.listening, 0, 0, tsMin];
       saveTelegramState();
+      await saveCloudState(targetChatId, todayDateKey, record);
       await sendQuizQuestion(targetChatId, 'listening');
     }
     return { sent: true };
@@ -1493,6 +2322,8 @@ async function finishTelegramSpeaking(chatId, linkCode) {
 
   const elapsedSec = Math.max(60, Math.min(3600, Math.round((Date.now() - session.startedAt) / 1000)));
   const score = Math.min(100, Math.max(50, 55 + session.turns * 8));
+  const { dateKey: todayKey } = getJakartaNow();
+  await loadCloudState(key, todayKey);
   recordTelegramEvent(session.linkCode || linkCode, {
     skill: 'speaking',
     seconds: elapsedSec,
@@ -1500,52 +2331,136 @@ async function finishTelegramSpeaking(chatId, linkCode) {
     completed: elapsedSec >= 120 || session.turns >= 3,
     note: `Speaking (${session.role}) via Telegram Voice/Chat (${session.turns} giliran)`
   });
+  await saveCloudState(key, todayKey);
 
   const mins = Math.max(1, Math.round(elapsedSec / 60));
   await sendMessage(
     chatId,
-    `🎉 Sesi Speaking (${session.role}) Selesai!\n⏱️ Durasi tercatat: ~${mins} menit (${session.turns} giliran)\n📊 Skor sementara: ${score}/100\n\n✅ Otomatis terakumulasi dengan waktu Speaking di Web App!`,
+    `🎉 Sesi Speaking (${session.role}) Selesai!\n⏱️ Durasi tercatat: ~${mins} menit (${session.turns} giliran)\n📊 Skor sementara: ${score}/100\n\n✅ Tersimpan permanen & tersinkron ke Web App!`,
     mainMenuKeyboard()
   );
 }
 
-async function finishActiveQuizEarly(chatId, skill) {
+async function restoreQuizSessionFromCloud(chatId, skill, qIndex, correctSoFar, tsMin) {
+  const key = String(chatId);
+  const { dateKey: todayKey } = getJakartaNow();
+  await loadCloudState(key, todayKey);
+  const pack = await loadQuizPackForSkill(skill, key);
+  if (!pack || !Array.isArray(pack.quizzes) || pack.quizzes.length === 0) return null;
+  const linkedCode = ensureAutoLinkedCode(key);
+  const restored = {
+    skill,
+    linkCode: linkedCode,
+    quizzes: pack.quizzes,
+    index: Math.max(0, Math.min(pack.quizzes.length - 1, Number(qIndex) || 0)),
+    correct: Math.max(0, Math.min(pack.quizzes.length, Number(correctSoFar) || 0)),
+    startedAt: estimateStartedAtFromTsMin(tsMin),
+    tsMin: Number(tsMin) || getQuizTimestampMinute()
+  };
+  activeQuizByChatId.set(key, restored);
+  saveTelegramState();
+  return restored;
+}
+
+async function finishActiveQuizEarly(chatId, skill, statelessMeta = null) {
   ensureTelegramStateLoaded();
   const key = String(chatId);
-  const session = activeQuizByChatId.get(key);
-  if (!session || (skill && session.skill !== skill)) {
+  const { dateKey: todayKey } = getJakartaNow();
+  await loadCloudState(key, todayKey);
+
+  let session = activeQuizByChatId.get(key);
+  let answered = session ? session.index : 0;
+  let correctCount = session ? session.correct : 0;
+  let startedAt = session ? session.startedAt : Date.now() - 180000;
+  let totalCount = session?.quizzes?.length || 0;
+  let effectiveSkill = session?.skill || skill;
+  let linkCode = session?.linkCode || ensureAutoLinkedCode(key);
+
+  if ((!session || (skill && session.skill !== skill)) && statelessMeta) {
+    effectiveSkill = statelessMeta.skill;
+    answered = statelessMeta.answered;
+    correctCount = statelessMeta.correctSoFar;
+    startedAt = estimateStartedAtFromTsMin(statelessMeta.tsMin);
+    const pack = await loadQuizPackForSkill(effectiveSkill, key);
+    totalCount = pack?.quizzes?.length || answered;
+    linkCode = ensureAutoLinkedCode(key);
+  } else if (!session || (skill && session.skill !== skill)) {
     await sendMessage(chatId, 'Tidak ada kuis aktif saat ini. Ketik /menu untuk mulai latihan.', mainMenuKeyboard());
     return;
   }
-  const answered = Math.max(1, session.index);
-  const score = Math.round((session.correct / answered) * 100);
-  const elapsedSec = Math.max(120, Math.min(1800, Math.round((Date.now() - session.startedAt) / 1000)));
-  recordTelegramEvent(session.linkCode, {
-    skill: session.skill,
+
+  const safeAnswered = Math.max(1, answered);
+  const safeCorrect = Math.min(safeAnswered, Math.max(0, correctCount));
+  const score = Math.round((safeCorrect / safeAnswered) * 100);
+  const elapsedSec = Math.max(120, Math.min(1800, Math.round((Date.now() - startedAt) / 1000)));
+  recordTelegramEvent(linkCode, {
+    skill: effectiveSkill,
     seconds: elapsedSec,
     score,
     completed: true,
-    note: `Kuis ${session.skill} disimpan (${session.correct}/${answered} terjawab dari ${session.quizzes.length})`
+    note: `Kuis ${effectiveSkill} disimpan (${safeCorrect}/${safeAnswered} terjawab${totalCount ? ` dari ${totalCount}` : ''})`
   });
   activeQuizByChatId.delete(key);
+  getCloudMeta(key).lastQuizState = null;
   saveTelegramState();
+  await saveCloudState(key, todayKey);
 
   await sendMessage(
     chatId,
-    `✅ Kuis ${session.skill.toUpperCase()} Disimpan!\n⭐ Skor sementara: ${score}/100 (Benar ${session.correct}/${answered} soal terjawab)\nProgres otomatis tersinkron ke Web App!`,
+    `✅ Kuis ${effectiveSkill.toUpperCase()} Disimpan!\n⭐ Skor sementara: ${score}/100 (Benar ${safeCorrect}/${safeAnswered} soal terjawab)\nTersimpan permanen & otomatis tersinkron ke Web App!`,
     mainMenuKeyboard()
   );
 }
 
-async function handleQuizAnswer(chatId, callbackQueryId, skill, qIndex, choiceIdx) {
+async function handleQuizAnswer(chatId, callbackQueryId, skill, qIndex, choiceIdx, statelessMeta = null) {
   ensureTelegramStateLoaded();
   const key = String(chatId);
-  const session = activeQuizByChatId.get(key);
+  const { dateKey: todayKey } = getJakartaNow();
   try {
     await telegramApi('answerCallbackQuery', { callback_query_id: callbackQueryId });
   } catch {}
 
-  if (!session || session.skill !== skill || session.index !== qIndex) {
+  let session = activeQuizByChatId.get(key);
+
+  // If this Vercel serverless container is cold (no session in RAM or /tmp),
+  // seamlessly reconstruct the exact quiz session from the stateless button payload + cloud archive!
+  if ((!session || session.skill !== skill) && statelessMeta) {
+    await loadCloudState(key, todayKey);
+    const meta = getCloudMeta(key);
+    if (
+      Array.isArray(meta.lastQuizState) &&
+      meta.lastQuizState[0] === SKILL_TO_CODE[skill] &&
+      Number(meta.lastQuizState[3]) === statelessMeta.tsMin &&
+      Number(meta.lastQuizState[1]) > statelessMeta.qIndex
+    ) {
+      // Stale duplicate tap on an already-answered question across cold containers
+      return;
+    }
+    session = await restoreQuizSessionFromCloud(
+      key,
+      skill,
+      statelessMeta.qIndex,
+      statelessMeta.correctSoFar,
+      statelessMeta.tsMin
+    );
+  }
+
+  if (!session || session.skill !== skill) {
+    await sendMessage(chatId, 'Kuis ini sudah selesai atau diperbarui. Ketik /menu untuk latihan baru.', mainMenuKeyboard());
+    return;
+  }
+
+  // Ignore duplicate taps on earlier questions while warm
+  if (session.index > qIndex) return;
+
+  // If stateless button is slightly ahead of warm RAM, align cleanly without restarting
+  if (statelessMeta && session.index < qIndex && qIndex < session.quizzes.length) {
+    session.index = qIndex;
+    session.correct = statelessMeta.correctSoFar;
+    session.tsMin = statelessMeta.tsMin;
+  }
+
+  if (session.index !== qIndex || !session.quizzes[qIndex]) {
     await sendMessage(chatId, 'Kuis ini sudah selesai atau diperbarui. Ketik /menu untuk latihan baru.', mainMenuKeyboard());
     return;
   }
@@ -1563,12 +2478,18 @@ async function handleQuizAnswer(chatId, callbackQueryId, skill, qIndex, choiceId
   );
 
   session.index++;
+  const meta = getCloudMeta(key);
+  const tsMin = Number.isInteger(session.tsMin) ? session.tsMin : getQuizTimestampMinute(session.startedAt);
+  session.tsMin = tsMin;
+
   if (session.index < session.quizzes.length) {
+    meta.lastQuizState = [SKILL_TO_CODE[skill], session.index, session.correct, tsMin];
     saveTelegramState();
     await sendQuizQuestion(chatId, skill);
   } else {
     const score = Math.round((session.correct / session.quizzes.length) * 100);
     const elapsedSec = Math.max(120, Math.min(1800, Math.round((Date.now() - session.startedAt) / 1000)));
+    await loadCloudState(key, todayKey);
     recordTelegramEvent(session.linkCode, {
       skill,
       seconds: elapsedSec,
@@ -1577,11 +2498,13 @@ async function handleQuizAnswer(chatId, callbackQueryId, skill, qIndex, choiceId
       note: `Kuis ${skill} selesai di Telegram (${session.correct}/${session.quizzes.length})`
     });
     activeQuizByChatId.delete(key);
+    meta.lastQuizState = null;
     saveTelegramState();
+    await saveCloudState(key, todayKey);
 
     await sendMessage(
       chatId,
-      `🎉 Sesi ${skill.toUpperCase()} Selesai!\n⭐ +${score} Poin (Skor: ${score}/100 • Benar ${session.correct}/${session.quizzes.length})\n💬 Kerja bagus! Sedikit demi sedikit kefasihanmu makin terasa.\n✅ Progres otomatis disinkronkan ke Web App!`,
+      `🎉 Sesi ${skill.toUpperCase()} Selesai!\n⭐ +${score} Poin (Skor: ${score}/100 • Benar ${session.correct}/${session.quizzes.length})\n💬 Kerja bagus! Sedikit demi sedikit kefasihanmu makin terasa.\n✅ Tersimpan permanen & otomatis disinkronkan ke Web App!`,
       mainMenuKeyboard()
     );
   }
@@ -1590,6 +2513,10 @@ async function handleQuizAnswer(chatId, callbackQueryId, skill, qIndex, choiceId
 async function handleWritingReply(chatId, text) {
   ensureTelegramStateLoaded();
   const key = String(chatId);
+  const { dateKey: todayKey } = getJakartaNow();
+  if (!pendingWritingByChatId.has(key)) {
+    await loadCloudState(key, todayKey);
+  }
   const pending = pendingWritingByChatId.get(key);
   if (!pending) return false;
   const wordCount = text.trim().split(/\s+/).filter(Boolean).length;
@@ -1626,6 +2553,7 @@ async function handleWritingReply(chatId, text) {
 
     const score = Math.min(100, Math.max(0, Math.round(Number(evalResult.score) || 0)));
     const elapsedSec = Math.max(120, Math.min(900, Math.round((Date.now() - pending.startedAt) / 1000)));
+    await loadCloudState(key, todayKey);
     recordTelegramEvent(pending.linkCode, {
       skill: 'writing',
       seconds: elapsedSec,
@@ -1633,13 +2561,14 @@ async function handleWritingReply(chatId, text) {
       completed: true,
       note: `Terjemahan ${pending.direction === 'en_to_id' ? 'EN→ID' : 'ID→EN'} di Telegram (Skor ${score})`
     });
+    await saveCloudState(key, todayKey);
 
     const altLine = evalResult.alternativePhrasing ? `\nAlternatif lain: "${evalResult.alternativePhrasing}"` : '';
     const tipLine = evalResult.keyTip ? `\n\n📌 Tips: ${evalResult.keyTip}` : '';
 
     await sendMessage(
       chatId,
-      `🌐 Hasil Terjemahan (${pending.direction === 'en_to_id' ? '🇬🇧→🇮🇩' : '🇮🇩→🇬🇧'})\n⭐ Skor: ${score}/100\n\n✨ Terjemahan Ideal:\n"${evalResult.improvedVersion}"${altLine}\n\n🎯 Makna: ${evalResult.accuracyFeedback}\n🔍 Grammar & Kata: ${evalResult.grammarCorrection}\n💡 Gaya Alami: ${evalResult.naturalnessFeedback}${tipLine}\n\n✅ Progres otomatis tersinkron ke Web App!`,
+      `🌐 Hasil Terjemahan (${pending.direction === 'en_to_id' ? '🇬🇧→🇮🇩' : '🇮🇩→🇬🇧'})\n⭐ Skor: ${score}/100\n\n✨ Terjemahan Ideal:\n"${evalResult.improvedVersion}"${altLine}\n\n🎯 Makna: ${evalResult.accuracyFeedback}\n🔍 Grammar & Kata: ${evalResult.grammarCorrection}\n💡 Gaya Alami: ${evalResult.naturalnessFeedback}${tipLine}\n\n✅ Tersimpan permanen & otomatis tersinkron ke Web App!`,
       writingTranslationControlsKeyboard(pending.direction, pending.difficulty || 'medium')
     );
     return true;
@@ -1683,6 +2612,7 @@ async function handleWritingReply(chatId, text) {
 
   const score = Math.min(100, Math.max(0, Math.round(Number(evalResult.score) || 0)));
   const elapsedSec = Math.max(180, Math.min(900, Math.round((Date.now() - pending.startedAt) / 1000)));
+  await loadCloudState(key, todayKey);
   recordTelegramEvent(pending.linkCode, {
     skill: 'writing',
     seconds: elapsedSec,
@@ -1690,6 +2620,7 @@ async function handleWritingReply(chatId, text) {
     completed: true,
     note: `${pending.kind === 'challenge' ? 'Tantangan Writing' : 'Esai Writing'} selesai di Telegram (Skor ${score})`
   });
+  await saveCloudState(key, todayKey);
 
   const kwLine = Array.isArray(evalResult.keywordHits) && evalResult.keywordHits.length > 0
     ? `\n🏷️ Kata kunci: ${evalResult.keywordHits.map((k) => `${k.hit ? '✅' : '❌'} ${k.keyword}`).join('  ')}`
@@ -1700,7 +2631,7 @@ async function handleWritingReply(chatId, text) {
 
   await sendMessage(
     chatId,
-    `✍️ Hasil Evaluasi ${pending.kind === 'challenge' ? 'Tantangan Menulis' : 'Esai Writing'}\n⭐ Skor: ${score}/100${kwLine}\n\n🔍 Grammar: ${evalResult.grammarCorrection}${vocabLine}${natLine}\n\n✨ Versi Native:\n"${evalResult.improvedVersion}"${idLine}\n\n✅ Progres otomatis tersinkron ke Web App!`,
+    `✍️ Hasil Evaluasi ${pending.kind === 'challenge' ? 'Tantangan Menulis' : 'Esai Writing'}\n⭐ Skor: ${score}/100${kwLine}\n\n🔍 Grammar: ${evalResult.grammarCorrection}${vocabLine}${natLine}\n\n✨ Versi Native:\n"${evalResult.improvedVersion}"${idLine}\n\n✅ Tersimpan permanen & otomatis tersinkron ke Web App!`,
     writingMenuKeyboard()
   );
   return true;
@@ -1716,6 +2647,16 @@ export async function processTelegramWebhookUpdate(update) {
     const data = String(cq.data || '');
     const linkedCode = ensureAutoLinkedCode(chatId);
 
+    if (data.startsWith('aq:')) {
+      const parsed = parseStatelessQuizCallback(data);
+      if (parsed) {
+        await handleQuizAnswer(chatId, cq.id, parsed.skill, parsed.qIndex, parsed.choiceIdx, parsed);
+      } else {
+        try { await telegramApi('answerCallbackQuery', { callback_query_id: cq.id }); } catch {}
+      }
+      return;
+    }
+
     if (data.startsWith('ans:')) {
       const [, skill, qIdx, cIdx] = data.split(':');
       await handleQuizAnswer(chatId, cq.id, skill, Number(qIdx), Number(cIdx));
@@ -1725,6 +2666,14 @@ export async function processTelegramWebhookUpdate(update) {
     try {
       await telegramApi('answerCallbackQuery', { callback_query_id: cq.id });
     } catch {}
+
+    if (data.startsWith('qs:')) {
+      const parsed = parseStatelessQuizStopCallback(data);
+      if (parsed) {
+        await finishActiveQuizEarly(chatId, parsed.skill, parsed);
+      }
+      return;
+    }
 
     if (data.startsWith('qstop:')) {
       await finishActiveQuizEarly(chatId, data.slice(6));
@@ -1826,6 +2775,8 @@ export async function processTelegramWebhookUpdate(update) {
   const spkMatch = text.match(/^\/speaking\s+(\d{1,3})/i);
   if (spkMatch) {
     const mins = Math.min(180, Math.max(1, Number(spkMatch[1])));
+    const { dateKey: todayKey } = getJakartaNow();
+    await loadCloudState(chatId, todayKey);
     recordTelegramEvent(linkedCode, {
       skill: 'speaking',
       seconds: mins * 60,
@@ -1833,9 +2784,10 @@ export async function processTelegramWebhookUpdate(update) {
       completed: false,
       note: `Log Speaking ${mins} menit via Telegram`
     });
+    await saveCloudState(chatId, todayKey);
     await sendMessage(
       chatId,
-      `🎤 +${mins} menit Speaking berhasil dicatat dari Telegram!\nTotal akan otomatis terakumulasi dengan waktu belajar di Tablet, HP, dan Laptop.`,
+      `🎤 +${mins} menit Speaking berhasil dicatat dari Telegram!\nTersimpan permanen & otomatis terakumulasi dengan waktu belajar di Tablet, HP, dan Laptop.`,
       mainMenuKeyboard()
     );
     return;
@@ -1932,7 +2884,7 @@ export async function handleTelegramStatus(req, res) {
   });
 }
 
-export function handleTelegramSync(req, res) {
+export async function handleTelegramSync(req, res) {
   ensureTelegramStateLoaded();
   const code = normalizeCode(req.query?.linkCode || '');
   const { dateKey } = getJakartaNow();
@@ -1940,11 +2892,16 @@ export function handleTelegramSync(req, res) {
   const record = code ? getOrCreateLinkRecord(code) : null;
   if (record) bindDefaultChatToRecord(record);
 
+  const effectiveChatId = String(record?.chatId || getDefaultChatId() || '');
+  if (effectiveChatId && getBotToken()) {
+    await loadCloudState(effectiveChatId, targetDate, { ttlMs: CLOUD_LOAD_TTL_MS });
+  }
+
   const events = getMergedTelegramEventsForDate(record, targetDate);
   res.json({
     configured: Boolean(getBotToken()),
-    linked: Boolean(record?.chatId),
-    chatIdMasked: record?.chatId ? maskChatId(record.chatId) : '',
+    linked: Boolean(record?.chatId || effectiveChatId),
+    chatIdMasked: (record?.chatId || effectiveChatId) ? maskChatId(record?.chatId || effectiveChatId) : '',
     date: targetDate,
     events
   });
@@ -1967,17 +2924,33 @@ export async function handleTelegramPushProgress(req, res) {
   if (!record) return res.status(400).json({ error: 'linkCode tidak valid.' });
   bindDefaultChatToRecord(record);
 
+  const { dateKey: todayKey } = getJakartaNow();
+  const effectiveChatId = String(record.chatId || getDefaultChatId() || '');
+
+  // Load latest cloud scores before merging so Web never overwrites higher Telegram scores with 0
+  if (effectiveChatId && getBotToken()) {
+    await loadCloudState(effectiveChatId, todayKey, { ttlMs: PUSH_CLOUD_LOAD_TTL_MS });
+  }
+
+  const beforeSig = computeSummarySignature(buildMergedDailySummary(record, todayKey));
+
   if (displayName) record.displayName = String(displayName).slice(0, 100);
   if (dailyTargets && typeof dailyTargets === 'object') record.latestTargets = { ...DEFAULT_TARGETS, ...dailyTargets };
   if (/^[0-2][0-9]:[0-5][0-9]$/.test(telegramDailyTime || '')) record.dailyTime = telegramDailyTime;
   if (typeof telegramAutoSend === 'boolean') record.autoSend = telegramAutoSend;
-  if (summary && typeof summary === 'object') record.latestSummary = summary;
+  if (summary && typeof summary === 'object') {
+    record.latestSummary = mergeDailySummaries(record.latestSummary, summary, todayKey);
+  }
 
-  // Store Web's locked daily lesson so Telegram serves 100% identical content
+  const afterSig = computeSummarySignature(buildMergedDailySummary(record, todayKey));
+
+  // Store Web's locked daily lesson so Telegram & all Vercel instances serve 100% identical content
   // Never downgrade an already-upgraded 20/20/5 lesson with an older shorter cache
+  let lessonUpdated = false;
+  let lessonDate = todayKey;
   if (dailyLesson && typeof dailyLesson === 'object') {
     const lessonSkill = String(dailyLesson.skill || '').toLowerCase();
-    const lessonDate = /^\d{4}-\d{2}-\d{2}$/.test(dailyLesson.date || '') ? dailyLesson.date : getJakartaDateKey();
+    lessonDate = /^\d{4}-\d{2}-\d{2}$/.test(dailyLesson.date || '') ? dailyLesson.date : getJakartaDateKey();
     const lessonPayload = dailyLesson.payload;
     if (
       DAILY_LESSON_SKILLS.has(lessonSkill) &&
@@ -1988,13 +2961,26 @@ export async function handleTelegramPushProgress(req, res) {
       const existing = getCachedDailyLesson(lessonSkill, lessonDate);
       const existingGood = existing && hasEnoughQuizzes(lessonSkill, existing);
       const incomingGood = hasEnoughQuizzes(lessonSkill, lessonPayload);
-      if (!existingGood || incomingGood) {
+      if (!existing || (!existingGood && incomingGood)) {
         setCachedDailyLesson(lessonSkill, lessonPayload, lessonDate);
+        lessonUpdated = true;
       }
     }
   }
 
   saveTelegramState();
+
+  // Only edit the silent Telegram pinned scoreboard when score/completed/speaking actually changed (anti-spam / rate-limit safe)
+  if (effectiveChatId && getBotToken()) {
+    const meta = getCloudMeta(effectiveChatId);
+    const shouldSaveScore = afterSig !== beforeSig && afterSig !== meta.lastScoreSig;
+    if (shouldSaveScore) {
+      await saveCloudState(effectiveChatId, todayKey, record);
+    }
+    if (lessonUpdated) {
+      await syncDailyLessonBundleToCloud(effectiveChatId, lessonDate, record);
+    }
+  }
 
   if (notifyMessage && record.chatId && getBotToken()) {
     try {

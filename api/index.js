@@ -16,7 +16,9 @@ import {
   handleTelegramDetect,
   handleTelegramSetupWebhook,
   handleTelegramWebhook,
-  handleTelegramCron
+  handleTelegramCron,
+  ensureDailyLessonLoadedFromCloud,
+  persistDailyLessonToCloud
 } from '../server/telegram.js';
 import {
   getJakartaDateKey,
@@ -168,8 +170,16 @@ export default async function handler(req, res) {
 
     if (isDailyLockedRoute) {
       const todayKey = getJakartaDateKey();
-      const cached = getCachedDailyLesson(routeKey, todayKey);
-      const staleListening = routeKey === 'listening' && cached && hasIndonesianListeningLeak(cached);
+      let cached = getCachedDailyLesson(routeKey, todayKey);
+      let staleListening = routeKey === 'listening' && cached && hasIndonesianListeningLeak(cached);
+      if (!cached || staleListening) {
+        // Hydrate from shared Telegram daily lesson archive on cold Vercel serverless containers
+        const cloudCached = await ensureDailyLessonLoadedFromCloud(routeKey, todayKey).catch(() => null);
+        if (cloudCached) {
+          cached = cloudCached;
+          staleListening = routeKey === 'listening' && hasIndonesianListeningLeak(cached);
+        }
+      }
       if (cached && !staleListening) {
         return res.status(200).json({ ...cached, dailyLocked: true, dailyDate: todayKey });
       }
@@ -180,6 +190,8 @@ export default async function handler(req, res) {
         const badListening = routeKey === 'listening' && hasIndonesianListeningLeak(payload);
         if (statusCode >= 200 && statusCode < 300 && payload && typeof payload === 'object' && !payload.error && !badListening) {
           setCachedDailyLesson(routeKey, payload, todayKey);
+          // Best-effort persist to Telegram daily archive so other containers & Telegram serve identical questions
+          persistDailyLessonToCloud(routeKey, payload, todayKey).catch(() => {});
           return originalJson({ ...payload, dailyLocked: true, dailyDate: todayKey });
         }
         return originalJson(payload);

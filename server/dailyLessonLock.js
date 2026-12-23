@@ -83,6 +83,22 @@ export function setCachedDailyLesson(skill, payload, dateKey = getJakartaDateKey
   saveDailyLessonsToDisk(dateKey);
 }
 
+export function getAllCachedDailyLessons(dateKey = getJakartaDateKey()) {
+  loadDailyLessonsFromDisk();
+  const out = {};
+  const prefix = `${dateKey}:`;
+  for (const [k, v] of dailyLessonStore.entries()) {
+    if (!k.startsWith(prefix) || !v || typeof v !== 'object') continue;
+    const parts = k.slice(prefix.length).split(':');
+    const skill = parts[0];
+    const variant = parts[1] || 'default';
+    if (skill && variant === 'default') {
+      out[skill] = v;
+    }
+  }
+  return out;
+}
+
 function hashSeed(str) {
   let h = 2166136261 >>> 0;
   const s = String(str || 'inggrisku');
