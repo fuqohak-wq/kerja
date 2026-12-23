@@ -65,11 +65,12 @@ export function renderSpeaking(container) {
         </select>
 
         <div id="voice-mode-wrap" style="margin-bottom:16px;">
-          <div style="display:grid; grid-template-columns: repeat(2, 1fr); gap:6px;">
-            <button type="button" class="voice-mode-btn" data-voice-mode="instant" style="padding:8px 6px; border-radius:9px; border:1px solid #1a73e8; background:#e8f0fe; color:#185abc; font-size:0.78rem; font-weight:700; cursor:pointer;">⚡ Instan Bareng Teks</button>
-            <button type="button" class="voice-mode-btn" data-voice-mode="natural" style="padding:8px 6px; border-radius:9px; border:1px solid #cbd5e1; background:#f8fafc; color:#334155; font-size:0.78rem; font-weight:600; cursor:pointer;">🎙️ Natural AI (Bareng Teks)</button>
+          <div style="display:grid; grid-template-columns: repeat(3, 1fr); gap:6px;">
+            <button type="button" class="voice-mode-btn" data-voice-mode="live" style="padding:8px 4px; border-radius:9px; border:1px solid #16a34a; background:#dcfce7; color:#166534; font-size:0.74rem; font-weight:700; cursor:pointer;">🔥 Live Asli</button>
+            <button type="button" class="voice-mode-btn" data-voice-mode="instant" style="padding:8px 4px; border-radius:9px; border:1px solid #cbd5e1; background:#f8fafc; color:#334155; font-size:0.74rem; font-weight:600; cursor:pointer;">⚡ Instan HP</button>
+            <button type="button" class="voice-mode-btn" data-voice-mode="natural" style="padding:8px 4px; border-radius:9px; border:1px solid #cbd5e1; background:#f8fafc; color:#334155; font-size:0.74rem; font-weight:600; cursor:pointer;">🎙️ Biasa</button>
           </div>
-          <div id="voice-mode-note" style="font-size:0.72rem; color:#64748b; margin-top:4px; text-align:center;">Suara langsung keluar berbarengan dengan tulisan (~0,9 dtk). Otomatis pindah ke AI jika HP tidak bersuara.</div>
+          <div id="voice-mode-note" style="font-size:0.72rem; color:#166534; margin-top:5px; text-align:center;">Panggilan suara real-time (~0,5 dtk) seperti telepon manusia asli. Jalan di HP, Tablet Huawei, &amp; Laptop!</div>
         </div>
 
         <button id="btn-start-call" class="action-btn" style="width:100%; background:#34a853; color:white; border:none; padding:14px; border-radius:12px; font-weight:700; font-size:1rem; cursor:pointer;">📞 Mulai Panggilan</button>
@@ -227,40 +228,507 @@ export function renderSpeaking(container) {
   let cachedVoices = [];
   const SILENT_WAV_DATA_URL = 'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA';
 
-  const VOICE_MODE_KEY = 'inggrisku_voice_mode_v1';
+  const VOICE_MODE_KEY = 'inggrisku_voice_mode_v2';
   const voiceModeBtns = Array.from(container.querySelectorAll('.voice-mode-btn'));
   const voiceModeNote = container.querySelector('#voice-mode-note');
-  let voiceMode = 'instant';
+  let voiceMode = 'live';
   try {
     const savedMode = localStorage.getItem(VOICE_MODE_KEY);
-    if (savedMode === 'instant' || savedMode === 'natural') {
+    if (savedMode === 'live' || savedMode === 'instant' || savedMode === 'natural') {
       voiceMode = savedMode;
     }
   } catch {}
   const syncVoiceModeUI = () => {
     voiceModeBtns.forEach((btn) => {
       const active = btn.dataset.voiceMode === voiceMode;
-      btn.style.borderColor = active ? '#1a73e8' : '#cbd5e1';
-      btn.style.background = active ? '#e8f0fe' : '#f8fafc';
-      btn.style.color = active ? '#185abc' : '#334155';
+      const isLive = btn.dataset.voiceMode === 'live';
+      btn.style.borderColor = active ? (isLive ? '#16a34a' : '#1a73e8') : '#cbd5e1';
+      btn.style.background = active ? (isLive ? '#dcfce7' : '#e8f0fe') : '#f8fafc';
+      btn.style.color = active ? (isLive ? '#166534' : '#185abc') : '#334155';
       btn.style.fontWeight = active ? '700' : '600';
     });
     if (voiceModeNote) {
-      voiceModeNote.textContent = voiceMode === 'instant'
-        ? 'Suara langsung keluar berbarengan dengan tulisan (~0,9 dtk). Otomatis pindah ke AI jika HP tidak bersuara.'
-        : 'Suara Gemini AI manusia asli + tulisan muncul bersamaan (~3 dtk, maksimal 5 dtk lalu fallback instan).';
+      if (voiceMode === 'live') {
+        voiceModeNote.style.color = '#166534';
+        voiceModeNote.textContent = 'Panggilan suara real-time (~0,5 dtk) seperti telepon manusia asli. Jalan di HP, Tablet Huawei, & Laptop!';
+      } else if (voiceMode === 'instant') {
+        voiceModeNote.style.color = '#64748b';
+        voiceModeNote.textContent = 'Suara langsung keluar bareng tulisan (~0,9 dtk) memakai suara bawaan HP/browser.';
+      } else {
+        voiceModeNote.style.color = '#64748b';
+        voiceModeNote.textContent = 'Mode bergantian klasik dengan suara Gemini TTS (~3 dtk).';
+      }
     }
   };
   syncVoiceModeUI();
   voiceModeBtns.forEach((btn) => {
     btn.addEventListener('click', () => {
       const next = btn.dataset.voiceMode;
-      if (next !== 'instant' && next !== 'natural') return;
+      if (next !== 'live' && next !== 'instant' && next !== 'natural') return;
       voiceMode = next;
       try { localStorage.setItem(VOICE_MODE_KEY, voiceMode); } catch {}
       syncVoiceModeUI();
     });
   });
+
+  // ==========================================
+  // GEMINI 4 LIVE REAL-TIME STREAMING ENGINE (0.5s phone-call latency!)
+  // ==========================================
+  let liveSessionActive = false;
+  let liveWs = null;
+  let liveInputCtx = null;
+  let liveOutputCtx = null;
+  let liveMicStream = null;
+  let liveMicSource = null;
+  let liveMicProcessor = null;
+  let liveMuteGain = null;
+  let liveMuted = false;
+  let liveNextStartTime = 0;
+  let liveActiveSources = new Set();
+  let liveUserTranscriptBuf = '';
+  let liveModelTranscriptBuf = '';
+  let liveConnectTimer = null;
+
+  function arrayBufferToBase64(bytes) {
+    let binary = '';
+    const chunkSize = 0x8000;
+    for (let i = 0; i < bytes.length; i += chunkSize) {
+      binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunkSize));
+    }
+    return btoa(binary);
+  }
+
+  function float32ResampleToPcm16Base64(inputFloat32, inputRate, targetRate = 16000) {
+    if (!inputFloat32 || inputFloat32.length === 0) return '';
+    const srcRate = Math.max(8000, Number(inputRate) || 48000);
+    let outLen = inputFloat32.length;
+    const ratio = srcRate / targetRate;
+    if (srcRate !== targetRate) {
+      outLen = Math.max(1, Math.floor(inputFloat32.length / ratio));
+    }
+    const pcm16 = new Int16Array(outLen);
+    if (srcRate === targetRate) {
+      for (let i = 0; i < outLen; i++) {
+        const s = Math.max(-1, Math.min(1, inputFloat32[i]));
+        pcm16[i] = s < 0 ? s * 0x8000 : s * 0x7fff;
+      }
+    } else {
+      for (let i = 0; i < outLen; i++) {
+        const start = Math.floor(i * ratio);
+        const end = Math.min(inputFloat32.length, Math.max(start + 1, Math.floor((i + 1) * ratio)));
+        let sum = 0;
+        let count = 0;
+        for (let j = start; j < end; j++) {
+          sum += inputFloat32[j];
+          count++;
+        }
+        const s = Math.max(-1, Math.min(1, count > 0 ? sum / count : 0));
+        pcm16[i] = s < 0 ? s * 0x8000 : s * 0x7fff;
+      }
+    }
+    return arrayBufferToBase64(new Uint8Array(pcm16.buffer));
+  }
+
+  function ensureLiveOutputCtx() {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return null;
+    if (!liveOutputCtx || liveOutputCtx.state === 'closed') {
+      try {
+        liveOutputCtx = new AC({ sampleRate: 24000 });
+      } catch {
+        liveOutputCtx = new AC();
+      }
+    }
+    if (liveOutputCtx.state === 'suspended') {
+      liveOutputCtx.resume().catch(() => {});
+    }
+    return liveOutputCtx;
+  }
+
+  function clearLivePlaybackQueue() {
+    for (const src of liveActiveSources) {
+      try { src.onended = null; src.stop(); src.disconnect(); } catch {}
+    }
+    liveActiveSources.clear();
+    liveNextStartTime = 0;
+  }
+
+  function playLivePcm24kChunk(base64Pcm) {
+    if (!liveSessionActive || !isCallActive || !base64Pcm) return;
+    const ctx = ensureLiveOutputCtx();
+    if (!ctx) return;
+    try {
+      const binary = atob(base64Pcm);
+      const byteLen = binary.length - (binary.length % 2);
+      if (byteLen < 2) return;
+      const bytes = new Uint8Array(byteLen);
+      for (let i = 0; i < byteLen; i++) bytes[i] = binary.charCodeAt(i);
+      const samples = byteLen / 2;
+      const float32 = new Float32Array(samples);
+      const dv = new DataView(bytes.buffer);
+      for (let i = 0; i < samples; i++) {
+        float32[i] = dv.getInt16(i * 2, true) / 32768;
+      }
+      const audioBuf = ctx.createBuffer(1, samples, 24000);
+      audioBuf.getChannelData(0).set(float32);
+
+      const src = ctx.createBufferSource();
+      src.buffer = audioBuf;
+      src.connect(ctx.destination);
+      const now = ctx.currentTime;
+      const startAt = Math.max(now + 0.02, liveNextStartTime);
+      liveNextStartTime = startAt + audioBuf.duration;
+
+      liveActiveSources.add(src);
+      src.onended = () => {
+        liveActiveSources.delete(src);
+        try { src.disconnect(); } catch {}
+        if (liveActiveSources.size === 0 && liveSessionActive && isCallActive) {
+          isAISpeaking = false;
+          updatePocketVisual('Giliranmu bicara...', '#1a5c38');
+        }
+      };
+      isAISpeaking = true;
+      src.start(startAt);
+    } catch (err) {
+      console.warn('Live PCM chunk playback warning:', err?.message || err);
+    }
+  }
+
+  function flushLiveTranscripts(forceUser = false) {
+    const uText = liveUserTranscriptBuf.trim();
+    if (uText && (forceUser || liveModelTranscriptBuf.trim().length > 0)) {
+      liveUserTranscriptBuf = '';
+      ensureTimerStarted();
+      userTurnCount++;
+      turnsTxt.textContent = `${userTurnCount} interaksi`;
+      chatHistory.push({ role: 'user', text: uText });
+      appendTranscript('user', uText);
+    }
+    const mText = liveModelTranscriptBuf.trim();
+    if (mText && !forceUser) {
+      liveModelTranscriptBuf = '';
+      lastAiReply = mText;
+      chatHistory.push({ role: 'model', text: mText });
+      appendTranscript('model', mText);
+    }
+  }
+
+  function updateLiveMicBtnUI() {
+    if (!toggleMicBtn) return;
+    if (liveMuted) {
+      toggleMicBtn.textContent = '🔇 Mic Dijeda';
+      toggleMicBtn.style.background = '#f1f5f9';
+      toggleMicBtn.style.color = '#475569';
+      toggleMicBtn.style.borderColor = '#cbd5e1';
+    } else {
+      toggleMicBtn.textContent = '🟢 Live Aktif';
+      toggleMicBtn.style.background = '#dcfce7';
+      toggleMicBtn.style.color = '#166534';
+      toggleMicBtn.style.borderColor = '#86efac';
+    }
+  }
+
+  function stopLiveCallMode() {
+    liveSessionActive = false;
+    liveMuted = false;
+    if (liveConnectTimer) {
+      clearTimeout(liveConnectTimer);
+      liveConnectTimer = null;
+    }
+    clearLivePlaybackQueue();
+    if (liveWs) {
+      try {
+        liveWs.onopen = null;
+        liveWs.onmessage = null;
+        liveWs.onerror = null;
+        liveWs.onclose = null;
+        liveWs.close();
+      } catch {}
+      liveWs = null;
+    }
+    if (liveMicProcessor) {
+      try { liveMicProcessor.onaudioprocess = null; liveMicProcessor.disconnect(); } catch {}
+      liveMicProcessor = null;
+    }
+    if (liveMuteGain) {
+      try { liveMuteGain.disconnect(); } catch {}
+      liveMuteGain = null;
+    }
+    if (liveMicSource) {
+      try { liveMicSource.disconnect(); } catch {}
+      liveMicSource = null;
+    }
+    if (liveMicStream) {
+      try { liveMicStream.getTracks().forEach((t) => t.stop()); } catch {}
+      liveMicStream = null;
+    }
+    if (liveInputCtx) {
+      try { liveInputCtx.close(); } catch {}
+      liveInputCtx = null;
+    }
+    liveUserTranscriptBuf = '';
+    liveModelTranscriptBuf = '';
+  }
+
+  async function startLiveCallMode() {
+    stopLiveCallMode();
+    stopHandsFreeVadMode();
+    stopListeningSafely();
+    stopAllAiAudio();
+    clearWatchdog();
+    setPauseBar(0);
+
+    liveSessionActive = true;
+    liveMuted = false;
+    updateLiveMicBtnUI();
+    statusTxt.textContent = '🔥 Menghubungkan panggilan Live Asli...';
+    setMicMeterUI(0, '⏳ Menyiapkan suara real-time...', '#f59e0b');
+    updatePocketVisual('Menghubungkan Live...', '#1e3a5f');
+
+    let fellBack = false;
+    const fallbackToTurnBased = (reason) => {
+      if (fellBack || !isCallActive) return;
+      fellBack = true;
+      console.warn('Gemini 4 Live fallback:', reason);
+      stopLiveCallMode();
+      voiceMode = 'instant';
+      if (micCompatHint) {
+        micCompatHint.style.color = '#0369a1';
+        micCompatHint.innerHTML = `ℹ️ Mode Live beralih otomatis ke <strong>Mode Instan</strong> (${escapeHtml(reason)}).`;
+      }
+      startClassicCallFallback();
+    };
+
+    liveConnectTimer = setTimeout(() => {
+      if (liveSessionActive && (!liveWs || liveWs.readyState !== 1)) {
+        fallbackToTurnBased('koneksi Live lambat');
+      }
+    }, 8500);
+
+    try {
+      // 1. Unlock 24kHz output context right inside user gesture path & open mic + mint token in parallel!
+      const outCtx = ensureLiveOutputCtx();
+      if (outCtx && outCtx.state === 'suspended') {
+        outCtx.resume().catch(() => {});
+      }
+
+      const [tokenRes, stream] = await Promise.all([
+        fetch('/api/speaking', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'liveToken',
+            roleplay: currentRole,
+            level: getSnapshot().profile.level || 'B1',
+            gender: chosenGender
+          })
+        }).then(async (r) => ({ ok: r.ok, data: await r.json().catch(() => ({})) })),
+        navigator.mediaDevices.getUserMedia({
+          audio: {
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true
+          }
+        }).catch((err) => {
+          if (err?.name === 'OverconstrainedError' || err?.name === 'TypeError') {
+            return navigator.mediaDevices.getUserMedia({ audio: true });
+          }
+          throw err;
+        })
+      ]);
+
+      if (!liveSessionActive || !isCallActive) {
+        try { stream.getTracks().forEach((t) => t.stop()); } catch {}
+        return;
+      }
+
+      if (!tokenRes.ok || !tokenRes.data?.wsUrl) {
+        try { stream.getTracks().forEach((t) => t.stop()); } catch {}
+        fallbackToTurnBased(tokenRes.data?.error || 'server Live sibuk');
+        return;
+      }
+
+      liveMicStream = stream;
+      const AC = window.AudioContext || window.webkitAudioContext;
+      try {
+        liveInputCtx = new AC({ sampleRate: 16000 });
+      } catch {
+        liveInputCtx = new AC();
+      }
+      if (liveInputCtx.state === 'suspended') {
+        await liveInputCtx.resume().catch(() => {});
+      }
+
+      const ws = new WebSocket(tokenRes.data.wsUrl);
+      liveWs = ws;
+      let setupDone = false;
+
+      ws.onopen = () => {
+        if (!liveSessionActive || ws !== liveWs) return;
+        const cfg = tokenRes.data;
+        const setupMsg = cfg.constrained
+          ? { setup: { model: `models/${cfg.model}` } }
+          : {
+              setup: {
+                model: `models/${cfg.model}`,
+                generationConfig: {
+                  responseModalities: ['AUDIO'],
+                  speechConfig: {
+                    voiceConfig: { prebuiltVoiceConfig: { voiceName: cfg.voice || 'Kore' } }
+                  }
+                },
+                systemInstruction: cfg.systemInstruction
+                  ? { parts: [{ text: cfg.systemInstruction }] }
+                  : undefined,
+                inputAudioTranscription: {},
+                outputAudioTranscription: {}
+              }
+            };
+        ws.send(JSON.stringify(setupMsg));
+      };
+
+      ws.onmessage = async (ev) => {
+        if (!liveSessionActive || !isCallActive || ws !== liveWs) return;
+        let msg;
+        try {
+          const raw = typeof ev.data === 'string' ? ev.data : await ev.data.text();
+          msg = JSON.parse(raw);
+        } catch {
+          return;
+        }
+
+        if (msg.setupComplete && !setupDone) {
+          setupDone = true;
+          if (liveConnectTimer) {
+            clearTimeout(liveConnectTimer);
+            liveConnectTimer = null;
+          }
+          ensureTimerStarted();
+          setMicMeterUI(10, '🔥 Live terhubung — bicara langsung!', '#16a34a');
+          statusTxt.textContent = `🔥 Terhubung Live dengan ${currentRole}! Bicara santai seperti telepon sungguhan.`;
+          updatePocketVisual('Live aktif — bicara langsung', '#16a34a');
+          if (micCompatHint) {
+            micCompatHint.style.color = '#166534';
+            micCompatHint.innerHTML = '✅ <strong>Mode Live Asli aktif!</strong> Langsung ngobrol dua arah (~0,5 dtk). Anda bisa menyela kapan saja tanpa menunggu tombol.';
+          }
+
+          // Start continuous 16kHz PCM mic streaming immediately
+          const inCtx = liveInputCtx;
+          const src = inCtx.createMediaStreamSource(liveMicStream);
+          const proc = inCtx.createScriptProcessor(2048, 1, 1);
+          const muteGain = inCtx.createGain();
+          muteGain.gain.value = 0;
+          let meterTick = 0;
+          proc.onaudioprocess = (ae) => {
+            if (!liveSessionActive || !liveWs || liveWs.readyState !== 1 || liveMuted) return;
+            const input = ae.inputBuffer.getChannelData(0);
+            meterTick++;
+            if (meterTick % 2 === 0) {
+              let sumSq = 0;
+              for (let i = 0; i < input.length; i += 4) sumSq += input[i] * input[i];
+              const rms = Math.sqrt(sumSq / Math.max(1, Math.ceil(input.length / 4)));
+              const pct = Math.min(100, Math.round(rms * 420));
+              setMicMeterUI(
+                pct,
+                isAISpeaking ? '🔊 AI berbicara (bisa disela)' : pct > 8 ? '🟢 Anda sedang bicara' : '🔥 Live mendengarkan',
+                isAISpeaking ? '#3b82f6' : pct > 8 ? '#16a34a' : '#64748b'
+              );
+            }
+            const b64 = float32ResampleToPcm16Base64(input, inCtx.sampleRate, 16000);
+            if (b64) {
+              try {
+                liveWs.send(JSON.stringify({
+                  realtimeInput: { audio: { data: b64, mimeType: 'audio/pcm;rate=16000' } }
+                }));
+              } catch {}
+            }
+          };
+          src.connect(proc);
+          proc.connect(muteGain);
+          muteGain.connect(inCtx.destination);
+          liveMicSource = src;
+          liveMicProcessor = proc;
+          liveMuteGain = muteGain;
+
+          // Prompt warm instant greeting on connect (~0.5s!)
+          try {
+            ws.send(JSON.stringify({
+              clientContent: {
+                turns: [{
+                  role: 'user',
+                  parts: [{ text: `Start the live phone call warmly in character as ${currentRole}. Greet me in 1 short sentence and ask a simple opening question.` }]
+                }],
+                turnComplete: true
+              }
+            }));
+          } catch {}
+          return;
+        }
+
+        const sc = msg.serverContent;
+        if (!sc) return;
+
+        if (sc.interrupted) {
+          clearLivePlaybackQueue();
+          isAISpeaking = false;
+          flushLiveTranscripts(false);
+          updatePocketVisual('Giliranmu bicara...', '#16a34a');
+          return;
+        }
+
+        if (sc.inputTranscription?.text) {
+          liveUserTranscriptBuf += sc.inputTranscription.text;
+          statusTxt.textContent = `🗣️ "${liveUserTranscriptBuf.trim()}"`;
+        }
+
+        if (sc.outputTranscription?.text) {
+          if (liveUserTranscriptBuf.trim()) {
+            flushLiveTranscripts(true);
+          }
+          liveModelTranscriptBuf += sc.outputTranscription.text;
+          statusTxt.textContent = `"${liveModelTranscriptBuf.trim()}"`;
+          updatePocketVisual(`${currentRole} sedang bicara...`, '#4a3d1a');
+        }
+
+        const parts = sc.modelTurn?.parts;
+        if (Array.isArray(parts)) {
+          for (const p of parts) {
+            if (p.inlineData?.data) {
+              playLivePcm24kChunk(p.inlineData.data);
+            }
+          }
+        }
+
+        if (sc.turnComplete) {
+          flushLiveTranscripts(false);
+        }
+      };
+
+      ws.onerror = () => {
+        if (!setupDone) {
+          fallbackToTurnBased('gagal terhubung ke server Live');
+        }
+      };
+
+      ws.onclose = (ev) => {
+        if (!liveSessionActive || !isCallActive) return;
+        if (!setupDone) {
+          fallbackToTurnBased(`koneksi ditutup (${ev.code})`);
+        } else if (ev.code !== 1000) {
+          statusTxt.textContent = '⚠️ Koneksi Live terputus. Ketuk "Akhiri" lalu mulai lagi atau pindah ke ⚡ Instan HP.';
+          setMicMeterUI(0, '🔴 Koneksi Live terputus', '#ef4444');
+        }
+      };
+    } catch (err) {
+      if (err?.name === 'NotAllowedError' || err?.name === 'PermissionDeniedError') {
+        handleMicOpenError(err);
+        stopLiveCallMode();
+        return;
+      }
+      fallbackToTurnBased(err?.message || 'gagal memulai Live');
+    }
+  }
 
   const refreshCachedVoices = () => {
     if (!('speechSynthesis' in window)) return;
@@ -1645,10 +2113,38 @@ export function renderSpeaking(container) {
     const text = manualInput.value.trim();
     if (!text) return;
     manualInput.value = '';
+    if (liveSessionActive && liveWs && liveWs.readyState === 1) {
+      ensureTimerStarted();
+      userTurnCount++;
+      turnsTxt.textContent = `${userTurnCount} interaksi`;
+      chatHistory.push({ role: 'user', text });
+      appendTranscript('user', text);
+      try {
+        liveWs.send(JSON.stringify({
+          clientContent: {
+            turns: [{ role: 'user', parts: [{ text }] }],
+            turnComplete: true
+          }
+        }));
+      } catch {}
+      return;
+    }
     submitUserSpeech(text);
   });
 
   toggleMicBtn.onclick = async () => {
+    if (liveSessionActive) {
+      liveMuted = !liveMuted;
+      updateLiveMicBtnUI();
+      if (liveMuted) {
+        setMicMeterUI(0, '🔇 Mic Live dijeda (Mute)', '#9ca3af');
+        statusTxt.textContent = '🔇 Mikrofon Live dijeda. Ketuk untuk bicara lagi.';
+      } else {
+        setMicMeterUI(5, '🔥 Live mendengarkan', '#16a34a');
+        statusTxt.textContent = '🔥 Mikrofon Live aktif — langsung bicara saja!';
+      }
+      return;
+    }
     if (vadActive) {
       // Clean phone-style Mute / Unmute toggle (no manual "Send" button!)
       vadPaused = !vadPaused;
@@ -1686,7 +2182,19 @@ export function renderSpeaking(container) {
   if (repeatBtn) {
     repeatBtn.onclick = () => {
       unlockMobileAudio();
-      if (isCallActive && lastAiReply) speakTextWithWatchdog(lastAiReply);
+      if (!isCallActive) return;
+      if (liveSessionActive && liveWs && liveWs.readyState === 1) {
+        try {
+          liveWs.send(JSON.stringify({
+            clientContent: {
+              turns: [{ role: 'user', parts: [{ text: 'Please repeat your last sentence slowly and clearly.' }] }],
+              turnComplete: true
+            }
+          }));
+        } catch {}
+        return;
+      }
+      if (lastAiReply) speakTextWithWatchdog(lastAiReply);
     };
   }
 
@@ -2171,6 +2679,32 @@ export function renderSpeaking(container) {
     speakTextWithWatchdog(aiReply, inlineAudio);
   }
 
+  function startClassicCallFallback() {
+    if (!isCallActive) return;
+    const opener = INSTANT_OPENERS[currentRole] || `Hello! I am your ${currentRole}. How can we start practicing today?`;
+    if (chatHistory.length === 0) {
+      chatHistory.push({ role: 'model', text: opener });
+      lastAiReply = opener;
+      appendTranscript('model', opener);
+      statusTxt.textContent = `"${opener}"`;
+      speakTextWithWatchdog(opener);
+    }
+
+    if (preferredMicEngine === 'vad' || !recognition) {
+      if (micCompatHint && voiceMode !== 'instant') {
+        micCompatHint.style.color = '#047857';
+        micCompatHint.innerHTML = '✅ <strong>Mode Live Otomatis aktif</strong> (cocok untuk Huawei/Tablet). Bicara santai selama yang Anda butuhkan!';
+      }
+      startHandsFreeVadMode();
+    } else {
+      setMicMeterUI(0, '🎙️ Google Speech aktif (Mode HP)', '#1d4ed8');
+      if (micCompatHint) {
+        micCompatHint.style.color = '#1d4ed8';
+        micCompatHint.innerHTML = '✅ <strong>Google Speech aktif otomatis untuk HP</strong>. Setelah AI selesai menyapa, langsung bicara!';
+      }
+    }
+  }
+
   startBtn.onclick = async () => {
     chatHistory = [];
     userTurnCount = 0;
@@ -2191,40 +2725,27 @@ export function renderSpeaking(container) {
     activeDiv.style.display = 'block';
     isCallActive = true;
 
+    stopLiveCallMode();
     stopHandsFreeVadMode();
     unlockMobileAudio();
     startAudioKeepAlive();
     setupMediaSession();
     acquireWakeLock().catch(() => {});
 
-    // Instant pickup (0ms latency) so the call feels natural immediately!
-    const opener = INSTANT_OPENERS[currentRole] || `Hello! I am your ${currentRole}. How can we start practicing today?`;
-    chatHistory.push({ role: 'model', text: opener });
-    lastAiReply = opener;
-    appendTranscript('model', opener);
-    statusTxt.textContent = `"${opener}"`;
-    speakTextWithWatchdog(opener);
-
-    // Auto mode: Huawei/Tablet -> Live Otomatis (WAV Universal), HP -> Google Speech!
-    if (preferredMicEngine === 'vad' || !recognition) {
-      if (micCompatHint) {
-        micCompatHint.style.color = '#047857';
-        micCompatHint.innerHTML = '✅ <strong>Mode Live Otomatis aktif</strong> (cocok untuk Huawei/Tablet). Bicara santai selama yang Anda butuhkan!';
-      }
-      startHandsFreeVadMode();
-    } else {
-      setMicMeterUI(0, '🎙️ Google Speech aktif (Mode HP)', '#1d4ed8');
-      if (micCompatHint) {
-        micCompatHint.style.color = '#1d4ed8';
-        micCompatHint.innerHTML = '✅ <strong>Google Speech aktif otomatis untuk HP</strong>. Setelah AI selesai menyapa, langsung bicara!';
-      }
+    // Default: True Real-Time Gemini 4 Live (~0.5s phone-call latency on HP, Huawei Tablet, & Laptop!)
+    if (voiceMode === 'live') {
+      await startLiveCallMode();
+      return;
     }
+
+    startClassicCallFallback();
   };
 
   endBtn.onclick = async () => {
     stopTimer();
     clearTimeout(silenceTimer);
     clearWatchdog();
+    stopLiveCallMode();
     stopHandsFreeVadMode();
     stopAudioKeepAlive();
     clearMediaSession();
@@ -2337,6 +2858,7 @@ export function renderSpeaking(container) {
     unsubscribeStore();
     stopAudioKeepAlive();
     clearMediaSession();
+    stopLiveCallMode();
     if (isCallActive) {
       flushStudyDelta(true);
       isCallActive = false;

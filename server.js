@@ -23,11 +23,18 @@ app.get('/firebase-applet-config.json', (_req, res) => {
   res.sendFile(path.join(__dirname, 'firebase-applet-config.json'));
 });
 
+const noCacheStatic = {
+  setHeaders: (res) => {
+    res.setHeader('Cache-Control', 'no-cache, must-revalidate');
+  }
+};
+
 // Serve only frontend static directories (keep server/, api/, package.json unexposed)
-app.use('/scripts', express.static(path.join(__dirname, 'scripts')));
-app.use('/styles', express.static(path.join(__dirname, 'styles')));
+app.use('/scripts', express.static(path.join(__dirname, 'scripts'), noCacheStatic));
+app.use('/styles', express.static(path.join(__dirname, 'styles'), noCacheStatic));
 
 app.get('/', (_req, res) => {
+  res.setHeader('Cache-Control', 'no-cache, must-revalidate');
   res.sendFile(path.join(__dirname, 'index.html'));
 });
 

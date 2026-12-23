@@ -571,3 +571,83 @@ export async function synthesizeSpeechWithGemini({
   throw lastError || new Error('Gagal membuat suara TTS.');
 }
 
+export async function createLiveEphemeralToken({
+  systemInstruction = '',
+  voice = 'Kore',
+  model = 'gemini-4-live',
+  ttlMinutes = 30
+} = {}) {
+  const keys = getGeminiKeys();
+  if (keys.length === 0) {
+    throw new Error('GEMINI_API_KEY belum tersedia di environment server.');
+  }
+
+  const now = Date.now();
+  const expireTime = new Date(now + ttlMinutes * 60 * 1000).toISOString();
+  const newSessionExpireTime = new Date(now + 2 * 60 * 1000).toISOString();
+  const cleanVoice = voice === 'Charon' ? 'Charon' : 'Kore';
+  const cleanModel = String(model || 'gemini-4-live').replace(/^models\//, '');
+
+  const attempts = [
+    {
+      uses: 1,
+      expireTime,
+      newSessionExpireTime,
+      liveConnectConstraints: {
+        model: cleanModel,
+        config: {
+          responseModalities: ['AUDIO'],
+          speechConfig: {
+            voiceConfig: { prebuiltVoiceConfig: { voiceName: cleanVoice } }
+          },
+          systemInstruction,
+          inputAudioTranscription: {},
+          outputAudioTranscription: {}
+        }
+      }
+    },
+    {
+      uses: 1,
+      expireTime,
+      newSessionExpireTime
+    }
+  ];
+
+  let lastError = null;
+  for (const key of keys) {
+    const tokenAi = createGeminiClient(key, 'v1alpha');
+    for (let i = 0; i < attempts.length; i++) {
+      let timerId = null;
+      try {
+        const tok = await Promise.race([
+          tokenAi.authTokens.create({ config: attempts[i] }),
+          new Promise((_, reject) => {
+            timerId = setTimeout(() => reject(new Error('Live token timeout')), 4500);
+          })
+        ]);
+        if (tok?.name) {
+          preferredKeyValue = key;
+          return {
+            token: tok.name,
+            constrained: i === 0,
+            model: cleanModel,
+            voice: cleanVoice,
+            apiVersion: 'v1alpha',
+            wsUrl: `wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1alpha.GenerativeService.BidiGenerateContentConstrained?access_token=${encodeURIComponent(tok.name)}`
+          };
+        }
+        throw new Error('Token Live kosong.');
+      } catch (err) {
+        lastError = err;
+        console.warn(`[Live Token Attempt ${i + 1} Warning]:`, formatGeminiError(err));
+      } finally {
+        if (timerId) clearTimeout(timerId);
+      }
+    }
+  }
+  const cleanErr = new Error(formatGeminiError(lastError));
+  cleanErr.status = lastError?.status;
+  throw cleanErr;
+}
+
+

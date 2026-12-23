@@ -3,7 +3,8 @@ import {
   extractJsonFromText,
   transcribeAudioWithGemini,
   transcribeAndReplyWithGemini,
-  synthesizeSpeechWithGemini
+  synthesizeSpeechWithGemini,
+  createLiveEphemeralToken
 } from '../gemini.js';
 
 function resolveTtsVoice(gender) {
@@ -259,10 +260,42 @@ export default async function handler(req, res) {
   if (req.method === 'OPTIONS') return res.status(200).end();
   if (req.method !== 'POST') return res.status(405).json({ error: 'Metode tidak diizinkan.' });
 
-  const { message, history, roleplay, level, isFinalReport, turnIndex, ttsOnly, text: ttsText, gender, wantAudio } = req.body || {};
+  const { action, message, history, roleplay, level, isFinalReport, turnIndex, ttsOnly, text: ttsText, gender, wantAudio } = req.body || {};
   const cleanRoleplay = String(roleplay || 'Guru Bahasa Inggris').trim().slice(0, 80);
   const cleanLevel = ['A1', 'A2', 'B1', 'B2', 'C1'].includes(level) ? level : 'B1';
   const profile = getRoleProfile(cleanRoleplay);
+
+  // ==========================================
+  // -1. REAL-TIME GEMINI 4 LIVE EPHEMERAL TOKEN (0.4s phone-call latency!)
+  // ==========================================
+  if (action === 'liveToken') {
+    const liveSystemInstruction = `You are roleplaying as ${profile.persona} on a live English phone call.
+Student CEFR level: ${cleanLevel}.
+Rules:
+1. Stay naturally in character as "${cleanRoleplay}" the entire time.
+2. Speak ONLY in natural, warm, human-like English (clear pace, no robotic phrasing).
+3. Respond quickly like a real phone call: 1-2 short, natural sentences per turn, then ask one brief follow-up question.
+4. Let the student finish their thoughts patiently — do not rush or lecture.`;
+    try {
+      const voice = resolveTtsVoice(gender);
+      const tokenInfo = await createLiveEphemeralToken({
+        systemInstruction: liveSystemInstruction,
+        voice,
+        model: 'gemini-4-live'
+      });
+      return res.status(200).json({
+        ok: true,
+        ...tokenInfo,
+        systemInstruction: tokenInfo.constrained ? undefined : liveSystemInstruction
+      });
+    } catch (err) {
+      console.warn('[Speaking Live Token Error]:', err?.message || err);
+      return res.status(503).json({
+        ok: false,
+        error: String(err?.message || 'Mode Live sementara tidak tersedia.')
+      });
+    }
+  }
 
   // ==========================================
   // 0. HUMAN-LIKE AI VOICE (GEMINI TTS)
