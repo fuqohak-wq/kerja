@@ -575,7 +575,8 @@ export async function createLiveEphemeralToken({
   systemInstruction = '',
   voice = 'Kore',
   model = 'gemini-4-live',
-  ttlMinutes = 30
+  ttlMinutes = 30,
+  resumeHandle = ''
 } = {}) {
   const keys = getGeminiKeys();
   if (keys.length === 0) {
@@ -588,29 +589,54 @@ export async function createLiveEphemeralToken({
   const ALLOWED_LIVE_VOICES = new Set(['Zephyr', 'Aoede', 'Kore', 'Puck', 'Charon', 'Orus']);
   const cleanVoice = ALLOWED_LIVE_VOICES.has(voice) ? voice : 'Zephyr';
   const cleanModel = String(model || 'gemini-4-live').replace(/^models\//, '');
+  const cleanResumeHandle = typeof resumeHandle === 'string' ? resumeHandle.trim().slice(0, 1024) : '';
+
+  const baseLiveConfig = {
+    responseModalities: ['AUDIO'],
+    speechConfig: {
+      voiceConfig: { prebuiltVoiceConfig: { voiceName: cleanVoice } }
+    },
+    systemInstruction,
+    inputAudioTranscription: {},
+    outputAudioTranscription: {}
+  };
 
   const attempts = [
     {
-      uses: 1,
-      expireTime,
-      newSessionExpireTime,
-      liveConnectConstraints: {
-        model: cleanModel,
-        config: {
-          responseModalities: ['AUDIO'],
-          speechConfig: {
-            voiceConfig: { prebuiltVoiceConfig: { voiceName: cleanVoice } }
-          },
-          systemInstruction,
-          inputAudioTranscription: {},
-          outputAudioTranscription: {}
+      hasResumption: true,
+      config: {
+        uses: 1,
+        expireTime,
+        newSessionExpireTime,
+        liveConnectConstraints: {
+          model: cleanModel,
+          config: {
+            ...baseLiveConfig,
+            contextWindowCompression: { slidingWindow: {} },
+            sessionResumption: cleanResumeHandle ? { handle: cleanResumeHandle } : {}
+          }
         }
       }
     },
     {
-      uses: 1,
-      expireTime,
-      newSessionExpireTime
+      hasResumption: false,
+      config: {
+        uses: 1,
+        expireTime,
+        newSessionExpireTime,
+        liveConnectConstraints: {
+          model: cleanModel,
+          config: baseLiveConfig
+        }
+      }
+    },
+    {
+      hasResumption: false,
+      config: {
+        uses: 1,
+        expireTime,
+        newSessionExpireTime
+      }
     }
   ];
 
@@ -621,7 +647,7 @@ export async function createLiveEphemeralToken({
       let timerId = null;
       try {
         const tok = await Promise.race([
-          tokenAi.authTokens.create({ config: attempts[i] }),
+          tokenAi.authTokens.create({ config: attempts[i].config }),
           new Promise((_, reject) => {
             timerId = setTimeout(() => reject(new Error('Live token timeout')), 4500);
           })
@@ -630,7 +656,9 @@ export async function createLiveEphemeralToken({
           preferredKeyValue = key;
           return {
             token: tok.name,
-            constrained: i === 0,
+            constrained: i < 2,
+            resumptionEnabled: attempts[i].hasResumption,
+            resumed: Boolean(attempts[i].hasResumption && cleanResumeHandle),
             model: cleanModel,
             voice: cleanVoice,
             apiVersion: 'v1alpha',

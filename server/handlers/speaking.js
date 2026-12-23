@@ -286,10 +286,12 @@ Conversation rules:
 4. Be patient and encouraging — let the student finish thinking without lecturing.`;
     try {
       const voice = resolveTtsVoice(gender, requestedVoice);
+      const resumeHandle = typeof req.body?.resumeHandle === 'string' ? req.body.resumeHandle.trim().slice(0, 1024) : '';
       const tokenInfo = await createLiveEphemeralToken({
         systemInstruction: liveSystemInstruction,
         voice,
-        model: 'gemini-4-live'
+        model: 'gemini-4-live',
+        resumeHandle
       });
       return res.status(200).json({
         ok: true,

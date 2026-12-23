@@ -320,6 +320,15 @@ export function renderSpeaking(container) {
   let liveUserTranscriptBuf = '';
   let liveModelTranscriptBuf = '';
   let liveConnectTimer = null;
+  let liveReconnectTimer = null;
+  let liveHealthTimer = null;
+  let liveResumeHandle = '';
+  let livePendingGoAway = false;
+  let liveReconnectAttempts = 0;
+  let liveEverConnected = false;
+  let liveReconnecting = false;
+  let liveUserStopped = false;
+  let liveBufferedHighSince = 0;
   let liveActiveVoiceName = 'Zephyr';
   let liveCurrentPrebufferMs = 450;
   let liveMsgSeqChain = Promise.resolve();
@@ -812,30 +821,22 @@ registerProcessor('inggrisku-jitter-player', InggriskuJitterPlayer);
     }
   }
 
-  function stopLiveCallMode() {
-    liveSessionActive = false;
-    liveMuted = false;
-    liveMsgSeqChain = Promise.resolve();
+  function clearLiveTimers() {
     if (liveConnectTimer) {
       clearTimeout(liveConnectTimer);
       liveConnectTimer = null;
     }
-    clearLivePlaybackQueue();
-    detachLiveOutputNodes();
-    if (liveWorkletBlobUrl) {
-      try { URL.revokeObjectURL(liveWorkletBlobUrl); } catch {}
-      liveWorkletBlobUrl = null;
+    if (liveReconnectTimer) {
+      clearTimeout(liveReconnectTimer);
+      liveReconnectTimer = null;
     }
-    if (liveWs) {
-      try {
-        liveWs.onopen = null;
-        liveWs.onmessage = null;
-        liveWs.onerror = null;
-        liveWs.onclose = null;
-        liveWs.close();
-      } catch {}
-      liveWs = null;
+    if (liveHealthTimer) {
+      clearInterval(liveHealthTimer);
+      liveHealthTimer = null;
     }
+  }
+
+  function disconnectLiveMicPump() {
     if (liveMicProcessor) {
       try { liveMicProcessor.onaudioprocess = null; liveMicProcessor.disconnect(); } catch {}
       liveMicProcessor = null;
@@ -848,6 +849,45 @@ registerProcessor('inggrisku-jitter-player', InggriskuJitterPlayer);
       try { liveMicSource.disconnect(); } catch {}
       liveMicSource = null;
     }
+  }
+
+  function disconnectLiveSocketOnly() {
+    if (liveConnectTimer) {
+      clearTimeout(liveConnectTimer);
+      liveConnectTimer = null;
+    }
+    liveMsgSeqChain = Promise.resolve();
+    liveBufferedHighSince = 0;
+    disconnectLiveMicPump();
+    if (liveWs) {
+      try {
+        liveWs.onopen = null;
+        liveWs.onmessage = null;
+        liveWs.onerror = null;
+        liveWs.onclose = null;
+        liveWs.close();
+      } catch {}
+      liveWs = null;
+    }
+  }
+
+  function stopLiveCallMode() {
+    liveUserStopped = true;
+    liveSessionActive = false;
+    liveReconnecting = false;
+    liveEverConnected = false;
+    livePendingGoAway = false;
+    liveReconnectAttempts = 0;
+    liveResumeHandle = '';
+    liveMuted = false;
+    clearLiveTimers();
+    clearLivePlaybackQueue();
+    detachLiveOutputNodes();
+    if (liveWorkletBlobUrl) {
+      try { URL.revokeObjectURL(liveWorkletBlobUrl); } catch {}
+      liveWorkletBlobUrl = null;
+    }
+    disconnectLiveSocketOnly();
     if (liveMicStream) {
       try { liveMicStream.getTracks().forEach((t) => t.stop()); } catch {}
       liveMicStream = null;
@@ -860,6 +900,438 @@ registerProcessor('inggrisku-jitter-player', InggriskuJitterPlayer);
     liveModelTranscriptBuf = '';
   }
 
+  function buildResumeContextPrompt() {
+    const recent = chatHistory.slice(-6).filter((m) => m && m.text);
+    if (recent.length === 0) {
+      return `The phone call briefly reconnected. Say one very short warm line as ${currentRole} and ask how they'd like to continue.`;
+    }
+    const recap = recent
+      .map((m) => `${m.role === 'user' ? 'Student' : currentRole}: "${String(m.text).replace(/\s+/g, ' ').slice(0, 140)}"`)
+      .join(' | ');
+    return `Our live English phone call briefly reconnected. Do NOT restart the greeting. Recent conversation context: ${recap}. Briefly say you're back on the line in a few natural words as ${currentRole} and smoothly continue the conversation with one short question.`;
+  }
+
+  function startLiveHealthWatchdog() {
+    if (liveHealthTimer) clearInterval(liveHealthTimer);
+    liveHealthTimer = setInterval(() => {
+      if (!liveSessionActive || !isCallActive || liveUserStopped) return;
+      if (!document.hidden) {
+        if (liveOutputCtx && liveOutputCtx.state === 'suspended') {
+          liveOutputCtx.resume().catch(() => {});
+        }
+        if (liveInputCtx && liveInputCtx.state === 'suspended') {
+          liveInputCtx.resume().catch(() => {});
+        }
+      }
+      if (!navigator.onLine) {
+        setVoiceBadge(`🟠 Offline — menunggu sinyal: ${liveActiveVoiceName}`, '#fef3c7', '#92400e');
+        setMicMeterUI(0, '🟠 Sinyal terputus — otomatis sambung lagi', '#f59e0b');
+        return;
+      }
+      if (liveWs && liveWs.readyState === 1) {
+        if (liveWs.bufferedAmount > 163840) {
+          if (!liveBufferedHighSince) liveBufferedHighSince = Date.now();
+          else if (Date.now() - liveBufferedHighSince > 12000) {
+            liveBufferedHighSince = 0;
+            scheduleLiveReconnect('sinyal macet, menyegarkan jalur');
+          }
+        } else {
+          liveBufferedHighSince = 0;
+        }
+      } else if (!liveReconnecting && (!liveWs || liveWs.readyState === 2 || liveWs.readyState === 3)) {
+        scheduleLiveReconnect('koneksi terputus');
+      }
+    }, 8000);
+  }
+
+  function fallbackFromLiveToInstant(reason) {
+    if (!isCallActive) return;
+    console.warn('Gemini 4 Live fallback:', reason);
+    stopLiveCallMode();
+    voiceMode = 'instant';
+    setVoiceBadge(`⚠️ Cadangan HP (${reason})`, '#fef3c7', '#92400e');
+    if (micCompatHint) {
+      micCompatHint.style.color = '#0369a1';
+      micCompatHint.innerHTML = `ℹ️ Mode Live beralih otomatis ke <strong>Mode Instan</strong> (${escapeHtml(reason)}).`;
+    }
+    startClassicCallFallback();
+  }
+
+  function scheduleLiveReconnect(reason = 'sinyal berubah', customDelayMs = null) {
+    if (!liveSessionActive || !isCallActive || liveUserStopped || liveReconnecting) return;
+    if (!navigator.onLine) {
+      setVoiceBadge(`🟠 Offline — menunggu sinyal: ${liveActiveVoiceName}`, '#fef3c7', '#92400e');
+      statusTxt.textContent = '🟠 Sinyal internet sedang terputus. Panggilan dijaga — akan otomatis tersambung begitu sinyal kembali.';
+      setMicMeterUI(0, '🟠 Menunggu sinyal kembali...', '#f59e0b');
+      return;
+    }
+    const delays = [800, 1800, 3000, 5000, 7000];
+    if (liveReconnectAttempts >= 6) {
+      fallbackFromLiveToInstant('sinyal terlalu sering putus');
+      return;
+    }
+    const delayMs = customDelayMs !== null
+      ? customDelayMs
+      : delays[Math.min(delays.length - 1, liveReconnectAttempts)];
+    liveReconnectAttempts++;
+    liveReconnecting = true;
+    livePendingGoAway = false;
+    disconnectLiveSocketOnly();
+
+    setVoiceBadge(`🟡 Menyambung ulang (${liveReconnectAttempts}): ${liveActiveVoiceName}`, '#fef3c7', '#92400e');
+    statusTxt.textContent = `🟡 Koneksi Live goyang (${reason}). Menyambung ulang otomatis tanpa memutus sesi...`;
+    setMicMeterUI(0, '🟡 Menyambung ulang Live...', '#f59e0b');
+    updatePocketVisual('Menyambung ulang...', '#8c6d00');
+
+    if (liveReconnectTimer) clearTimeout(liveReconnectTimer);
+    liveReconnectTimer = setTimeout(() => {
+      liveReconnectTimer = null;
+      if (!liveSessionActive || !isCallActive || liveUserStopped) {
+        liveReconnecting = false;
+        return;
+      }
+      connectLiveSocket({ isReconnect: true }).catch(() => {
+        liveReconnecting = false;
+        scheduleLiveReconnect('coba ulang');
+      });
+    }, delayMs);
+  }
+
+  function attachLiveMicPump(ws) {
+    if (!liveInputCtx || !liveMicStream) return;
+    disconnectLiveMicPump();
+    const inCtx = liveInputCtx;
+    const src = inCtx.createMediaStreamSource(liveMicStream);
+    const micBufSize = (inCtx.sampleRate || 16000) >= 32000 ? 4096 : 2048;
+    const proc = inCtx.createScriptProcessor(micBufSize, 1, 1);
+    const muteGain = inCtx.createGain();
+    muteGain.gain.value = 0;
+    let lastMeterAt = 0;
+    proc.onaudioprocess = (ae) => {
+      if (!liveSessionActive || liveUserStopped || !liveWs || liveWs !== ws || ws.readyState !== 1 || liveMuted) return;
+      const input = ae.inputBuffer.getChannelData(0);
+      const nowMs = performance.now();
+      if (nowMs - lastMeterAt >= 180) {
+        lastMeterAt = nowMs;
+        let sumSq = 0;
+        for (let i = 0; i < input.length; i += 8) sumSq += input[i] * input[i];
+        const rms = Math.sqrt(sumSq / Math.max(1, Math.ceil(input.length / 8)));
+        const pct = Math.min(100, Math.round(rms * 420));
+        setMicMeterUI(
+          pct,
+          isAISpeaking ? '🔊 AI berbicara (bisa disela)' : pct > 8 ? '🟢 Anda sedang bicara' : '🔥 Live mendengarkan',
+          isAISpeaking ? '#3b82f6' : pct > 8 ? '#16a34a' : '#64748b'
+        );
+      }
+      // Backpressure guard: drop excess mic frames during brief 4G dips instead of choking the WebSocket
+      if (ws.bufferedAmount > 65536) return;
+      const b64 = float32ResampleToPcm16Base64(input, inCtx.sampleRate, 16000);
+      if (b64) {
+        try {
+          ws.send(JSON.stringify({
+            realtimeInput: { audio: { data: b64, mimeType: 'audio/pcm;rate=16000' } }
+          }));
+        } catch {}
+      }
+    };
+    src.connect(proc);
+    proc.connect(muteGain);
+    muteGain.connect(inCtx.destination);
+    liveMicSource = src;
+    liveMicProcessor = proc;
+    liveMuteGain = muteGain;
+  }
+
+  async function connectLiveSocket({ isReconnect = false, preFetchedToken = null } = {}) {
+    if (!liveSessionActive || !isCallActive || liveUserStopped) return;
+    disconnectLiveSocketOnly();
+
+    if (liveConnectTimer) clearTimeout(liveConnectTimer);
+    liveConnectTimer = setTimeout(() => {
+      if (liveSessionActive && !liveUserStopped && (!liveWs || liveWs.readyState !== 1)) {
+        if (liveEverConnected || isReconnect) {
+          liveReconnecting = false;
+          scheduleLiveReconnect('waktu sambung habis');
+        } else {
+          fallbackFromLiveToInstant('koneksi Live lambat');
+        }
+      }
+    }, 11000);
+
+    let tokenRes = preFetchedToken;
+    if (!tokenRes) {
+      try {
+        tokenRes = await fetch('/api/speaking', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'liveToken',
+            roleplay: currentRole,
+            level: getSnapshot().profile.level || 'B1',
+            gender: chosenGender,
+            voice: chosenVoice,
+            resumeHandle: isReconnect ? liveResumeHandle : ''
+          })
+        }).then(async (r) => ({ ok: r.ok, data: await r.json().catch(() => ({})) }));
+      } catch {
+        tokenRes = { ok: false, data: { error: 'jaringan sibuk' } };
+      }
+    }
+
+    if (!liveSessionActive || !isCallActive || liveUserStopped) return;
+
+    if (!tokenRes.ok || !tokenRes.data?.wsUrl) {
+      if (liveEverConnected || isReconnect) {
+        liveReconnecting = false;
+        scheduleLiveReconnect(tokenRes.data?.error || 'server sibuk');
+      } else {
+        fallbackFromLiveToInstant(tokenRes.data?.error || 'server Live sibuk');
+      }
+      return;
+    }
+
+    liveActiveVoiceName = tokenRes.data.voice || chosenVoice;
+    // Keep existing mic stream healthy across reconnects; re-open only if a track ended
+    if (!liveMicStream || liveMicStream.getAudioTracks().every((t) => t.readyState === 'ended')) {
+      try {
+        liveMicStream = await navigator.mediaDevices.getUserMedia({
+          audio: {
+            channelCount: 1,
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true
+          }
+        }).catch((err) => {
+          if (err?.name === 'OverconstrainedError' || err?.name === 'TypeError') {
+            return navigator.mediaDevices.getUserMedia({ audio: true });
+          }
+          throw err;
+        });
+      } catch (err) {
+        if (err?.name === 'NotAllowedError' || err?.name === 'PermissionDeniedError') {
+          handleMicOpenError(err);
+          stopLiveCallMode();
+          return;
+        }
+        liveReconnecting = false;
+        fallbackFromLiveToInstant('mikrofon tidak bisa dibuka');
+        return;
+      }
+    }
+
+    if (!liveInputCtx || liveInputCtx.state === 'closed') {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      try {
+        liveInputCtx = new AC({ sampleRate: 16000 });
+      } catch {
+        liveInputCtx = new AC();
+      }
+    }
+    if (liveInputCtx.state === 'suspended') {
+      await liveInputCtx.resume().catch(() => {});
+    }
+
+    const ws = new WebSocket(tokenRes.data.wsUrl);
+    // CRITICAL: synchronous ArrayBuffer delivery guarantees strict FIFO ordering of all 24kHz audio chunks!
+    ws.binaryType = 'arraybuffer';
+    liveWs = ws;
+    let setupDone = false;
+
+    const handleParsedLiveMessage = (msg) => {
+      if (!liveSessionActive || !isCallActive || liveUserStopped || ws !== liveWs || !msg) return;
+
+      // Capture latest resumable session handle so future drops continue transparently
+      if (msg.sessionResumptionUpdate?.resumable && msg.sessionResumptionUpdate?.newHandle) {
+        liveResumeHandle = String(msg.sessionResumptionUpdate.newHandle);
+      }
+
+      // Proactive Google server rotation before disconnect
+      if (msg.goAway) {
+        livePendingGoAway = true;
+        if (!isAISpeaking) {
+          scheduleLiveReconnect('rotasi jalur server', 250);
+          return;
+        }
+      }
+
+      if (msg.setupComplete && !setupDone) {
+        setupDone = true;
+        liveEverConnected = true;
+        liveReconnecting = false;
+        liveReconnectAttempts = 0;
+        livePendingGoAway = false;
+        if (liveConnectTimer) {
+          clearTimeout(liveConnectTimer);
+          liveConnectTimer = null;
+        }
+        ensureTimerStarted();
+        setVoiceBadge(
+          liveCurrentPrebufferMs > 450
+            ? `🟡 Live Adaptif (${liveCurrentPrebufferMs}ms): ${liveActiveVoiceName}`
+            : `🟢 Live Halus (${liveCurrentPrebufferMs}ms): ${liveActiveVoiceName}`,
+          liveCurrentPrebufferMs > 450 ? '#fef3c7' : '#dcfce7',
+          liveCurrentPrebufferMs > 450 ? '#92400e' : '#166534'
+        );
+        setMicMeterUI(10, '🔥 Live terhubung — bicara langsung!', '#16a34a');
+        statusTxt.textContent = isReconnect
+          ? `🟢 Tersambung kembali Live (${liveActiveVoiceName})! Lanjutkan obrolan Anda dengan ${currentRole}.`
+          : `🔥 Terhubung Live (${liveActiveVoiceName}) dengan ${currentRole}! Bicara santai seperti telepon sungguhan.`;
+        updatePocketVisual('Live aktif — bicara langsung', '#16a34a');
+        if (micCompatHint) {
+          micCompatHint.style.color = '#166534';
+          micCompatHint.innerHTML = '✅ <strong>Mode Live Halus aktif!</strong> Audio adaptif + otomatis sambung ulang jika sinyal goyang atau ganti jaringan.';
+        }
+
+        attachLiveMicPump(ws);
+        startLiveHealthWatchdog();
+
+        // Only send greeting on initial call connect; on reconnect continue naturally without restarting!
+        if (!isReconnect) {
+          try {
+            ws.send(JSON.stringify({
+              clientContent: {
+                turns: [{
+                  role: 'user',
+                  parts: [{ text: `Start the live phone call warmly in character as ${currentRole}. Greet me in 1 short sentence and ask a simple opening question.` }]
+                }],
+                turnComplete: true
+              }
+            }));
+          } catch {}
+        } else if (!tokenRes.data.resumed) {
+          try {
+            ws.send(JSON.stringify({
+              clientContent: {
+                turns: [{
+                  role: 'user',
+                  parts: [{ text: buildResumeContextPrompt() }]
+                }],
+                turnComplete: true
+              }
+            }));
+          } catch {}
+        }
+        return;
+      }
+
+      const sc = msg.serverContent;
+      if (!sc) return;
+
+      if (sc.interrupted) {
+        clearLivePlaybackQueue();
+        flushLiveTranscripts(false);
+        updatePocketVisual('Giliranmu bicara...', '#16a34a');
+        return;
+      }
+
+      if (sc.inputTranscription?.text) {
+        liveUserTranscriptBuf += sc.inputTranscription.text;
+        statusTxt.textContent = `🗣️ "${liveUserTranscriptBuf.trim()}"`;
+      }
+
+      if (sc.outputTranscription?.text) {
+        if (liveUserTranscriptBuf.trim()) {
+          flushLiveTranscripts(true);
+        }
+        liveModelTranscriptBuf += sc.outputTranscription.text;
+        statusTxt.textContent = `"${liveModelTranscriptBuf.trim()}"`;
+        updatePocketVisual(`${currentRole} sedang bicara...`, '#4a3d1a');
+      }
+
+      const parts = sc.modelTurn?.parts;
+      if (Array.isArray(parts)) {
+        for (const p of parts) {
+          if (p.inlineData?.data) {
+            playLivePcm24kChunk(p.inlineData.data);
+          }
+        }
+      }
+
+      if (sc.turnComplete) {
+        markLiveTurnCompleteAudio();
+        flushLiveTranscripts(false);
+        if (livePendingGoAway) {
+          setTimeout(() => {
+            if (liveSessionActive && !liveUserStopped && livePendingGoAway) {
+              scheduleLiveReconnect('rotasi jalur server', 250);
+            }
+          }, 600);
+        }
+      }
+    };
+
+    ws.onopen = () => {
+      if (!liveSessionActive || liveUserStopped || ws !== liveWs) return;
+      const cfg = tokenRes.data;
+      const setupMsg = cfg.constrained
+        ? { setup: { model: `models/${cfg.model}` } }
+        : {
+            setup: {
+              model: `models/${cfg.model}`,
+              generationConfig: {
+                responseModalities: ['AUDIO'],
+                speechConfig: {
+                  voiceConfig: { prebuiltVoiceConfig: { voiceName: cfg.voice || 'Zephyr' } }
+                }
+              },
+              systemInstruction: cfg.systemInstruction
+                ? { parts: [{ text: cfg.systemInstruction }] }
+                : undefined,
+              inputAudioTranscription: {},
+              outputAudioTranscription: {}
+            }
+          };
+      ws.send(JSON.stringify(setupMsg));
+    };
+
+    ws.onmessage = (ev) => {
+      if (!liveSessionActive || !isCallActive || liveUserStopped || ws !== liveWs) return;
+      if (typeof ev.data === 'string') {
+        try {
+          handleParsedLiveMessage(JSON.parse(ev.data));
+        } catch {}
+        return;
+      }
+      if (ev.data instanceof ArrayBuffer) {
+        try {
+          const raw = liveTextDecoder.decode(new Uint8Array(ev.data));
+          handleParsedLiveMessage(JSON.parse(raw));
+        } catch {}
+        return;
+      }
+      if (ev.data && typeof ev.data.text === 'function') {
+        const blob = ev.data;
+        liveMsgSeqChain = liveMsgSeqChain
+          .then(() => blob.text())
+          .then((raw) => {
+            try { handleParsedLiveMessage(JSON.parse(raw)); } catch {}
+          })
+          .catch(() => {});
+      }
+    };
+
+    ws.onerror = () => {
+      if (!liveSessionActive || liveUserStopped || ws !== liveWs) return;
+      if (!setupDone && !liveEverConnected && !isReconnect) {
+        fallbackFromLiveToInstant('gagal terhubung ke server Live');
+      }
+    };
+
+    ws.onclose = (ev) => {
+      if (!liveSessionActive || !isCallActive || liveUserStopped || ws !== liveWs) return;
+      if (!setupDone && !liveEverConnected && !isReconnect) {
+        fallbackFromLiveToInstant(`koneksi ditutup (${ev.code})`);
+        return;
+      }
+      // Resume handle may have expired if close code is 1007/1008; clear handle so next reconnect uses chatHistory recap
+      if (ev.code === 1007 || ev.code === 1008) {
+        liveResumeHandle = '';
+      }
+      liveReconnecting = false;
+      scheduleLiveReconnect(ev.code === 1000 ? 'menyegarkan koneksi' : `sinyal terputus (${ev.code})`);
+    };
+  }
+
   async function startLiveCallMode() {
     stopLiveCallMode();
     stopHandsFreeVadMode();
@@ -868,36 +1340,20 @@ registerProcessor('inggrisku-jitter-player', InggriskuJitterPlayer);
     clearWatchdog();
     setPauseBar(0);
 
+    liveUserStopped = false;
     liveSessionActive = true;
+    liveEverConnected = false;
+    liveReconnecting = false;
+    livePendingGoAway = false;
+    liveReconnectAttempts = 0;
+    liveResumeHandle = '';
     liveMuted = false;
     updateLiveMicBtnUI();
     statusTxt.textContent = '🔥 Menghubungkan panggilan Live Halus...';
     setMicMeterUI(0, '⏳ Menyiapkan audio real-time...', '#f59e0b');
     updatePocketVisual('Menghubungkan Live...', '#1e3a5f');
 
-    let fellBack = false;
-    const fallbackToTurnBased = (reason) => {
-      if (fellBack || !isCallActive) return;
-      fellBack = true;
-      console.warn('Gemini 4 Live fallback:', reason);
-      stopLiveCallMode();
-      voiceMode = 'instant';
-      setVoiceBadge(`⚠️ Cadangan HP (${reason})`, '#fef3c7', '#92400e');
-      if (micCompatHint) {
-        micCompatHint.style.color = '#0369a1';
-        micCompatHint.innerHTML = `ℹ️ Mode Live beralih otomatis ke <strong>Mode Instan</strong> (${escapeHtml(reason)}).`;
-      }
-      startClassicCallFallback();
-    };
-
-    liveConnectTimer = setTimeout(() => {
-      if (liveSessionActive && (!liveWs || liveWs.readyState !== 1)) {
-        fallbackToTurnBased('koneksi Live lambat');
-      }
-    }, 11000);
-
     try {
-      // 1. Unlock native output context inside gesture & initialize smooth AudioWorklet player in parallel with mic + token!
       const outCtx = ensureLiveOutputCtx();
       if (outCtx && outCtx.state === 'suspended') {
         outCtx.resume().catch(() => {});
@@ -931,227 +1387,32 @@ registerProcessor('inggrisku-jitter-player', InggriskuJitterPlayer);
         })
       ]);
 
-      if (!liveSessionActive || !isCallActive) {
+      if (!liveSessionActive || !isCallActive || liveUserStopped) {
         try { stream.getTracks().forEach((t) => t.stop()); } catch {}
         return;
       }
 
       if (!playerReady) {
         try { stream.getTracks().forEach((t) => t.stop()); } catch {}
-        fallbackToTurnBased('audio browser tidak mendukung Live');
+        fallbackFromLiveToInstant('audio browser tidak mendukung Live');
         return;
       }
 
       if (!tokenRes.ok || !tokenRes.data?.wsUrl) {
         try { stream.getTracks().forEach((t) => t.stop()); } catch {}
-        fallbackToTurnBased(tokenRes.data?.error || 'server Live sibuk');
+        fallbackFromLiveToInstant(tokenRes.data?.error || 'server Live sibuk');
         return;
       }
 
-      liveActiveVoiceName = tokenRes.data.voice || chosenVoice;
       liveMicStream = stream;
-      const AC = window.AudioContext || window.webkitAudioContext;
-      try {
-        liveInputCtx = new AC({ sampleRate: 16000 });
-      } catch {
-        liveInputCtx = new AC();
-      }
-      if (liveInputCtx.state === 'suspended') {
-        await liveInputCtx.resume().catch(() => {});
-      }
-
-      const ws = new WebSocket(tokenRes.data.wsUrl);
-      // CRITICAL: synchronous ArrayBuffer delivery guarantees strict FIFO ordering of all 24kHz audio chunks!
-      ws.binaryType = 'arraybuffer';
-      liveWs = ws;
-      let setupDone = false;
-
-      const handleParsedLiveMessage = (msg) => {
-        if (!liveSessionActive || !isCallActive || ws !== liveWs || !msg) return;
-
-        if (msg.setupComplete && !setupDone) {
-          setupDone = true;
-          if (liveConnectTimer) {
-            clearTimeout(liveConnectTimer);
-            liveConnectTimer = null;
-          }
-          ensureTimerStarted();
-          setVoiceBadge(`🟢 Live Halus (${liveCurrentPrebufferMs}ms): ${liveActiveVoiceName}`, '#dcfce7', '#166534');
-          setMicMeterUI(10, '🔥 Live terhubung — bicara langsung!', '#16a34a');
-          statusTxt.textContent = `🔥 Terhubung Live (${liveActiveVoiceName}) dengan ${currentRole}! Bicara santai seperti telepon sungguhan.`;
-          updatePocketVisual('Live aktif — bicara langsung', '#16a34a');
-          if (micCompatHint) {
-            micCompatHint.style.color = '#166534';
-            micCompatHint.innerHTML = '✅ <strong>Mode Live Halus aktif!</strong> Audio diputar lewat buffer adaptif anti-patah. Anda tetap bisa menyela kapan saja.';
-          }
-
-          // Calmer mic frame cadence (~85–128ms) prevents main-thread contention on Android/Huawei
-          const inCtx = liveInputCtx;
-          const src = inCtx.createMediaStreamSource(liveMicStream);
-          const micBufSize = (inCtx.sampleRate || 16000) >= 32000 ? 4096 : 2048;
-          const proc = inCtx.createScriptProcessor(micBufSize, 1, 1);
-          const muteGain = inCtx.createGain();
-          muteGain.gain.value = 0;
-          let lastMeterAt = 0;
-          proc.onaudioprocess = (ae) => {
-            if (!liveSessionActive || !liveWs || liveWs.readyState !== 1 || liveMuted) return;
-            const input = ae.inputBuffer.getChannelData(0);
-            const nowMs = performance.now();
-            if (nowMs - lastMeterAt >= 180) {
-              lastMeterAt = nowMs;
-              let sumSq = 0;
-              for (let i = 0; i < input.length; i += 8) sumSq += input[i] * input[i];
-              const rms = Math.sqrt(sumSq / Math.max(1, Math.ceil(input.length / 8)));
-              const pct = Math.min(100, Math.round(rms * 420));
-              setMicMeterUI(
-                pct,
-                isAISpeaking ? '🔊 AI berbicara (bisa disela)' : pct > 8 ? '🟢 Anda sedang bicara' : '🔥 Live mendengarkan',
-                isAISpeaking ? '#3b82f6' : pct > 8 ? '#16a34a' : '#64748b'
-              );
-            }
-            const b64 = float32ResampleToPcm16Base64(input, inCtx.sampleRate, 16000);
-            if (b64) {
-              try {
-                liveWs.send(JSON.stringify({
-                  realtimeInput: { audio: { data: b64, mimeType: 'audio/pcm;rate=16000' } }
-                }));
-              } catch {}
-            }
-          };
-          src.connect(proc);
-          proc.connect(muteGain);
-          muteGain.connect(inCtx.destination);
-          liveMicSource = src;
-          liveMicProcessor = proc;
-          liveMuteGain = muteGain;
-
-          // Prompt warm instant greeting on connect
-          try {
-            ws.send(JSON.stringify({
-              clientContent: {
-                turns: [{
-                  role: 'user',
-                  parts: [{ text: `Start the live phone call warmly in character as ${currentRole}. Greet me in 1 short sentence and ask a simple opening question.` }]
-                }],
-                turnComplete: true
-              }
-            }));
-          } catch {}
-          return;
-        }
-
-        const sc = msg.serverContent;
-        if (!sc) return;
-
-        if (sc.interrupted) {
-          clearLivePlaybackQueue();
-          flushLiveTranscripts(false);
-          updatePocketVisual('Giliranmu bicara...', '#16a34a');
-          return;
-        }
-
-        if (sc.inputTranscription?.text) {
-          liveUserTranscriptBuf += sc.inputTranscription.text;
-          statusTxt.textContent = `🗣️ "${liveUserTranscriptBuf.trim()}"`;
-        }
-
-        if (sc.outputTranscription?.text) {
-          if (liveUserTranscriptBuf.trim()) {
-            flushLiveTranscripts(true);
-          }
-          liveModelTranscriptBuf += sc.outputTranscription.text;
-          statusTxt.textContent = `"${liveModelTranscriptBuf.trim()}"`;
-          updatePocketVisual(`${currentRole} sedang bicara...`, '#4a3d1a');
-        }
-
-        const parts = sc.modelTurn?.parts;
-        if (Array.isArray(parts)) {
-          for (const p of parts) {
-            if (p.inlineData?.data) {
-              playLivePcm24kChunk(p.inlineData.data);
-            }
-          }
-        }
-
-        if (sc.turnComplete) {
-          markLiveTurnCompleteAudio();
-          flushLiveTranscripts(false);
-        }
-      };
-
-      ws.onopen = () => {
-        if (!liveSessionActive || ws !== liveWs) return;
-        const cfg = tokenRes.data;
-        const setupMsg = cfg.constrained
-          ? { setup: { model: `models/${cfg.model}` } }
-          : {
-              setup: {
-                model: `models/${cfg.model}`,
-                generationConfig: {
-                  responseModalities: ['AUDIO'],
-                  speechConfig: {
-                    voiceConfig: { prebuiltVoiceConfig: { voiceName: cfg.voice || 'Zephyr' } }
-                  }
-                },
-                systemInstruction: cfg.systemInstruction
-                  ? { parts: [{ text: cfg.systemInstruction }] }
-                  : undefined,
-                inputAudioTranscription: {},
-                outputAudioTranscription: {}
-              }
-            };
-        ws.send(JSON.stringify(setupMsg));
-      };
-
-      ws.onmessage = (ev) => {
-        if (!liveSessionActive || !isCallActive || ws !== liveWs) return;
-        if (typeof ev.data === 'string') {
-          try {
-            handleParsedLiveMessage(JSON.parse(ev.data));
-          } catch {}
-          return;
-        }
-        if (ev.data instanceof ArrayBuffer) {
-          try {
-            const raw = liveTextDecoder.decode(new Uint8Array(ev.data));
-            handleParsedLiveMessage(JSON.parse(raw));
-          } catch {}
-          return;
-        }
-        // Fallback only if a browser ever delivers Blob despite binaryType='arraybuffer': serialize strictly in FIFO order
-        if (ev.data && typeof ev.data.text === 'function') {
-          const blob = ev.data;
-          liveMsgSeqChain = liveMsgSeqChain
-            .then(() => blob.text())
-            .then((raw) => {
-              try { handleParsedLiveMessage(JSON.parse(raw)); } catch {}
-            })
-            .catch(() => {});
-        }
-      };
-
-      ws.onerror = () => {
-        if (!setupDone) {
-          fallbackToTurnBased('gagal terhubung ke server Live');
-        }
-      };
-
-      ws.onclose = (ev) => {
-        if (!liveSessionActive || !isCallActive) return;
-        if (!setupDone) {
-          fallbackToTurnBased(`koneksi ditutup (${ev.code})`);
-        } else if (ev.code !== 1000) {
-          statusTxt.textContent = '⚠️ Koneksi Live terputus. Ketuk "Akhiri" lalu mulai lagi atau pindah ke ⚡ Instan HP.';
-          setMicMeterUI(0, '🔴 Koneksi Live terputus', '#ef4444');
-        }
-      };
+      await connectLiveSocket({ isReconnect: false, preFetchedToken: tokenRes });
     } catch (err) {
       if (err?.name === 'NotAllowedError' || err?.name === 'PermissionDeniedError') {
         handleMicOpenError(err);
         stopLiveCallMode();
         return;
       }
-      fallbackToTurnBased(err?.message || 'gagal memulai Live');
+      fallbackFromLiveToInstant(err?.message || 'gagal memulai Live');
     }
   }
 
@@ -1671,13 +1932,39 @@ registerProcessor('inggrisku-jitter-player', InggriskuJitterPlayer);
     } else {
       acquireWakeLock().catch(() => {});
       ensureAudioCtx();
-      if (!isAISpeaking && !isRequestInFlight) {
+      if (liveSessionActive) {
+        // NEVER invoke legacy SpeechRecognition during Live mode (it hijacks the mic on Android/Huawei!)
+        if (liveOutputCtx && liveOutputCtx.state === 'suspended') {
+          liveOutputCtx.resume().catch(() => {});
+        }
+        if (liveInputCtx && liveInputCtx.state === 'suspended') {
+          liveInputCtx.resume().catch(() => {});
+        }
+        if (!liveUserStopped && (!liveWs || liveWs.readyState === 2 || liveWs.readyState === 3)) {
+          scheduleLiveReconnect('layar kembali aktif', 200);
+        }
+      } else if (!isAISpeaking && !isRequestInFlight) {
         startListeningSafely();
       }
     }
   };
+  const onLiveNetworkOnline = () => {
+    if (!isCallActive || !liveSessionActive || liveUserStopped) return;
+    if (!liveWs || liveWs.readyState !== 1) {
+      liveReconnectAttempts = 0;
+      scheduleLiveReconnect('sinyal kembali online', 150);
+    }
+  };
+  const onLiveNetworkOffline = () => {
+    if (!isCallActive || !liveSessionActive || liveUserStopped) return;
+    setVoiceBadge(`🟠 Offline — menunggu sinyal: ${liveActiveVoiceName}`, '#fef3c7', '#92400e');
+    statusTxt.textContent = '🟠 Sinyal internet sedang terputus. Panggilan dijaga — otomatis tersambung begitu sinyal kembali.';
+    setMicMeterUI(0, '🟠 Menunggu sinyal kembali...', '#f59e0b');
+  };
   window.addEventListener('pagehide', onPageHide);
   document.addEventListener('visibilitychange', onVisibilityChange);
+  window.addEventListener('online', onLiveNetworkOnline);
+  window.addEventListener('offline', onLiveNetworkOffline);
 
   function calculateSpeakingScore(totalSecToday, turns) {
     if (totalSecToday <= 0) return 0;
@@ -3290,6 +3577,8 @@ registerProcessor('inggrisku-jitter-player', InggriskuJitterPlayer);
   return () => {
     window.removeEventListener('pagehide', onPageHide);
     document.removeEventListener('visibilitychange', onVisibilityChange);
+    window.removeEventListener('online', onLiveNetworkOnline);
+    window.removeEventListener('offline', onLiveNetworkOffline);
     if ('speechSynthesis' in window && typeof window.speechSynthesis.removeEventListener === 'function') {
       window.speechSynthesis.removeEventListener('voiceschanged', refreshCachedVoices);
     }
