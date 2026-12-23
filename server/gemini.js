@@ -585,7 +585,8 @@ export async function createLiveEphemeralToken({
   const now = Date.now();
   const expireTime = new Date(now + ttlMinutes * 60 * 1000).toISOString();
   const newSessionExpireTime = new Date(now + 2 * 60 * 1000).toISOString();
-  const cleanVoice = voice === 'Charon' ? 'Charon' : 'Kore';
+  const ALLOWED_LIVE_VOICES = new Set(['Zephyr', 'Aoede', 'Kore', 'Puck', 'Charon', 'Orus']);
+  const cleanVoice = ALLOWED_LIVE_VOICES.has(voice) ? voice : 'Zephyr';
   const cleanModel = String(model || 'gemini-4-live').replace(/^models\//, '');
 
   const attempts = [

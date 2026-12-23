@@ -7,14 +7,18 @@ import {
   createLiveEphemeralToken
 } from '../gemini.js';
 
-function resolveTtsVoice(gender) {
-  return String(gender || '').toLowerCase() === 'male' ? 'Charon' : 'Kore';
+const ALLOWED_VOICES = new Set(['Zephyr', 'Aoede', 'Kore', 'Puck', 'Charon', 'Orus']);
+
+function resolveTtsVoice(gender, voiceName = '') {
+  const clean = String(voiceName || '').trim();
+  if (ALLOWED_VOICES.has(clean)) return clean;
+  return String(gender || '').toLowerCase() === 'male' ? 'Puck' : 'Zephyr';
 }
 
-async function trySynthesizeTts(text, gender, totalBudgetMs = 5500) {
+async function trySynthesizeTts(text, gender, totalBudgetMs = 5500, voiceName = '') {
   const clean = String(text || '').trim();
   if (!clean) return null;
-  const preferredVoice = resolveTtsVoice(gender);
+  const preferredVoice = resolveTtsVoice(gender, voiceName);
   const deadline = Date.now() + totalBudgetMs;
   try {
     const out = await synthesizeSpeechWithGemini({
@@ -260,24 +264,28 @@ export default async function handler(req, res) {
   if (req.method === 'OPTIONS') return res.status(200).end();
   if (req.method !== 'POST') return res.status(405).json({ error: 'Metode tidak diizinkan.' });
 
-  const { action, message, history, roleplay, level, isFinalReport, turnIndex, ttsOnly, text: ttsText, gender, wantAudio } = req.body || {};
+  const { action, message, history, roleplay, level, isFinalReport, turnIndex, ttsOnly, text: ttsText, gender, voice: requestedVoice, wantAudio } = req.body || {};
   const cleanRoleplay = String(roleplay || 'Guru Bahasa Inggris').trim().slice(0, 80);
   const cleanLevel = ['A1', 'A2', 'B1', 'B2', 'C1'].includes(level) ? level : 'B1';
   const profile = getRoleProfile(cleanRoleplay);
 
   // ==========================================
-  // -1. REAL-TIME GEMINI 4 LIVE EPHEMERAL TOKEN (0.4s phone-call latency!)
+  // -1. REAL-TIME GEMINI 4 LIVE EPHEMERAL TOKEN (0.5s phone-call latency!)
   // ==========================================
   if (action === 'liveToken') {
-    const liveSystemInstruction = `You are roleplaying as ${profile.persona} on a live English phone call.
+    const liveSystemInstruction = `You are roleplaying as ${profile.persona} on a warm, friendly live English phone call.
 Student CEFR level: ${cleanLevel}.
-Rules:
+Voice & speaking style:
+- Sound genuinely human, warm, relaxed, and expressive — like a real friend or tutor speaking naturally on a phone call.
+- Use natural rhythm, gentle pauses, friendly intonation, and everyday contractions (I'm, you're, that's, let's).
+- NEVER sound stiff, flat, rushed, or like an automated announcer.
+Conversation rules:
 1. Stay naturally in character as "${cleanRoleplay}" the entire time.
-2. Speak ONLY in natural, warm, human-like English (clear pace, no robotic phrasing).
-3. Respond quickly like a real phone call: 1-2 short, natural sentences per turn, then ask one brief follow-up question.
-4. Let the student finish their thoughts patiently — do not rush or lecture.`;
+2. Speak ONLY in clear, natural English.
+3. Keep each turn concise and conversational: 1-2 short sentences, ending with one warm follow-up question.
+4. Be patient and encouraging — let the student finish thinking without lecturing.`;
     try {
-      const voice = resolveTtsVoice(gender);
+      const voice = resolveTtsVoice(gender, requestedVoice);
       const tokenInfo = await createLiveEphemeralToken({
         systemInstruction: liveSystemInstruction,
         voice,
@@ -305,7 +313,7 @@ Rules:
     if (!cleanTtsText) {
       return res.status(400).json({ error: 'Teks suara kosong.' });
     }
-    const audio = await trySynthesizeTts(cleanTtsText, gender, 6000);
+    const audio = await trySynthesizeTts(cleanTtsText, gender, 6000, requestedVoice);
     if (audio?.buffer) {
       res.setHeader('Content-Type', audio.mimeType || 'audio/wav');
       res.setHeader('Content-Length', String(audio.buffer.length));
@@ -459,7 +467,7 @@ Rules:
         if (cleanReply) {
           let audioPayload = {};
           if (wantAudio) {
-            const tts = await trySynthesizeTts(cleanReply, gender, 4500);
+            const tts = await trySynthesizeTts(cleanReply, gender, 4500, requestedVoice);
             if (tts?.buffer) {
               audioPayload = {
                 audioBase64: tts.buffer.toString('base64'),
@@ -567,7 +575,7 @@ Rules:
       if (cleanedReply) {
         let audioPayload = {};
         if (wantAudio) {
-          const tts = await trySynthesizeTts(cleanedReply, gender, 4500);
+          const tts = await trySynthesizeTts(cleanedReply, gender, 4500, requestedVoice);
           if (tts?.buffer) {
             audioPayload = {
               audioBase64: tts.buffer.toString('base64'),

@@ -58,10 +58,14 @@ export function renderSpeaking(container) {
           ${roles.map((r) => `<option value="${escapeHtml(r)}">${escapeHtml(r)}</option>`).join('')}
         </select>
 
-        <label style="display:block; margin-bottom:6px; font-weight:600; font-size:0.88rem; color:#202124;">Suara AI</label>
-        <select id="select-gender" style="width:100%; height:44px; margin-bottom:10px; border-radius:10px; border:1px solid #cbd5e1; padding:0 12px; font-size:0.95rem; background:#fff;">
-          <option value="female">👩 Perempuan (Jelas &amp; Hangat)</option>
-          <option value="male">👨 Laki-laki (Jelas &amp; Hangat)</option>
+        <label style="display:block; margin-bottom:6px; font-weight:600; font-size:0.88rem; color:#202124;">Suara Karakter AI (Natural)</label>
+        <select id="select-gender" style="width:100%; height:44px; margin-bottom:10px; border-radius:10px; border:1px solid #cbd5e1; padding:0 12px; font-size:0.9rem; background:#fff;">
+          <option value="Zephyr" data-gender="female">👩 Zephyr — Hangat &amp; Paling Natural</option>
+          <option value="Kore" data-gender="female">👩 Kore — Lembut &amp; Kalem (Suara Sebelumnya)</option>
+          <option value="Aoede" data-gender="female">👩 Aoede — Ekspresif &amp; Ramah</option>
+          <option value="Puck" data-gender="male">👨 Puck — Ramah &amp; Hidup</option>
+          <option value="Charon" data-gender="male">👨 Charon — Dalam &amp; Mantap (Suara Sebelumnya)</option>
+          <option value="Orus" data-gender="male">👨 Orus — Tenang &amp; Profesional</option>
         </select>
 
         <div id="voice-mode-wrap" style="margin-bottom:16px;">
@@ -84,6 +88,7 @@ export function renderSpeaking(container) {
       <div id="call-active" style="display:none; background:#fff; border:1px solid #e2e8f0; border-radius:20px; padding:24px 16px 18px; text-align:center; box-shadow:0 6px 20px rgba(15,23,42,0.06);">
         <div style="width:68px; height:68px; margin:0 auto 10px; border-radius:50%; background:linear-gradient(135deg, #dbeafe, #dcfce7); display:flex; align-items:center; justify-content:center; font-size:2rem; animation: pulse 1.8s infinite;">📞</div>
         <div id="call-role-label" style="font-size:1rem; color:#0f172a; font-weight:700;"></div>
+        <div id="voice-source-badge" style="display:inline-block; margin-top:4px; padding:3px 10px; border-radius:999px; font-size:0.72rem; font-weight:600; background:#dcfce7; color:#166534;"></div>
         <div id="call-timer" style="font-weight:700; font-size:1.75rem; color:#1a73e8; margin:4px 0 2px; letter-spacing:0.5px;">00:00</div>
         <div style="display:flex; justify-content:center; gap:10px; flex-wrap:wrap; font-size:0.78rem; color:#64748b; margin-bottom:14px;">
           <span id="call-total-timer">Total: ${formatMinutesSeconds(initSpk.seconds)} / ${initSpk.targetMinutes}:00</span>
@@ -204,10 +209,32 @@ export function renderSpeaking(container) {
   const accBar = container.querySelector('#spk-acc-bar');
   const devicesNote = container.querySelector('#spk-devices-note');
 
+  const voiceSourceBadge = container.querySelector('#voice-source-badge');
+  const voiceSelectEl = container.querySelector('#select-gender');
+  const VOICE_NAME_KEY = 'inggrisku_voice_name_v1';
+  const MALE_VOICE_SET = new Set(['Puck', 'Charon', 'Orus']);
+  try {
+    const savedVoice = localStorage.getItem(VOICE_NAME_KEY);
+    if (savedVoice && voiceSelectEl && Array.from(voiceSelectEl.options).some((o) => o.value === savedVoice)) {
+      voiceSelectEl.value = savedVoice;
+    }
+  } catch {}
+  if (voiceSelectEl) {
+    voiceSelectEl.addEventListener('change', () => {
+      try { localStorage.setItem(VOICE_NAME_KEY, voiceSelectEl.value); } catch {}
+    });
+  }
+  const setVoiceBadge = (text, bg = '#dcfce7', color = '#166534') => {
+    if (!voiceSourceBadge) return;
+    voiceSourceBadge.textContent = text;
+    voiceSourceBadge.style.background = bg;
+    voiceSourceBadge.style.color = color;
+  };
   let chatHistory = [];
   let recognition = null;
   let currentRole = 'Guru Bahasa Inggris';
-  let chosenGender = 'female';
+  let chosenVoice = voiceSelectEl?.value || 'Zephyr';
+  let chosenGender = MALE_VOICE_SET.has(chosenVoice) ? 'male' : 'female';
   let lastAiReply = '';
   let isListening = false;
   let isCallActive = false;
@@ -333,11 +360,9 @@ export function renderSpeaking(container) {
     const AC = window.AudioContext || window.webkitAudioContext;
     if (!AC) return null;
     if (!liveOutputCtx || liveOutputCtx.state === 'closed') {
-      try {
-        liveOutputCtx = new AC({ sampleRate: 24000 });
-      } catch {
-        liveOutputCtx = new AC();
-      }
+      // Use device native sample rate so Web Audio's hardware resampler produces warm, glitch-free audio
+      // (avoids forcing Android/Huawei speakers into low-quality telephony SCO resampling)
+      liveOutputCtx = new AC();
     }
     if (liveOutputCtx.state === 'suspended') {
       liveOutputCtx.resume().catch(() => {});
@@ -369,14 +394,21 @@ export function renderSpeaking(container) {
       for (let i = 0; i < samples; i++) {
         float32[i] = dv.getInt16(i * 2, true) / 32768;
       }
+      // Subtle 1.5ms fade at burst boundary to prevent tiny pops/clicks on mobile jitter
+      const now = ctx.currentTime;
+      const isFreshBurst = liveNextStartTime <= now + 0.015;
+      if (isFreshBurst && samples > 36) {
+        for (let i = 0; i < 36; i++) float32[i] *= i / 36;
+      }
+
       const audioBuf = ctx.createBuffer(1, samples, 24000);
       audioBuf.getChannelData(0).set(float32);
 
       const src = ctx.createBufferSource();
       src.buffer = audioBuf;
       src.connect(ctx.destination);
-      const now = ctx.currentTime;
-      const startAt = Math.max(now + 0.02, liveNextStartTime);
+      // 120ms jitter cushion on fresh bursts eliminates choppy/metallic gaps on 4G/Wi-Fi
+      const startAt = isFreshBurst ? now + 0.12 : liveNextStartTime;
       liveNextStartTime = startAt + audioBuf.duration;
 
       liveActiveSources.add(src);
@@ -493,6 +525,7 @@ export function renderSpeaking(container) {
       console.warn('Gemini 4 Live fallback:', reason);
       stopLiveCallMode();
       voiceMode = 'instant';
+      setVoiceBadge(`⚠️ Cadangan HP (${reason})`, '#fef3c7', '#92400e');
       if (micCompatHint) {
         micCompatHint.style.color = '#0369a1';
         micCompatHint.innerHTML = `ℹ️ Mode Live beralih otomatis ke <strong>Mode Instan</strong> (${escapeHtml(reason)}).`;
@@ -504,10 +537,10 @@ export function renderSpeaking(container) {
       if (liveSessionActive && (!liveWs || liveWs.readyState !== 1)) {
         fallbackToTurnBased('koneksi Live lambat');
       }
-    }, 8500);
+    }, 11000);
 
     try {
-      // 1. Unlock 24kHz output context right inside user gesture path & open mic + mint token in parallel!
+      // 1. Unlock native output context right inside user gesture path & open mic + mint token in parallel!
       const outCtx = ensureLiveOutputCtx();
       if (outCtx && outCtx.state === 'suspended') {
         outCtx.resume().catch(() => {});
@@ -521,7 +554,8 @@ export function renderSpeaking(container) {
             action: 'liveToken',
             roleplay: currentRole,
             level: getSnapshot().profile.level || 'B1',
-            gender: chosenGender
+            gender: chosenGender,
+            voice: chosenVoice
           })
         }).then(async (r) => ({ ok: r.ok, data: await r.json().catch(() => ({})) })),
         navigator.mediaDevices.getUserMedia({
@@ -605,8 +639,9 @@ export function renderSpeaking(container) {
             liveConnectTimer = null;
           }
           ensureTimerStarted();
+          setVoiceBadge(`🟢 Suara Manusia Live: ${tokenRes.data.voice || chosenVoice}`, '#dcfce7', '#166534');
           setMicMeterUI(10, '🔥 Live terhubung — bicara langsung!', '#16a34a');
-          statusTxt.textContent = `🔥 Terhubung Live dengan ${currentRole}! Bicara santai seperti telepon sungguhan.`;
+          statusTxt.textContent = `🔥 Terhubung Live (${tokenRes.data.voice || chosenVoice}) dengan ${currentRole}! Bicara santai seperti telepon sungguhan.`;
           updatePocketVisual('Live aktif — bicara langsung', '#16a34a');
           if (micCompatHint) {
             micCompatHint.style.color = '#166534';
@@ -1592,7 +1627,8 @@ export function renderSpeaking(container) {
             isFinalReport: false,
             turnIndex: userTurnCount + 1,
             wantAudio: syncNatural,
-            gender: chosenGender
+            gender: chosenGender,
+            voice: chosenVoice
           }),
           signal: controller.signal
         });
@@ -2474,7 +2510,7 @@ export function renderSpeaking(container) {
   }
 
   async function fetchAndPlayGeminiTts(cleanText, myGen, finishSpeaking, preloadedAudio = null) {
-    const cacheKey = `${chosenGender}:${cleanText}`;
+    const cacheKey = `${chosenVoice}:${cleanText}`;
     let audioBuf = null;
     let audioMime = 'audio/wav';
 
@@ -2496,7 +2532,7 @@ export function renderSpeaking(container) {
           const res = await fetch('/api/speaking', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ ttsOnly: true, text: cleanText, gender: chosenGender }),
+            body: JSON.stringify({ ttsOnly: true, text: cleanText, gender: chosenGender, voice: chosenVoice }),
             signal: controller.signal
           });
           if (res.ok) {
@@ -2570,7 +2606,7 @@ export function renderSpeaking(container) {
       }, 350);
     };
 
-    const cacheKey = `${chosenGender}:${cleanText}`;
+    const cacheKey = `${chosenVoice}:${cleanText}`;
     const hasReadyCloudAudio = Boolean(preloadedAudio?.base64) || ttsAudioCache.has(cacheKey);
 
     // 1. Play immediately if cloud audio is already delivered with the text (zero wait!)
@@ -2639,7 +2675,8 @@ export function renderSpeaking(container) {
             isFinalReport: false,
             turnIndex: userTurnCount,
             wantAudio: syncNatural,
-            gender: chosenGender
+            gender: chosenGender,
+            voice: chosenVoice
           }),
           signal: controller.signal
         });
@@ -2715,9 +2752,20 @@ export function renderSpeaking(container) {
     pendingBuffer = '';
     transcriptBox.innerHTML = '';
     currentRole = container.querySelector('#select-role').value;
-    chosenGender = container.querySelector('#select-gender').value;
+    chosenVoice = container.querySelector('#select-gender').value || 'Zephyr';
+    chosenGender = MALE_VOICE_SET.has(chosenVoice) ? 'male' : 'female';
+    try { localStorage.setItem(VOICE_NAME_KEY, chosenVoice); } catch {}
 
     roleLabel.textContent = currentRole;
+    setVoiceBadge(
+      voiceMode === 'live'
+        ? `⏳ Menghubungkan suara manusia (${chosenVoice})...`
+        : voiceMode === 'instant'
+          ? '⚡ Suara Instan HP'
+          : `🎙️ Suara Natural AI (${chosenVoice})`,
+      voiceMode === 'live' ? '#e0f2fe' : '#f1f5f9',
+      voiceMode === 'live' ? '#075985' : '#334155'
+    );
     turnsTxt.textContent = '0 interaksi';
     timerTxt.textContent = '00:00';
     setupDiv.style.display = 'none';
