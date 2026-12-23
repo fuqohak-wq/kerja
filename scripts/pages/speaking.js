@@ -102,12 +102,12 @@ export function renderSpeaking(container) {
         <div id="pause-selector-wrap" style="margin-bottom:14px; text-align:left;">
           <div style="display:flex; justify-content:space-between; align-items:center; font-size:0.72rem; color:#475569; margin-bottom:5px;">
             <span style="font-weight:600;">⏸️ Jeda Akhir Bicara (bebas panjang)</span>
-            <span id="pause-active-label" style="color:#1a73e8; font-weight:600;">3.0 dtk</span>
+            <span id="pause-active-label" style="color:#1a73e8; font-weight:600;">4.0 dtk</span>
           </div>
           <div style="display:grid; grid-template-columns: repeat(3, 1fr); gap:6px;">
-            <button type="button" class="pause-opt-btn" data-pause-ms="2000" style="padding:7px 4px; border-radius:8px; border:1px solid #cbd5e1; background:#f8fafc; color:#334155; font-size:0.74rem; font-weight:600; cursor:pointer;">Cepat 2.0s</button>
-            <button type="button" class="pause-opt-btn" data-pause-ms="3000" style="padding:7px 4px; border-radius:8px; border:1px solid #1a73e8; background:#e8f0fe; color:#185abc; font-size:0.74rem; font-weight:700; cursor:pointer;">Nyaman 3.0s</button>
-            <button type="button" class="pause-opt-btn" data-pause-ms="5000" style="padding:7px 4px; border-radius:8px; border:1px solid #cbd5e1; background:#f8fafc; color:#334155; font-size:0.74rem; font-weight:600; cursor:pointer;">Santai 5.0s</button>
+            <button type="button" class="pause-opt-btn" data-pause-ms="2500" style="padding:7px 4px; border-radius:8px; border:1px solid #cbd5e1; background:#f8fafc; color:#334155; font-size:0.74rem; font-weight:600; cursor:pointer;">Cepat 2.5s</button>
+            <button type="button" class="pause-opt-btn" data-pause-ms="4000" style="padding:7px 4px; border-radius:8px; border:1px solid #1a73e8; background:#e8f0fe; color:#185abc; font-size:0.74rem; font-weight:700; cursor:pointer;">Nyaman 4.0s</button>
+            <button type="button" class="pause-opt-btn" data-pause-ms="6000" style="padding:7px 4px; border-radius:8px; border:1px solid #cbd5e1; background:#f8fafc; color:#334155; font-size:0.74rem; font-weight:600; cursor:pointer;">Santai 6.0s</button>
           </div>
         </div>
 
@@ -372,18 +372,18 @@ export function renderSpeaking(container) {
   let baseAccumulatedSeconds = initSpk.seconds;
   let targetMinutes = initSpk.targetMinutes;
   const PAUSE_MS_KEY = 'inggrisku_pause_ms_v1';
-  const ALLOWED_PAUSE_MS = [2000, 3000, 5000];
-  let pauseMs = 3000;
+  const ALLOWED_PAUSE_MS = [2500, 4000, 6000];
+  let pauseMs = 4000;
   try {
     const savedPause = Number(localStorage.getItem(PAUSE_MS_KEY));
     if (ALLOWED_PAUSE_MS.includes(savedPause)) {
       pauseMs = savedPause;
-    } else if (savedPause === 1500) {
-      pauseMs = 2000;
-    } else if (savedPause === 2800) {
-      pauseMs = 3000;
-    } else if (savedPause === 4500) {
-      pauseMs = 5000;
+    } else if (savedPause === 1500 || savedPause === 2000) {
+      pauseMs = 2500;
+    } else if (savedPause === 2800 || savedPause === 3000) {
+      pauseMs = 4000;
+    } else if (savedPause === 4500 || savedPause === 5000) {
+      pauseMs = 6000;
     }
   } catch {}
   const syncPauseButtonsUI = () => {
@@ -412,16 +412,16 @@ export function renderSpeaking(container) {
       }
     });
   });
-  // Tablet-friendly thresholds (Huawei built-in mics tend to have lower RMS than headsets)
-  const VAD_START_THRESHOLD = 0.018;
-  const VAD_KEEP_THRESHOLD = 0.012;
+  // Softer thresholds so quiet syllables & mid-sentence thinking breaths never cut you off early
+  const VAD_START_THRESHOLD = 0.016;
+  const VAD_KEEP_THRESHOLD = 0.008;
   const VAD_MIN_SPEECH_MS = 380;
   // Automatic streaming chunking: lets user talk 1, 2, 5+ minutes continuously WITHOUT cutting off!
   const SEGMENT_SOFT_MS = 14000;       // flush silently at first breath pause (>= 420ms) after 14s
   const SEGMENT_SOFT_BREATH_MS = 420;
   const SEGMENT_DIP_MS = 21000;        // flush silently at softer syllable dip after 21s
   const SEGMENT_HARD_MS = 26000;       // hard safety flush per audio chunk (keeps WAV tiny & fast)
-  const VAD_TARGET_SAMPLE_RATE = 16000;
+  const VAD_TARGET_SAMPLE_RATE = 12000;
 
   const INSTANT_OPENERS = {
     'Guru Bahasa Inggris': 'Hello! Welcome to our English call today. What would you like to talk about or practice right now?',
@@ -1045,7 +1045,7 @@ export function renderSpeaking(container) {
       const base64Audio = await blobToDataUrl(blob);
 
       const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 20000);
+      const timeoutId = setTimeout(() => controller.abort(), 9000);
       const res = await fetch('/api/speaking', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -1057,7 +1057,7 @@ export function renderSpeaking(container) {
           level: getSnapshot().profile.level || 'B1',
           isFinalReport: false,
           turnIndex: userTurnCount + 1,
-          wantAudio: true,
+          wantAudio: false,
           gender: chosenGender
         }),
         signal: controller.signal
@@ -1130,7 +1130,7 @@ export function renderSpeaking(container) {
       try {
         const base64Audio = await blobToDataUrl(wavBlob);
         const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), 11000);
+        const timeoutId = setTimeout(() => controller.abort(), 7500);
         const res = await fetch('/api/speaking', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -1173,7 +1173,7 @@ export function renderSpeaking(container) {
     isAISpeaking = true;
     clearWatchdog();
     setPauseBar(0);
-    statusTxt.textContent = `✨ Menyimak penjelasan Anda (${formatMinutesSeconds(Math.round(durationSec))})...`;
+    statusTxt.textContent = `⚡ AI langsung menjawab (${formatMinutesSeconds(Math.round(durationSec))})...`;
     updatePocketVisual('AI sedang menyimak...', '#1e3a5f');
     playChime('sent');
 
@@ -1182,7 +1182,10 @@ export function renderSpeaking(container) {
     }
 
     try {
-      await Promise.allSettled(pendingSegmentPromises);
+      await Promise.race([
+        Promise.allSettled(pendingSegmentPromises),
+        new Promise((resolve) => setTimeout(resolve, 4500))
+      ]);
     } catch {}
 
     if (!isCallActive || genId !== turnGenerationId) {
@@ -1519,14 +1522,15 @@ export function renderSpeaking(container) {
           }
 
           const elapsedLabel = formatMinutesSeconds(Math.floor(totalElapsed / 1000));
-          if (silenceElapsed > 650) {
-            const ratio = Math.min(1, (silenceElapsed - 650) / Math.max(400, pauseMs - 650));
+          const warnStartMs = Math.max(1200, Math.round(pauseMs * 0.42));
+          if (silenceElapsed > warnStartMs) {
+            const ratio = Math.min(1, (silenceElapsed - warnStartMs) / Math.max(500, pauseMs - warnStartMs));
             const remainSec = Math.max(0, (pauseMs - silenceElapsed) / 1000).toFixed(1);
             setPauseBar(ratio);
             setMicMeterUI(pct, `⏸️ Menunggu Anda lanjut... (${remainSec}s)`, '#f59e0b');
             if (!vadWasPausing) {
               vadWasPausing = true;
-              statusTxt.textContent = `⏸️ Menunggu Anda selesai berpikir — lanjut bicara kapan saja (${elapsedLabel}).`;
+              statusTxt.textContent = `⏸️ Jeda sejenak (${elapsedLabel}) — lanjutkan bicara kapan saja.`;
             }
           } else {
             setPauseBar(0);
@@ -1924,7 +1928,7 @@ export function renderSpeaking(container) {
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       try {
         const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), attempt === 1 ? 16000 : 12000);
+        const timeoutId = setTimeout(() => controller.abort(), attempt === 1 ? 6500 : 4500);
 
         const res = await fetch('/api/speaking', {
           method: 'POST',
@@ -1936,7 +1940,7 @@ export function renderSpeaking(container) {
             level: getSnapshot().profile.level || 'B1',
             isFinalReport: false,
             turnIndex: userTurnCount,
-            wantAudio: true,
+            wantAudio: false,
             gender: chosenGender
           }),
           signal: controller.signal

@@ -266,7 +266,7 @@ export default async function handler(req, res) {
     if (!cleanTtsText) {
       return res.status(400).json({ error: 'Teks suara kosong.' });
     }
-    const audio = await trySynthesizeTts(cleanTtsText, gender, 9000);
+    const audio = await trySynthesizeTts(cleanTtsText, gender, 8500);
     if (audio?.buffer) {
       res.setHeader('Content-Type', audio.mimeType || 'audio/wav');
       res.setHeader('Content-Length', String(audio.buffer.length));
@@ -368,7 +368,7 @@ Rules:
           const text = (await transcribeAudioWithGemini({
             base64Audio: cleanB64,
             mimeType: mime,
-            timeoutMs: 9000
+            timeoutMs: 6500
           })).trim();
           return res.status(200).json({
             transcript: text.slice(0, 2000),
@@ -399,7 +399,7 @@ Rules:
           systemInstruction,
           conversationHistory: convPreview,
           roleplay: cleanRoleplay,
-          timeoutMs: 9000
+          timeoutMs: 5500
         });
         const cleanTranscript = String(fast.transcript || '').trim();
         const cleanReply = String(fast.reply || '')
@@ -420,7 +420,7 @@ Rules:
         if (cleanReply) {
           let audioPayload = {};
           if (wantAudio) {
-            const tts = await trySynthesizeTts(cleanReply, gender, 7000);
+            const tts = await trySynthesizeTts(cleanReply, gender, 5000);
             if (tts?.buffer) {
               audioPayload = {
                 audioBase64: tts.buffer.toString('base64'),
@@ -446,7 +446,7 @@ Rules:
           transcribedFromAudio = (await transcribeAudioWithGemini({
             base64Audio: cleanB64,
             mimeType: mime,
-            timeoutMs: 8500
+            timeoutMs: 4800
           })).trim();
           currentMessage = transcribedFromAudio.slice(0, 1000);
         } catch (err) {
@@ -500,8 +500,8 @@ Rules:
   const transcript = buildNormalizedTranscript(history, currentMessage);
 
   const modelChain = [
-    { model: 'gemini-3.5-flash-lite', thinkingLevel: '', timeoutMs: 4200, totalTimeoutMs: 4400 },
-    { model: 'gemini-helium', thinkingLevel: 'minimal', timeoutMs: 3800, totalTimeoutMs: 4000 }
+    { model: 'gemini-3.5-flash-lite', thinkingLevel: '', timeoutMs: 3500, totalTimeoutMs: 3800 },
+    { model: 'gemini-helium', thinkingLevel: 'minimal', timeoutMs: 3200, totalTimeoutMs: 3500 }
   ];
 
   const prompt = isOpening
@@ -528,7 +528,7 @@ Rules:
       if (cleanedReply) {
         let audioPayload = {};
         if (wantAudio) {
-          const tts = await trySynthesizeTts(cleanedReply, gender, 7000);
+          const tts = await trySynthesizeTts(cleanedReply, gender, 5000);
           if (tts?.buffer) {
             audioPayload = {
               audioBase64: tts.buffer.toString('base64'),
