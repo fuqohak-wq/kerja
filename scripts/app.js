@@ -2,7 +2,7 @@ import { renderHome } from './pages/home.js';
 import { renderReading } from './pages/reading.js';
 import { renderWriting } from './pages/writing.js';
 import { renderListening } from './pages/listening.js';
-import { renderSpeaking } from './pages/speaking.js?v=20261223voice';
+import { renderSpeaking } from './pages/speaking.js?v=20261223smooth';
 import { renderVocab } from './pages/vocab.js';
 import { renderGrammar } from './pages/grammar.js';
 import { renderProgress } from './pages/progress.js';

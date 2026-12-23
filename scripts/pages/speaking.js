@@ -299,22 +299,243 @@ export function renderSpeaking(container) {
   });
 
   // ==========================================
-  // GEMINI 4 LIVE REAL-TIME STREAMING ENGINE (0.5s phone-call latency!)
+  // GEMINI 4 LIVE REAL-TIME STREAMING ENGINE (smooth AudioWorklet jitter buffer!)
   // ==========================================
   let liveSessionActive = false;
   let liveWs = null;
   let liveInputCtx = null;
   let liveOutputCtx = null;
+  let liveOutputWorklet = null;
+  let liveOutputFallbackNode = null;
+  let liveOutputGain = null;
+  let liveOutputReady = false;
+  let liveOutputUseFallback = false;
+  let liveWorkletBlobUrl = null;
+  let liveWorkletLoadedCtx = null;
   let liveMicStream = null;
   let liveMicSource = null;
   let liveMicProcessor = null;
   let liveMuteGain = null;
   let liveMuted = false;
-  let liveNextStartTime = 0;
-  let liveActiveSources = new Set();
   let liveUserTranscriptBuf = '';
   let liveModelTranscriptBuf = '';
   let liveConnectTimer = null;
+  let liveActiveVoiceName = 'Zephyr';
+  let liveCurrentPrebufferMs = 450;
+  let liveMsgSeqChain = Promise.resolve();
+  const liveTextDecoder = new TextDecoder('utf-8');
+
+  // Shared continuous FIFO state ONLY used when AudioWorklet isn't available
+  let fbQueue = [];
+  let fbIntIdx = 0;
+  let fbFrac = 0;
+  let fbTotalSamples = 0;
+  let fbPlaying = false;
+  let fbTurnEnded = false;
+  let fbTurnHadUnderrun = false;
+  let fbCleanTurns = 0;
+  let fbTargetPrebufferMs = 450;
+  let fbFadeGain = 0;
+  let fbLastSample = 0;
+
+  const LIVE_WORKLET_CODE = `
+class InggriskuJitterPlayer extends AudioWorkletProcessor {
+  constructor() {
+    super();
+    this.srcRate = 24000;
+    this.step = this.srcRate / sampleRate;
+    this.queue = [];
+    this.intIdx = 0;
+    this.frac = 0;
+    this.totalSamples = 0;
+    this.playing = false;
+    this.turnEnded = false;
+    this.turnHadUnderrun = false;
+    this.cleanTurns = 0;
+    this.minPrebufferMs = 450;
+    this.maxPrebufferMs = 950;
+    this.targetPrebufferMs = 450;
+    this.fadeGain = 0;
+    this.fadeStep = 1 / Math.max(48, Math.round(sampleRate * 0.006));
+    this.lastSample = 0;
+
+    this.port.onmessage = (e) => {
+      const d = e.data;
+      if (!d) return;
+      if (d.type === 'chunk' && d.samples && d.samples.length > 0) {
+        this.turnEnded = false;
+        this.queue.push(d.samples);
+        this.totalSamples += d.samples.length;
+      } else if (d.type === 'turnComplete') {
+        this.turnEnded = true;
+      } else if (d.type === 'flush') {
+        this.queue = [];
+        this.intIdx = 0;
+        this.frac = 0;
+        this.totalSamples = 0;
+        this.playing = false;
+        this.turnEnded = false;
+        this.turnHadUnderrun = false;
+        this.fadeGain = 0;
+      } else if (d.type === 'resetTarget') {
+        this.targetPrebufferMs = this.minPrebufferMs;
+        this.cleanTurns = 0;
+      }
+    };
+  }
+
+  peek(offset) {
+    let idx = this.intIdx + offset;
+    for (let q = 0; q < this.queue.length; q++) {
+      const arr = this.queue[q];
+      if (idx < arr.length) return arr[idx];
+      idx -= arr.length;
+    }
+    return 0;
+  }
+
+  advanceOne() {
+    this.intIdx++;
+    this.totalSamples--;
+    while (this.queue.length > 0 && this.intIdx >= this.queue[0].length) {
+      this.intIdx -= this.queue[0].length;
+      this.queue.shift();
+    }
+  }
+
+  emitState(playing, underrun) {
+    this.port.postMessage({
+      type: 'state',
+      playing,
+      underrun,
+      prebufferMs: this.targetPrebufferMs
+    });
+  }
+
+  process(inputs, outputs) {
+    const out = outputs[0][0];
+    if (!out) return true;
+    const minSamples = Math.round((this.targetPrebufferMs / 1000) * this.srcRate);
+
+    for (let i = 0; i < out.length; i++) {
+      if (!this.playing) {
+        if (this.totalSamples >= minSamples || (this.turnEnded && this.totalSamples > 0)) {
+          this.playing = true;
+          this.emitState(true, false);
+        } else {
+          // Decay any interrupted/underrun tail smoothly to zero (zero clicks!)
+          this.lastSample *= 0.88;
+          if (Math.abs(this.lastSample) < 0.0004) this.lastSample = 0;
+          out[i] = this.lastSample;
+          continue;
+        }
+      }
+
+      if (this.totalSamples <= 0) {
+        if (this.turnEnded) {
+          this.playing = false;
+          this.turnEnded = false;
+          this.fadeGain = 0;
+          if (!this.turnHadUnderrun) {
+            this.cleanTurns++;
+            if (this.cleanTurns >= 3 && this.targetPrebufferMs > this.minPrebufferMs) {
+              this.targetPrebufferMs = Math.max(this.minPrebufferMs, this.targetPrebufferMs - 100);
+              this.cleanTurns = 0;
+            }
+          }
+          this.turnHadUnderrun = false;
+          this.emitState(false, false);
+        } else {
+          // Mid-sentence jitter underrun: adaptively widen cushion for smooth rest of call
+          this.playing = false;
+          this.fadeGain = 0;
+          this.turnHadUnderrun = true;
+          this.cleanTurns = 0;
+          this.targetPrebufferMs = Math.min(this.maxPrebufferMs, this.targetPrebufferMs + 180);
+          this.emitState(false, true);
+        }
+        this.lastSample *= 0.88;
+        if (Math.abs(this.lastSample) < 0.0004) this.lastSample = 0;
+        out[i] = this.lastSample;
+        continue;
+      }
+
+      const s0 = this.peek(0);
+      const s1 = this.totalSamples > 1 ? this.peek(1) : s0;
+      const sample = s0 + (s1 - s0) * this.frac;
+      if (this.fadeGain < 1) {
+        this.fadeGain = Math.min(1, this.fadeGain + this.fadeStep);
+      }
+      const val = sample * this.fadeGain;
+      this.lastSample = val;
+      out[i] = val;
+
+      this.frac += this.step;
+      while (this.frac >= 1 && this.totalSamples > 0) {
+        this.frac -= 1;
+        this.advanceOne();
+      }
+    }
+    return true;
+  }
+}
+registerProcessor('inggrisku-jitter-player', InggriskuJitterPlayer);
+`;
+
+  function handleLivePlaybackState(state) {
+    if (!state || !liveSessionActive || !isCallActive) return;
+    const prevMs = liveCurrentPrebufferMs;
+    if (typeof state.prebufferMs === 'number') {
+      liveCurrentPrebufferMs = state.prebufferMs;
+    }
+    if (state.playing) {
+      isAISpeaking = true;
+    } else if (!state.underrun) {
+      isAISpeaking = false;
+      updatePocketVisual('Giliranmu bicara...', '#1a5c38');
+    }
+    if (state.underrun || liveCurrentPrebufferMs !== prevMs) {
+      if (liveCurrentPrebufferMs > 450) {
+        setVoiceBadge(`🟡 Live Adaptif (${liveCurrentPrebufferMs}ms): ${liveActiveVoiceName}`, '#fef3c7', '#92400e');
+      } else {
+        setVoiceBadge(`🟢 Live Halus (${liveCurrentPrebufferMs}ms): ${liveActiveVoiceName}`, '#dcfce7', '#166534');
+      }
+    }
+  }
+
+  function resetFallbackPlayerState(resetTarget = false) {
+    fbQueue = [];
+    fbIntIdx = 0;
+    fbFrac = 0;
+    fbTotalSamples = 0;
+    fbPlaying = false;
+    fbTurnEnded = false;
+    fbTurnHadUnderrun = false;
+    fbFadeGain = 0;
+    if (resetTarget) {
+      fbTargetPrebufferMs = 450;
+      fbCleanTurns = 0;
+    }
+  }
+
+  function fbPeek(offset) {
+    let idx = fbIntIdx + offset;
+    for (let q = 0; q < fbQueue.length; q++) {
+      const arr = fbQueue[q];
+      if (idx < arr.length) return arr[idx];
+      idx -= arr.length;
+    }
+    return 0;
+  }
+
+  function fbAdvanceOne() {
+    fbIntIdx++;
+    fbTotalSamples--;
+    while (fbQueue.length > 0 && fbIntIdx >= fbQueue[0].length) {
+      fbIntIdx -= fbQueue[0].length;
+      fbQueue.shift();
+    }
+  }
 
   function arrayBufferToBase64(bytes) {
     let binary = '';
@@ -360,9 +581,10 @@ export function renderSpeaking(container) {
     const AC = window.AudioContext || window.webkitAudioContext;
     if (!AC) return null;
     if (!liveOutputCtx || liveOutputCtx.state === 'closed') {
-      // Use device native sample rate so Web Audio's hardware resampler produces warm, glitch-free audio
-      // (avoids forcing Android/Huawei speakers into low-quality telephony SCO resampling)
+      // Device-native sample rate lets our continuous resampler feed hardware cleanly without SCO telephony artifacts
       liveOutputCtx = new AC();
+      liveWorkletLoadedCtx = null;
+      liveOutputReady = false;
     }
     if (liveOutputCtx.state === 'suspended') {
       liveOutputCtx.resume().catch(() => {});
@@ -370,58 +592,187 @@ export function renderSpeaking(container) {
     return liveOutputCtx;
   }
 
-  function clearLivePlaybackQueue() {
-    for (const src of liveActiveSources) {
-      try { src.onended = null; src.stop(); src.disconnect(); } catch {}
+  function detachLiveOutputNodes() {
+    if (liveOutputWorklet) {
+      try { liveOutputWorklet.port.onmessage = null; liveOutputWorklet.disconnect(); } catch {}
+      liveOutputWorklet = null;
     }
-    liveActiveSources.clear();
-    liveNextStartTime = 0;
+    if (liveOutputFallbackNode) {
+      try { liveOutputFallbackNode.onaudioprocess = null; liveOutputFallbackNode.disconnect(); } catch {}
+      liveOutputFallbackNode = null;
+    }
+    if (liveOutputGain) {
+      try { liveOutputGain.disconnect(); } catch {}
+      liveOutputGain = null;
+    }
+    liveOutputReady = false;
+    liveOutputUseFallback = false;
+  }
+
+  async function initLiveOutputPipeline() {
+    const ctx = ensureLiveOutputCtx();
+    if (!ctx) return false;
+    detachLiveOutputNodes();
+    resetFallbackPlayerState(true);
+    liveCurrentPrebufferMs = 450;
+
+    const gain = ctx.createGain();
+    gain.gain.value = 1.0;
+    gain.connect(ctx.destination);
+    liveOutputGain = gain;
+
+    // Preferred: dedicated real-time audio-thread AudioWorklet (immune to mobile UI/GC stuttering!)
+    if (ctx.audioWorklet && typeof window.AudioWorkletNode === 'function') {
+      try {
+        if (liveWorkletLoadedCtx !== ctx) {
+          if (liveWorkletBlobUrl) {
+            try { URL.revokeObjectURL(liveWorkletBlobUrl); } catch {}
+            liveWorkletBlobUrl = null;
+          }
+          const blob = new Blob([LIVE_WORKLET_CODE], { type: 'application/javascript' });
+          liveWorkletBlobUrl = URL.createObjectURL(blob);
+          await ctx.audioWorklet.addModule(liveWorkletBlobUrl);
+          liveWorkletLoadedCtx = ctx;
+          try { URL.revokeObjectURL(liveWorkletBlobUrl); } catch {}
+          liveWorkletBlobUrl = null;
+        }
+        const node = new window.AudioWorkletNode(ctx, 'inggrisku-jitter-player', {
+          numberOfInputs: 0,
+          numberOfOutputs: 1,
+          outputChannelCount: [1]
+        });
+        node.port.onmessage = (e) => {
+          if (e.data?.type === 'state') handleLivePlaybackState(e.data);
+        };
+        node.connect(gain);
+        liveOutputWorklet = node;
+        liveOutputUseFallback = false;
+        liveOutputReady = true;
+        return true;
+      } catch (err) {
+        console.warn('AudioWorklet unavailable, using continuous ScriptProcessor fallback:', err?.message || err);
+      }
+    }
+
+    // Fallback for older Huawei/Android WebViews: continuous ring player inside ScriptProcessorNode(4096)
+    try {
+      const step = 24000 / Math.max(8000, ctx.sampleRate || 48000);
+      const fadeStep = 1 / Math.max(48, Math.round((ctx.sampleRate || 48000) * 0.006));
+      const proc = ctx.createScriptProcessor(4096, 1, 1);
+      proc.onaudioprocess = (ev) => {
+        const out = ev.outputBuffer.getChannelData(0);
+        const minSamples = Math.round((fbTargetPrebufferMs / 1000) * 24000);
+        for (let i = 0; i < out.length; i++) {
+          if (!fbPlaying) {
+            if (fbTotalSamples >= minSamples || (fbTurnEnded && fbTotalSamples > 0)) {
+              fbPlaying = true;
+              handleLivePlaybackState({ playing: true, underrun: false, prebufferMs: fbTargetPrebufferMs });
+            } else {
+              fbLastSample *= 0.88;
+              if (Math.abs(fbLastSample) < 0.0004) fbLastSample = 0;
+              out[i] = fbLastSample;
+              continue;
+            }
+          }
+          if (fbTotalSamples <= 0) {
+            if (fbTurnEnded) {
+              fbPlaying = false;
+              fbTurnEnded = false;
+              fbFadeGain = 0;
+              if (!fbTurnHadUnderrun) {
+                fbCleanTurns++;
+                if (fbCleanTurns >= 3 && fbTargetPrebufferMs > 450) {
+                  fbTargetPrebufferMs = Math.max(450, fbTargetPrebufferMs - 100);
+                  fbCleanTurns = 0;
+                }
+              }
+              fbTurnHadUnderrun = false;
+              handleLivePlaybackState({ playing: false, underrun: false, prebufferMs: fbTargetPrebufferMs });
+            } else {
+              fbPlaying = false;
+              fbFadeGain = 0;
+              fbTurnHadUnderrun = true;
+              fbCleanTurns = 0;
+              fbTargetPrebufferMs = Math.min(950, fbTargetPrebufferMs + 180);
+              handleLivePlaybackState({ playing: false, underrun: true, prebufferMs: fbTargetPrebufferMs });
+            }
+            fbLastSample *= 0.88;
+            if (Math.abs(fbLastSample) < 0.0004) fbLastSample = 0;
+            out[i] = fbLastSample;
+            continue;
+          }
+          const s0 = fbPeek(0);
+          const s1 = fbTotalSamples > 1 ? fbPeek(1) : s0;
+          const sample = s0 + (s1 - s0) * fbFrac;
+          if (fbFadeGain < 1) fbFadeGain = Math.min(1, fbFadeGain + fadeStep);
+          const val = sample * fbFadeGain;
+          fbLastSample = val;
+          out[i] = val;
+          fbFrac += step;
+          while (fbFrac >= 1 && fbTotalSamples > 0) {
+            fbFrac -= 1;
+            fbAdvanceOne();
+          }
+        }
+      };
+      proc.connect(gain);
+      liveOutputFallbackNode = proc;
+      liveOutputUseFallback = true;
+      liveOutputReady = true;
+      return true;
+    } catch (err) {
+      console.warn('Fallback Live player init failed:', err?.message || err);
+      return false;
+    }
+  }
+
+  function clearLivePlaybackQueue() {
+    if (liveOutputWorklet) {
+      try { liveOutputWorklet.port.postMessage({ type: 'flush' }); } catch {}
+    }
+    resetFallbackPlayerState(false);
+    isAISpeaking = false;
+  }
+
+  function markLiveTurnCompleteAudio() {
+    if (liveOutputWorklet) {
+      try { liveOutputWorklet.port.postMessage({ type: 'turnComplete' }); } catch {}
+    } else if (liveOutputUseFallback) {
+      fbTurnEnded = true;
+    }
+  }
+
+  function decodeBase64Pcm24kToFloat32(base64Pcm) {
+    const binary = atob(base64Pcm);
+    const byteLen = binary.length - (binary.length % 2);
+    if (byteLen < 2) return null;
+    const bytes = new Uint8Array(byteLen);
+    for (let i = 0; i < byteLen; i++) bytes[i] = binary.charCodeAt(i);
+    const samples = byteLen / 2;
+    const float32 = new Float32Array(samples);
+    const dv = new DataView(bytes.buffer);
+    for (let i = 0; i < samples; i++) {
+      float32[i] = dv.getInt16(i * 2, true) / 32768;
+    }
+    return float32;
   }
 
   function playLivePcm24kChunk(base64Pcm) {
-    if (!liveSessionActive || !isCallActive || !base64Pcm) return;
-    const ctx = ensureLiveOutputCtx();
-    if (!ctx) return;
+    if (!liveSessionActive || !isCallActive || !base64Pcm || !liveOutputReady) return;
+    if (liveOutputCtx && liveOutputCtx.state === 'suspended') {
+      liveOutputCtx.resume().catch(() => {});
+    }
     try {
-      const binary = atob(base64Pcm);
-      const byteLen = binary.length - (binary.length % 2);
-      if (byteLen < 2) return;
-      const bytes = new Uint8Array(byteLen);
-      for (let i = 0; i < byteLen; i++) bytes[i] = binary.charCodeAt(i);
-      const samples = byteLen / 2;
-      const float32 = new Float32Array(samples);
-      const dv = new DataView(bytes.buffer);
-      for (let i = 0; i < samples; i++) {
-        float32[i] = dv.getInt16(i * 2, true) / 32768;
+      const float32 = decodeBase64Pcm24kToFloat32(base64Pcm);
+      if (!float32 || float32.length === 0) return;
+      if (liveOutputWorklet) {
+        // Zero-copy transfer directly into the real-time audio thread!
+        liveOutputWorklet.port.postMessage({ type: 'chunk', samples: float32 }, [float32.buffer]);
+      } else if (liveOutputUseFallback) {
+        fbTurnEnded = false;
+        fbQueue.push(float32);
+        fbTotalSamples += float32.length;
       }
-      // Subtle 1.5ms fade at burst boundary to prevent tiny pops/clicks on mobile jitter
-      const now = ctx.currentTime;
-      const isFreshBurst = liveNextStartTime <= now + 0.015;
-      if (isFreshBurst && samples > 36) {
-        for (let i = 0; i < 36; i++) float32[i] *= i / 36;
-      }
-
-      const audioBuf = ctx.createBuffer(1, samples, 24000);
-      audioBuf.getChannelData(0).set(float32);
-
-      const src = ctx.createBufferSource();
-      src.buffer = audioBuf;
-      src.connect(ctx.destination);
-      // 120ms jitter cushion on fresh bursts eliminates choppy/metallic gaps on 4G/Wi-Fi
-      const startAt = isFreshBurst ? now + 0.12 : liveNextStartTime;
-      liveNextStartTime = startAt + audioBuf.duration;
-
-      liveActiveSources.add(src);
-      src.onended = () => {
-        liveActiveSources.delete(src);
-        try { src.disconnect(); } catch {}
-        if (liveActiveSources.size === 0 && liveSessionActive && isCallActive) {
-          isAISpeaking = false;
-          updatePocketVisual('Giliranmu bicara...', '#1a5c38');
-        }
-      };
-      isAISpeaking = true;
-      src.start(startAt);
     } catch (err) {
       console.warn('Live PCM chunk playback warning:', err?.message || err);
     }
@@ -464,11 +815,17 @@ export function renderSpeaking(container) {
   function stopLiveCallMode() {
     liveSessionActive = false;
     liveMuted = false;
+    liveMsgSeqChain = Promise.resolve();
     if (liveConnectTimer) {
       clearTimeout(liveConnectTimer);
       liveConnectTimer = null;
     }
     clearLivePlaybackQueue();
+    detachLiveOutputNodes();
+    if (liveWorkletBlobUrl) {
+      try { URL.revokeObjectURL(liveWorkletBlobUrl); } catch {}
+      liveWorkletBlobUrl = null;
+    }
     if (liveWs) {
       try {
         liveWs.onopen = null;
@@ -514,8 +871,8 @@ export function renderSpeaking(container) {
     liveSessionActive = true;
     liveMuted = false;
     updateLiveMicBtnUI();
-    statusTxt.textContent = '🔥 Menghubungkan panggilan Live Asli...';
-    setMicMeterUI(0, '⏳ Menyiapkan suara real-time...', '#f59e0b');
+    statusTxt.textContent = '🔥 Menghubungkan panggilan Live Halus...';
+    setMicMeterUI(0, '⏳ Menyiapkan audio real-time...', '#f59e0b');
     updatePocketVisual('Menghubungkan Live...', '#1e3a5f');
 
     let fellBack = false;
@@ -540,13 +897,14 @@ export function renderSpeaking(container) {
     }, 11000);
 
     try {
-      // 1. Unlock native output context right inside user gesture path & open mic + mint token in parallel!
+      // 1. Unlock native output context inside gesture & initialize smooth AudioWorklet player in parallel with mic + token!
       const outCtx = ensureLiveOutputCtx();
       if (outCtx && outCtx.state === 'suspended') {
         outCtx.resume().catch(() => {});
       }
 
-      const [tokenRes, stream] = await Promise.all([
+      const [playerReady, tokenRes, stream] = await Promise.all([
+        initLiveOutputPipeline(),
         fetch('/api/speaking', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -560,6 +918,7 @@ export function renderSpeaking(container) {
         }).then(async (r) => ({ ok: r.ok, data: await r.json().catch(() => ({})) })),
         navigator.mediaDevices.getUserMedia({
           audio: {
+            channelCount: 1,
             echoCancellation: true,
             noiseSuppression: true,
             autoGainControl: true
@@ -577,12 +936,19 @@ export function renderSpeaking(container) {
         return;
       }
 
+      if (!playerReady) {
+        try { stream.getTracks().forEach((t) => t.stop()); } catch {}
+        fallbackToTurnBased('audio browser tidak mendukung Live');
+        return;
+      }
+
       if (!tokenRes.ok || !tokenRes.data?.wsUrl) {
         try { stream.getTracks().forEach((t) => t.stop()); } catch {}
         fallbackToTurnBased(tokenRes.data?.error || 'server Live sibuk');
         return;
       }
 
+      liveActiveVoiceName = tokenRes.data.voice || chosenVoice;
       liveMicStream = stream;
       const AC = window.AudioContext || window.webkitAudioContext;
       try {
@@ -595,42 +961,13 @@ export function renderSpeaking(container) {
       }
 
       const ws = new WebSocket(tokenRes.data.wsUrl);
+      // CRITICAL: synchronous ArrayBuffer delivery guarantees strict FIFO ordering of all 24kHz audio chunks!
+      ws.binaryType = 'arraybuffer';
       liveWs = ws;
       let setupDone = false;
 
-      ws.onopen = () => {
-        if (!liveSessionActive || ws !== liveWs) return;
-        const cfg = tokenRes.data;
-        const setupMsg = cfg.constrained
-          ? { setup: { model: `models/${cfg.model}` } }
-          : {
-              setup: {
-                model: `models/${cfg.model}`,
-                generationConfig: {
-                  responseModalities: ['AUDIO'],
-                  speechConfig: {
-                    voiceConfig: { prebuiltVoiceConfig: { voiceName: cfg.voice || 'Kore' } }
-                  }
-                },
-                systemInstruction: cfg.systemInstruction
-                  ? { parts: [{ text: cfg.systemInstruction }] }
-                  : undefined,
-                inputAudioTranscription: {},
-                outputAudioTranscription: {}
-              }
-            };
-        ws.send(JSON.stringify(setupMsg));
-      };
-
-      ws.onmessage = async (ev) => {
-        if (!liveSessionActive || !isCallActive || ws !== liveWs) return;
-        let msg;
-        try {
-          const raw = typeof ev.data === 'string' ? ev.data : await ev.data.text();
-          msg = JSON.parse(raw);
-        } catch {
-          return;
-        }
+      const handleParsedLiveMessage = (msg) => {
+        if (!liveSessionActive || !isCallActive || ws !== liveWs || !msg) return;
 
         if (msg.setupComplete && !setupDone) {
           setupDone = true;
@@ -639,30 +976,32 @@ export function renderSpeaking(container) {
             liveConnectTimer = null;
           }
           ensureTimerStarted();
-          setVoiceBadge(`🟢 Suara Manusia Live: ${tokenRes.data.voice || chosenVoice}`, '#dcfce7', '#166534');
+          setVoiceBadge(`🟢 Live Halus (${liveCurrentPrebufferMs}ms): ${liveActiveVoiceName}`, '#dcfce7', '#166534');
           setMicMeterUI(10, '🔥 Live terhubung — bicara langsung!', '#16a34a');
-          statusTxt.textContent = `🔥 Terhubung Live (${tokenRes.data.voice || chosenVoice}) dengan ${currentRole}! Bicara santai seperti telepon sungguhan.`;
+          statusTxt.textContent = `🔥 Terhubung Live (${liveActiveVoiceName}) dengan ${currentRole}! Bicara santai seperti telepon sungguhan.`;
           updatePocketVisual('Live aktif — bicara langsung', '#16a34a');
           if (micCompatHint) {
             micCompatHint.style.color = '#166534';
-            micCompatHint.innerHTML = '✅ <strong>Mode Live Asli aktif!</strong> Langsung ngobrol dua arah (~0,5 dtk). Anda bisa menyela kapan saja tanpa menunggu tombol.';
+            micCompatHint.innerHTML = '✅ <strong>Mode Live Halus aktif!</strong> Audio diputar lewat buffer adaptif anti-patah. Anda tetap bisa menyela kapan saja.';
           }
 
-          // Start continuous 16kHz PCM mic streaming immediately
+          // Calmer mic frame cadence (~85–128ms) prevents main-thread contention on Android/Huawei
           const inCtx = liveInputCtx;
           const src = inCtx.createMediaStreamSource(liveMicStream);
-          const proc = inCtx.createScriptProcessor(2048, 1, 1);
+          const micBufSize = (inCtx.sampleRate || 16000) >= 32000 ? 4096 : 2048;
+          const proc = inCtx.createScriptProcessor(micBufSize, 1, 1);
           const muteGain = inCtx.createGain();
           muteGain.gain.value = 0;
-          let meterTick = 0;
+          let lastMeterAt = 0;
           proc.onaudioprocess = (ae) => {
             if (!liveSessionActive || !liveWs || liveWs.readyState !== 1 || liveMuted) return;
             const input = ae.inputBuffer.getChannelData(0);
-            meterTick++;
-            if (meterTick % 2 === 0) {
+            const nowMs = performance.now();
+            if (nowMs - lastMeterAt >= 180) {
+              lastMeterAt = nowMs;
               let sumSq = 0;
-              for (let i = 0; i < input.length; i += 4) sumSq += input[i] * input[i];
-              const rms = Math.sqrt(sumSq / Math.max(1, Math.ceil(input.length / 4)));
+              for (let i = 0; i < input.length; i += 8) sumSq += input[i] * input[i];
+              const rms = Math.sqrt(sumSq / Math.max(1, Math.ceil(input.length / 8)));
               const pct = Math.min(100, Math.round(rms * 420));
               setMicMeterUI(
                 pct,
@@ -686,7 +1025,7 @@ export function renderSpeaking(container) {
           liveMicProcessor = proc;
           liveMuteGain = muteGain;
 
-          // Prompt warm instant greeting on connect (~0.5s!)
+          // Prompt warm instant greeting on connect
           try {
             ws.send(JSON.stringify({
               clientContent: {
@@ -706,7 +1045,6 @@ export function renderSpeaking(container) {
 
         if (sc.interrupted) {
           clearLivePlaybackQueue();
-          isAISpeaking = false;
           flushLiveTranscripts(false);
           updatePocketVisual('Giliranmu bicara...', '#16a34a');
           return;
@@ -736,7 +1074,59 @@ export function renderSpeaking(container) {
         }
 
         if (sc.turnComplete) {
+          markLiveTurnCompleteAudio();
           flushLiveTranscripts(false);
+        }
+      };
+
+      ws.onopen = () => {
+        if (!liveSessionActive || ws !== liveWs) return;
+        const cfg = tokenRes.data;
+        const setupMsg = cfg.constrained
+          ? { setup: { model: `models/${cfg.model}` } }
+          : {
+              setup: {
+                model: `models/${cfg.model}`,
+                generationConfig: {
+                  responseModalities: ['AUDIO'],
+                  speechConfig: {
+                    voiceConfig: { prebuiltVoiceConfig: { voiceName: cfg.voice || 'Zephyr' } }
+                  }
+                },
+                systemInstruction: cfg.systemInstruction
+                  ? { parts: [{ text: cfg.systemInstruction }] }
+                  : undefined,
+                inputAudioTranscription: {},
+                outputAudioTranscription: {}
+              }
+            };
+        ws.send(JSON.stringify(setupMsg));
+      };
+
+      ws.onmessage = (ev) => {
+        if (!liveSessionActive || !isCallActive || ws !== liveWs) return;
+        if (typeof ev.data === 'string') {
+          try {
+            handleParsedLiveMessage(JSON.parse(ev.data));
+          } catch {}
+          return;
+        }
+        if (ev.data instanceof ArrayBuffer) {
+          try {
+            const raw = liveTextDecoder.decode(new Uint8Array(ev.data));
+            handleParsedLiveMessage(JSON.parse(raw));
+          } catch {}
+          return;
+        }
+        // Fallback only if a browser ever delivers Blob despite binaryType='arraybuffer': serialize strictly in FIFO order
+        if (ev.data && typeof ev.data.text === 'function') {
+          const blob = ev.data;
+          liveMsgSeqChain = liveMsgSeqChain
+            .then(() => blob.text())
+            .then((raw) => {
+              try { handleParsedLiveMessage(JSON.parse(raw)); } catch {}
+            })
+            .catch(() => {});
         }
       };
 
