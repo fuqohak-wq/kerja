@@ -10,25 +10,31 @@ function resolveTtsVoice(gender) {
   return String(gender || '').toLowerCase() === 'male' ? 'Charon' : 'Kore';
 }
 
-async function trySynthesizeTts(text, gender, timeoutMs = 7500) {
+async function trySynthesizeTts(text, gender, totalBudgetMs = 5500) {
   const clean = String(text || '').trim();
   if (!clean) return null;
   const preferredVoice = resolveTtsVoice(gender);
+  const deadline = Date.now() + totalBudgetMs;
   try {
     const out = await synthesizeSpeechWithGemini({
       text: clean,
       voice: preferredVoice,
-      timeoutMs
+      timeoutMs: Math.min(totalBudgetMs, 4800),
+      totalTimeoutMs: totalBudgetMs,
+      targetSampleRate: 16000
     });
     if (out?.buffer?.length > 100) return out;
   } catch (err) {
     console.warn(`[Speaking TTS Retry] (${preferredVoice}):`, err?.message || err);
-    if (preferredVoice !== 'Kore') {
+    const remaining = deadline - Date.now();
+    if (preferredVoice !== 'Kore' && remaining >= 1800) {
       try {
         const outFallback = await synthesizeSpeechWithGemini({
           text: clean,
           voice: 'Kore',
-          timeoutMs: Math.min(timeoutMs, 5500)
+          timeoutMs: remaining,
+          totalTimeoutMs: remaining,
+          targetSampleRate: 16000
         });
         if (outFallback?.buffer?.length > 100) return outFallback;
       } catch (err2) {
@@ -266,7 +272,7 @@ export default async function handler(req, res) {
     if (!cleanTtsText) {
       return res.status(400).json({ error: 'Teks suara kosong.' });
     }
-    const audio = await trySynthesizeTts(cleanTtsText, gender, 8500);
+    const audio = await trySynthesizeTts(cleanTtsText, gender, 6000);
     if (audio?.buffer) {
       res.setHeader('Content-Type', audio.mimeType || 'audio/wav');
       res.setHeader('Content-Length', String(audio.buffer.length));
@@ -353,7 +359,7 @@ Rules:
 1. Stay naturally in character as "${cleanRoleplay}" the entire time.
 2. FIRST, directly answer the student's question or react specifically to their opinion/details — NEVER give a generic filler reply.
 3. Reply ONLY in natural, clear English (no Indonesian, no markdown, no asterisks, no emojis, no speaker labels).
-4. Keep each reply fast and phone-call friendly: 1-2 short, crisp sentences (max ~35 words).
+4. Keep each reply fast and phone-call friendly: 1-2 short, crisp sentences (max ~22 words).
 5. End with one natural, specific follow-up question tied to what the student just said.`;
 
   if (!currentMessage && audioBase64 && typeof audioBase64 === 'string') {
@@ -420,7 +426,7 @@ Rules:
         if (cleanReply) {
           let audioPayload = {};
           if (wantAudio) {
-            const tts = await trySynthesizeTts(cleanReply, gender, 5000);
+            const tts = await trySynthesizeTts(cleanReply, gender, 4500);
             if (tts?.buffer) {
               audioPayload = {
                 audioBase64: tts.buffer.toString('base64'),
@@ -528,7 +534,7 @@ Rules:
       if (cleanedReply) {
         let audioPayload = {};
         if (wantAudio) {
-          const tts = await trySynthesizeTts(cleanedReply, gender, 5000);
+          const tts = await trySynthesizeTts(cleanedReply, gender, 4500);
           if (tts?.buffer) {
             audioPayload = {
               audioBase64: tts.buffer.toString('base64'),

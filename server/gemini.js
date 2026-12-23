@@ -412,20 +412,105 @@ REPLY: <your direct, natural in-character reply in 1-2 short sentences, no markd
   throw cleanErr;
 }
 
+function downsamplePcm16Wav(wavBuf, targetSampleRate = 16000) {
+  try {
+    if (!Buffer.isBuffer(wavBuf) || wavBuf.length < 44) return wavBuf;
+    if (wavBuf.toString('ascii', 0, 4) !== 'RIFF' || wavBuf.toString('ascii', 8, 12) !== 'WAVE') {
+      return wavBuf;
+    }
+
+    let offset = 12;
+    let audioFormat = 0;
+    let numChannels = 0;
+    let sampleRate = 0;
+    let bitsPerSample = 0;
+    let dataOffset = -1;
+    let dataSize = 0;
+
+    while (offset + 8 <= wavBuf.length) {
+      const chunkId = wavBuf.toString('ascii', offset, offset + 4);
+      const chunkSize = wavBuf.readUInt32LE(offset + 4);
+      if (chunkId === 'fmt ' && chunkSize >= 16 && offset + 24 <= wavBuf.length) {
+        audioFormat = wavBuf.readUInt16LE(offset + 8);
+        numChannels = wavBuf.readUInt16LE(offset + 10);
+        sampleRate = wavBuf.readUInt32LE(offset + 12);
+        bitsPerSample = wavBuf.readUInt16LE(offset + 22);
+      } else if (chunkId === 'data') {
+        dataOffset = offset + 8;
+        dataSize = Math.min(chunkSize, wavBuf.length - dataOffset);
+        break;
+      }
+      offset += 8 + chunkSize + (chunkSize % 2);
+    }
+
+    if (
+      audioFormat !== 1 ||
+      numChannels !== 1 ||
+      bitsPerSample !== 16 ||
+      dataOffset < 0 ||
+      dataSize < 4 ||
+      sampleRate <= targetSampleRate
+    ) {
+      return wavBuf;
+    }
+
+    const inSamples = Math.floor(dataSize / 2);
+    const ratio = sampleRate / targetSampleRate;
+    const outSamples = Math.max(1, Math.floor(inSamples / ratio));
+    const outBuf = Buffer.allocUnsafe(44 + outSamples * 2);
+
+    outBuf.write('RIFF', 0, 4, 'ascii');
+    outBuf.writeUInt32LE(36 + outSamples * 2, 4);
+    outBuf.write('WAVE', 8, 4, 'ascii');
+    outBuf.write('fmt ', 12, 4, 'ascii');
+    outBuf.writeUInt32LE(16, 16);
+    outBuf.writeUInt16LE(1, 20);
+    outBuf.writeUInt16LE(1, 22);
+    outBuf.writeUInt32LE(targetSampleRate, 24);
+    outBuf.writeUInt32LE(targetSampleRate * 2, 28);
+    outBuf.writeUInt16LE(2, 32);
+    outBuf.writeUInt16LE(16, 34);
+    outBuf.write('data', 36, 4, 'ascii');
+    outBuf.writeUInt32LE(outSamples * 2, 40);
+
+    for (let i = 0; i < outSamples; i++) {
+      const start = Math.floor(i * ratio);
+      const end = Math.min(inSamples, Math.max(start + 1, Math.floor((i + 1) * ratio)));
+      let sum = 0;
+      let count = 0;
+      for (let j = start; j < end; j++) {
+        sum += wavBuf.readInt16LE(dataOffset + j * 2);
+        count++;
+      }
+      const avg = Math.max(-32768, Math.min(32767, Math.round(sum / count)));
+      outBuf.writeInt16LE(avg, 44 + i * 2);
+    }
+    return outBuf;
+  } catch {
+    return wavBuf;
+  }
+}
+
 export async function synthesizeSpeechWithGemini({
   text,
   voice = 'Kore',
-  timeoutMs = 15000
+  timeoutMs = 5500,
+  totalTimeoutMs = 0,
+  targetSampleRate = 16000
 }) {
   const keys = getGeminiKeys();
   if (keys.length === 0) {
     throw new Error('GEMINI_API_KEY belum tersedia di environment server.');
   }
-  const cleanText = String(text || '').trim().slice(0, 1200);
+  const cleanText = String(text || '').trim().slice(0, 900);
   if (!cleanText) throw new Error('Teks TTS kosong.');
 
+  const deadline = Date.now() + (totalTimeoutMs > 0 ? totalTimeoutMs : timeoutMs);
   let lastError = null;
   for (const key of keys) {
+    const remaining = deadline - Date.now();
+    if (remaining < 900) break;
+
     let timerId = null;
     try {
       const audioAi = createGeminiClient(key, 'v1beta');
@@ -456,15 +541,24 @@ export async function synthesizeSpeechWithGemini({
           store: false
         }),
         new Promise((_, reject) => {
-          timerId = setTimeout(() => reject(new Error('TTS timeout')), timeoutMs);
+          timerId = setTimeout(
+            () => reject(new Error('TTS timeout')),
+            Math.min(timeoutMs, remaining)
+          );
         })
       ]);
       const audio = interaction?.output_audio;
       if (audio?.data) {
         preferredKeyValue = key;
+        const rawBuf = Buffer.from(audio.data, 'base64');
+        const mimeType = audio.mime_type || 'audio/wav';
+        const isWav = /wav/i.test(mimeType);
+        const finalBuf = isWav && targetSampleRate > 0
+          ? downsamplePcm16Wav(rawBuf, targetSampleRate)
+          : rawBuf;
         return {
-          buffer: Buffer.from(audio.data, 'base64'),
-          mimeType: audio.mime_type || 'audio/wav'
+          buffer: finalBuf,
+          mimeType
         };
       }
       throw new Error('Output audio TTS kosong.');

@@ -58,11 +58,19 @@ export function renderSpeaking(container) {
           ${roles.map((r) => `<option value="${escapeHtml(r)}">${escapeHtml(r)}</option>`).join('')}
         </select>
 
-        <label style="display:block; margin-bottom:6px; font-weight:600; font-size:0.88rem; color:#202124;">Suara AI (Natural seperti Manusia)</label>
-        <select id="select-gender" style="width:100%; height:44px; margin-bottom:18px; border-radius:10px; border:1px solid #cbd5e1; padding:0 12px; font-size:0.95rem; background:#fff;">
-          <option value="female">👩 Perempuan (Natural AI)</option>
-          <option value="male">👨 Laki-laki (Natural AI)</option>
+        <label style="display:block; margin-bottom:6px; font-weight:600; font-size:0.88rem; color:#202124;">Suara AI</label>
+        <select id="select-gender" style="width:100%; height:44px; margin-bottom:10px; border-radius:10px; border:1px solid #cbd5e1; padding:0 12px; font-size:0.95rem; background:#fff;">
+          <option value="female">👩 Perempuan (Jelas &amp; Hangat)</option>
+          <option value="male">👨 Laki-laki (Jelas &amp; Hangat)</option>
         </select>
+
+        <div id="voice-mode-wrap" style="margin-bottom:16px;">
+          <div style="display:grid; grid-template-columns: repeat(2, 1fr); gap:6px;">
+            <button type="button" class="voice-mode-btn" data-voice-mode="instant" style="padding:8px 6px; border-radius:9px; border:1px solid #1a73e8; background:#e8f0fe; color:#185abc; font-size:0.78rem; font-weight:700; cursor:pointer;">⚡ Instan Bareng Teks</button>
+            <button type="button" class="voice-mode-btn" data-voice-mode="natural" style="padding:8px 6px; border-radius:9px; border:1px solid #cbd5e1; background:#f8fafc; color:#334155; font-size:0.78rem; font-weight:600; cursor:pointer;">🎙️ Natural AI (Bareng Teks)</button>
+          </div>
+          <div id="voice-mode-note" style="font-size:0.72rem; color:#64748b; margin-top:4px; text-align:center;">Suara langsung keluar berbarengan dengan tulisan (~0,9 dtk). Otomatis pindah ke AI jika HP tidak bersuara.</div>
+        </div>
 
         <button id="btn-start-call" class="action-btn" style="width:100%; background:#34a853; color:white; border:none; padding:14px; border-radius:12px; font-weight:700; font-size:1rem; cursor:pointer;">📞 Mulai Panggilan</button>
         <div id="setup-mic-mode-note" style="font-size:0.75rem; color:#047857; background:#ecfdf5; border:1px solid #a7f3d0; border-radius:10px; padding:7px 10px; margin-top:10px; text-align:center;"></div>
@@ -207,6 +215,7 @@ export function renderSpeaking(container) {
   let silenceTimer = null;
   let ttsWatchdog = null;
   let ttsResumeTimer = null;
+  let ttsStartCheckTimer = null;
   let currentAudioSource = null;
   let currentHtmlAudio = null;
   let unlockedHtmlAudio = null;
@@ -215,7 +224,55 @@ export function renderSpeaking(container) {
   let echoGuardTimer = null;
   const ttsAudioCache = new Map();
   let audioCtx = null;
+  let cachedVoices = [];
   const SILENT_WAV_DATA_URL = 'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA';
+
+  const VOICE_MODE_KEY = 'inggrisku_voice_mode_v1';
+  const voiceModeBtns = Array.from(container.querySelectorAll('.voice-mode-btn'));
+  const voiceModeNote = container.querySelector('#voice-mode-note');
+  let voiceMode = 'instant';
+  try {
+    const savedMode = localStorage.getItem(VOICE_MODE_KEY);
+    if (savedMode === 'instant' || savedMode === 'natural') {
+      voiceMode = savedMode;
+    }
+  } catch {}
+  const syncVoiceModeUI = () => {
+    voiceModeBtns.forEach((btn) => {
+      const active = btn.dataset.voiceMode === voiceMode;
+      btn.style.borderColor = active ? '#1a73e8' : '#cbd5e1';
+      btn.style.background = active ? '#e8f0fe' : '#f8fafc';
+      btn.style.color = active ? '#185abc' : '#334155';
+      btn.style.fontWeight = active ? '700' : '600';
+    });
+    if (voiceModeNote) {
+      voiceModeNote.textContent = voiceMode === 'instant'
+        ? 'Suara langsung keluar berbarengan dengan tulisan (~0,9 dtk). Otomatis pindah ke AI jika HP tidak bersuara.'
+        : 'Suara Gemini AI manusia asli + tulisan muncul bersamaan (~3 dtk, maksimal 5 dtk lalu fallback instan).';
+    }
+  };
+  syncVoiceModeUI();
+  voiceModeBtns.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const next = btn.dataset.voiceMode;
+      if (next !== 'instant' && next !== 'natural') return;
+      voiceMode = next;
+      try { localStorage.setItem(VOICE_MODE_KEY, voiceMode); } catch {}
+      syncVoiceModeUI();
+    });
+  });
+
+  const refreshCachedVoices = () => {
+    if (!('speechSynthesis' in window)) return;
+    try {
+      const list = window.speechSynthesis.getVoices() || [];
+      if (list.length > 0) cachedVoices = list;
+    } catch {}
+  };
+  refreshCachedVoices();
+  if ('speechSynthesis' in window && typeof window.speechSynthesis.addEventListener === 'function') {
+    window.speechSynthesis.addEventListener('voiceschanged', refreshCachedVoices);
+  }
 
   function unlockMobileAudio() {
     try {
@@ -243,6 +300,7 @@ export function renderSpeaking(container) {
           unlockedHtmlAudio.muted = false;
         }
       }
+      refreshCachedVoices();
     } catch {}
   }
   let keepAliveOsc = null;
@@ -669,6 +727,10 @@ export function renderSpeaking(container) {
       clearInterval(ttsResumeTimer);
       ttsResumeTimer = null;
     }
+    if (ttsStartCheckTimer) {
+      clearTimeout(ttsStartCheckTimer);
+      ttsStartCheckTimer = null;
+    }
   }
 
   function flushStudyDelta(logSession = false) {
@@ -1032,7 +1094,9 @@ export function renderSpeaking(container) {
     isAISpeaking = true;
     clearWatchdog();
     const durNote = durationSec > 0 ? ` (${durationSec.toFixed(1)} dtk)` : '';
-    statusTxt.textContent = `⚡ AI langsung menjawab${durNote}...`;
+    statusTxt.textContent = voiceMode === 'natural'
+      ? `🎙️ Menyiapkan suara & jawaban${durNote}...`
+      : `⚡ AI langsung menjawab${durNote}...`;
     updatePocketVisual('AI langsung menjawab...', '#1e3a5f');
     playChime('sent');
 
@@ -1044,36 +1108,39 @@ export function renderSpeaking(container) {
     try {
       const base64Audio = await blobToDataUrl(blob);
 
+      const syncNatural = voiceMode === 'natural';
       const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 9000);
-      const res = await fetch('/api/speaking', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          audioBase64: base64Audio,
-          audioMimeType: blob.type || 'audio/wav',
-          history: chatHistory.slice(-8),
-          roleplay: currentRole,
-          level: getSnapshot().profile.level || 'B1',
-          isFinalReport: false,
-          turnIndex: userTurnCount + 1,
-          wantAudio: false,
-          gender: chosenGender
-        }),
-        signal: controller.signal
-      });
-      clearTimeout(timeoutId);
-
-      if (res.ok) {
-        const data = await res.json().catch(() => ({}));
-        transcript = String(data.transcript || '').trim();
-        aiReply = String(data.reply || '').trim();
-        transcribeError = String(data.transcribeError || '').trim();
-        if (data.audioBase64) {
-          inlineAudio = { base64: data.audioBase64, mimeType: data.audioMimeType || 'audio/wav' };
+      const timeoutId = setTimeout(() => controller.abort(), syncNatural ? 11500 : 8500);
+      try {
+        const res = await fetch('/api/speaking', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            audioBase64: base64Audio,
+            audioMimeType: blob.type || 'audio/wav',
+            history: chatHistory.slice(-8),
+            roleplay: currentRole,
+            level: getSnapshot().profile.level || 'B1',
+            isFinalReport: false,
+            turnIndex: userTurnCount + 1,
+            wantAudio: syncNatural,
+            gender: chosenGender
+          }),
+          signal: controller.signal
+        });
+        if (res.ok) {
+          const data = await res.json().catch(() => ({}));
+          transcript = String(data.transcript || '').trim();
+          aiReply = String(data.reply || '').trim();
+          transcribeError = String(data.transcribeError || '').trim();
+          if (data.audioBase64) {
+            inlineAudio = { base64: data.audioBase64, mimeType: data.audioMimeType || 'audio/wav' };
+          }
+        } else {
+          httpError = `HTTP ${res.status}`;
         }
-      } else {
-        httpError = `HTTP ${res.status}`;
+      } finally {
+        clearTimeout(timeoutId);
       }
     } catch (err) {
       httpError = err?.name === 'AbortError' ? 'Koneksi timeout' : String(err?.message || 'Gagal kirim audio');
@@ -1696,30 +1763,103 @@ export function renderSpeaking(container) {
     return bytes.buffer;
   }
 
-  function speakBrowserFallback(text, finishSpeaking, myGen) {
+  function pickBestEnglishVoice(gender) {
+    if (!('speechSynthesis' in window)) return null;
+    const liveList = window.speechSynthesis.getVoices() || [];
+    const voices = liveList.length > 0 ? liveList : cachedVoices;
+    if (!voices.length) return null;
+    if (liveList.length > 0) cachedVoices = liveList;
+
+    const wantMale = gender === 'male';
+    let bestVoice = null;
+    let bestScore = -999;
+
+    for (const v of voices) {
+      const lang = String(v.lang || '').toLowerCase();
+      if (!lang.startsWith('en')) continue;
+      const name = String(v.name || '').toLowerCase();
+      let score = 0;
+
+      if (lang === 'en-us') score += 12;
+      else if (lang === 'en-gb' || lang === 'en-au') score += 8;
+      else score += 4;
+
+      // Strongly prefer neural / natural / online voices (clear & human-like)
+      if (/natural|neural|online|wavenet|studio|premium|enhanced/i.test(name)) score += 35;
+      if (/google us english|google uk english/i.test(name)) score += 26;
+      if (/aria|jenny|ava|samantha|allison|sonia|libby|natasha|karen|moira|serena|tessa|zira/i.test(name)) {
+        score += wantMale ? -12 : 20;
+      }
+      if (/guy|andrew|brian|eric|christopher|daniel|oliver|ryan|thomas|david|mark/i.test(name)) {
+        score += wantMale ? 20 : -12;
+      }
+      if (wantMale && /\bfemale\b/i.test(name)) score -= 18;
+      if (!wantMale && /\bmale\b/i.test(name) && !/\bfemale\b/i.test(name)) score -= 18;
+      if (wantMale && /\bmale\b/i.test(name) && !/\bfemale\b/i.test(name)) score += 14;
+      if (!wantMale && /\bfemale\b/i.test(name)) score += 14;
+      if (/compact|espeak|festival|eloquence|pico/i.test(name)) score -= 25;
+      if (!v.localService) score += 6;
+
+      if (score > bestScore) {
+        bestScore = score;
+        bestVoice = v;
+      }
+    }
+    return bestVoice;
+  }
+
+  function speakBrowserFallback(text, finishSpeaking, myGen, onSilentFallback = null) {
     if (!('speechSynthesis' in window) || myGen !== ttsPlaybackGen || !isCallActive) {
-      finishSpeaking();
+      if (onSilentFallback) {
+        onSilentFallback();
+      } else {
+        finishSpeaking();
+      }
       return;
     }
-    try { window.speechSynthesis.cancel(); } catch {}
+
+    const wasBusy = window.speechSynthesis.speaking || window.speechSynthesis.pending;
+    if (wasBusy) {
+      try { window.speechSynthesis.cancel(); } catch {}
+    }
 
     const utterance = new SpeechSynthesisUtterance(text);
     utterance.lang = 'en-US';
-    utterance.rate = 0.98;
+    utterance.rate = 0.96;
+    utterance.pitch = chosenGender === 'male' ? 0.94 : 1.03;
 
-    const voices = window.speechSynthesis.getVoices() || [];
-    const selectedVoice = voices.find((voice) => {
-      if (!voice.lang.startsWith('en')) return false;
-      const nameLower = voice.name.toLowerCase();
-      if (chosenGender === 'male') {
-        return nameLower.includes('male') || nameLower.includes('david') || nameLower.includes('guy') || nameLower.includes('mark');
+    const selectedVoice = pickBestEnglishVoice(chosenGender);
+    if (selectedVoice) {
+      utterance.voice = selectedVoice;
+      utterance.lang = selectedVoice.lang || 'en-US';
+    }
+
+    let started = false;
+    utterance.onstart = () => {
+      started = true;
+      if (ttsStartCheckTimer) {
+        clearTimeout(ttsStartCheckTimer);
+        ttsStartCheckTimer = null;
       }
-      return nameLower.includes('female') || nameLower.includes('zira') || nameLower.includes('samantha') || nameLower.includes('jenny');
-    });
-    if (selectedVoice) utterance.voice = selectedVoice;
-
+    };
     utterance.onend = finishSpeaking;
-    utterance.onerror = finishSpeaking;
+    utterance.onerror = () => {
+      if (myGen !== ttsPlaybackGen) return;
+      if (!started && onSilentFallback) {
+        onSilentFallback();
+      } else {
+        finishSpeaking();
+      }
+    };
+
+    if (onSilentFallback) {
+      ttsStartCheckTimer = setTimeout(() => {
+        ttsStartCheckTimer = null;
+        if (!started && myGen === ttsPlaybackGen && isCallActive && !window.speechSynthesis.speaking) {
+          onSilentFallback();
+        }
+      }, 1150);
+    }
 
     ttsResumeTimer = setInterval(() => {
       try {
@@ -1727,29 +1867,38 @@ export function renderSpeaking(container) {
           window.speechSynthesis.resume();
         }
       } catch {}
-    }, 4000);
+    }, 3500);
 
     const words = String(text).split(/\s+/).length;
-    ttsWatchdog = setTimeout(finishSpeaking, Math.max(4500, words * 650 + 2500));
+    ttsWatchdog = setTimeout(finishSpeaking, Math.max(4000, words * 600 + 2200));
 
-    try {
-      window.speechSynthesis.speak(utterance);
-    } catch {
-      finishSpeaking();
+    const doSpeak = () => {
+      if (myGen !== ttsPlaybackGen || !isCallActive) return;
+      try {
+        window.speechSynthesis.speak(utterance);
+      } catch {
+        if (onSilentFallback) onSilentFallback();
+        else finishSpeaking();
+      }
+    };
+    if (wasBusy) {
+      setTimeout(doSpeak, 40);
+    } else {
+      doSpeak();
     }
   }
 
-  async function playNaturalWavBuffer(arrayBuf, mimeType, myGen, finishSpeaking) {
+  async function playNaturalWavBuffer(arrayBuf, mimeType, myGen, finishSpeaking, estWords = 12) {
     if (myGen !== ttsPlaybackGen || !isCallActive) return false;
 
-    // 1. Primary: Web Audio API (only if AudioContext truly reaches 'running' within 1.2s!)
+    // 1. Primary: Web Audio API (only if AudioContext truly reaches 'running' within 1.0s!)
     const ctx = ensureAudioCtx();
     if (ctx) {
       try {
         if (ctx.state === 'suspended') {
           await Promise.race([
             ctx.resume().catch(() => {}),
-            new Promise((resolve) => setTimeout(resolve, 1200))
+            new Promise((resolve) => setTimeout(resolve, 1000))
           ]);
         }
         if (myGen !== ttsPlaybackGen || !isCallActive) return true;
@@ -1766,7 +1915,7 @@ export function renderSpeaking(container) {
             currentAudioSource = null;
             finishSpeaking();
           };
-          const durMs = Math.max(1500, Math.ceil((decoded.duration || 3) * 1000) + 1500);
+          const durMs = Math.max(1500, Math.ceil((decoded.duration || 3) * 1000) + 1200);
           ttsWatchdog = setTimeout(() => {
             if (myGen === ttsPlaybackGen) finishSpeaking();
           }, durMs);
@@ -1799,9 +1948,10 @@ export function renderSpeaking(container) {
         if (myGen !== ttsPlaybackGen) return;
         finishSpeaking();
       };
+      const safeCap = Math.max(6000, Math.min(13000, estWords * 550 + 3000));
       ttsWatchdog = setTimeout(() => {
         if (myGen === ttsPlaybackGen) finishSpeaking();
-      }, 18000);
+      }, safeCap);
       await audio.play();
       return true;
     } catch (playErr) {
@@ -1813,6 +1963,62 @@ export function renderSpeaking(container) {
       clearWatchdog();
       return false;
     }
+  }
+
+  async function fetchAndPlayGeminiTts(cleanText, myGen, finishSpeaking, preloadedAudio = null) {
+    const cacheKey = `${chosenGender}:${cleanText}`;
+    let audioBuf = null;
+    let audioMime = 'audio/wav';
+
+    try {
+      if (preloadedAudio?.base64) {
+        audioBuf = base64ToArrayBuffer(preloadedAudio.base64);
+        audioMime = preloadedAudio.mimeType || 'audio/wav';
+        if (ttsAudioCache.size < 18) {
+          ttsAudioCache.set(cacheKey, { buffer: audioBuf, mimeType: audioMime });
+        }
+      } else if (ttsAudioCache.has(cacheKey)) {
+        const cached = ttsAudioCache.get(cacheKey);
+        audioBuf = cached.buffer;
+        audioMime = cached.mimeType;
+      } else {
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), 6500);
+        try {
+          const res = await fetch('/api/speaking', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ ttsOnly: true, text: cleanText, gender: chosenGender }),
+            signal: controller.signal
+          });
+          if (res.ok) {
+            const buf = await res.arrayBuffer();
+            if (buf && buf.byteLength > 200) {
+              audioBuf = buf;
+              audioMime = res.headers.get('content-type') || 'audio/wav';
+              if (ttsAudioCache.size < 18) {
+                ttsAudioCache.set(cacheKey, { buffer: audioBuf, mimeType: audioMime });
+              }
+            }
+          }
+        } finally {
+          clearTimeout(timeoutId);
+        }
+      }
+    } catch (err) {
+      console.warn('Gemini natural TTS fetch warning:', err?.message || err);
+    }
+
+    if (myGen !== ttsPlaybackGen || !isCallActive) {
+      if (isAISpeaking && !isRequestInFlight) isAISpeaking = false;
+      return false;
+    }
+
+    if (audioBuf) {
+      const words = String(cleanText).split(/\s+/).length;
+      return await playNaturalWavBuffer(audioBuf, audioMime, myGen, finishSpeaking, words);
+    }
+    return false;
   }
 
   async function speakTextWithWatchdog(text, preloadedAudio = null) {
@@ -1857,56 +2063,35 @@ export function renderSpeaking(container) {
     };
 
     const cacheKey = `${chosenGender}:${cleanText}`;
-    let audioBuf = null;
-    let audioMime = 'audio/wav';
+    const hasReadyCloudAudio = Boolean(preloadedAudio?.base64) || ttsAudioCache.has(cacheKey);
 
-    try {
-      if (preloadedAudio?.base64) {
-        audioBuf = base64ToArrayBuffer(preloadedAudio.base64);
-        audioMime = preloadedAudio.mimeType || 'audio/wav';
-        if (ttsAudioCache.size < 18) {
-          ttsAudioCache.set(cacheKey, { buffer: audioBuf, mimeType: audioMime });
-        }
-      } else if (ttsAudioCache.has(cacheKey)) {
-        const cached = ttsAudioCache.get(cacheKey);
-        audioBuf = cached.buffer;
-        audioMime = cached.mimeType;
-      } else {
-        const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), 7500);
-        const res = await fetch('/api/speaking', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ ttsOnly: true, text: cleanText, gender: chosenGender }),
-          signal: controller.signal
-        });
-        clearTimeout(timeoutId);
-        if (res.ok) {
-          const buf = await res.arrayBuffer();
-          if (buf && buf.byteLength > 200) {
-            audioBuf = buf;
-            audioMime = res.headers.get('content-type') || 'audio/wav';
-            if (ttsAudioCache.size < 18) {
-              ttsAudioCache.set(cacheKey, { buffer: audioBuf, mimeType: audioMime });
-            }
-          }
-        }
-      }
-    } catch (err) {
-      console.warn('Gemini natural TTS fetch warning:', err?.message || err);
-    }
-
-    if (myGen !== ttsPlaybackGen || !isCallActive) {
-      if (isAISpeaking && !isRequestInFlight) isAISpeaking = false;
+    // 1. Play immediately if cloud audio is already delivered with the text (zero wait!)
+    if (hasReadyCloudAudio) {
+      const played = await fetchAndPlayGeminiTts(cleanText, myGen, finishSpeaking, preloadedAudio);
+      if (played) return;
+      speakBrowserFallback(cleanText, finishSpeaking, myGen);
       return;
     }
 
-    if (audioBuf) {
-      const played = await playNaturalWavBuffer(audioBuf, audioMime, myGen, finishSpeaking);
-      if (played) return;
+    // 2. Instant Mode (default): speak at 0ms RIGHT WITH THE TEXT using best natural device voice!
+    // If device speechSynthesis is silent/missing (e.g. Huawei without GMS TTS), auto-fallback to fast Gemini TTS.
+    if (voiceMode === 'instant') {
+      let fellBackToCloud = false;
+      speakBrowserFallback(cleanText, finishSpeaking, myGen, async () => {
+        if (fellBackToCloud || myGen !== ttsPlaybackGen || !isCallActive) return;
+        fellBackToCloud = true;
+        clearWatchdog();
+        try { if ('speechSynthesis' in window) window.speechSynthesis.cancel(); } catch {}
+        const played = await fetchAndPlayGeminiTts(cleanText, myGen, finishSpeaking, null);
+        if (!played) finishSpeaking();
+      });
+      return;
     }
 
-    // Only fallback to browser voice if neural TTS is unreachable or audio play blocked
+    // 3. Natural AI Mode (without preloaded audio, e.g., opener/repeat): fetch 16kHz Gemini TTS (max 6s), fallback to instant voice
+    const played = await fetchAndPlayGeminiTts(cleanText, myGen, finishSpeaking, null);
+    if (played) return;
+
     try {
       speakBrowserFallback(cleanText, finishSpeaking, myGen);
     } catch {
@@ -1920,16 +2105,21 @@ export function renderSpeaking(container) {
     clearWatchdog();
     stopAllAiAudio();
 
-    statusTxt.textContent = `⚡ ${currentRole} sedang menjawab...`;
+    const syncNatural = voiceMode === 'natural';
+    statusTxt.textContent = syncNatural
+      ? `🎙️ ${currentRole} sedang menyiapkan suara...`
+      : `⚡ ${currentRole} sedang menjawab...`;
 
     let aiReply = '';
     let inlineAudio = null;
-    const maxAttempts = 2;
+    const maxAttempts = syncNatural ? 1 : 2;
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      const controller = new AbortController();
+      const timeoutId = setTimeout(
+        () => controller.abort(),
+        syncNatural ? 8500 : (attempt === 1 ? 6500 : 4500)
+      );
       try {
-        const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), attempt === 1 ? 6500 : 4500);
-
         const res = await fetch('/api/speaking', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -1940,12 +2130,11 @@ export function renderSpeaking(container) {
             level: getSnapshot().profile.level || 'B1',
             isFinalReport: false,
             turnIndex: userTurnCount,
-            wantAudio: false,
+            wantAudio: syncNatural,
             gender: chosenGender
           }),
           signal: controller.signal
         });
-        clearTimeout(timeoutId);
 
         if (res.ok) {
           const data = await res.json().catch(() => ({}));
@@ -1959,6 +2148,8 @@ export function renderSpeaking(container) {
         }
       } catch (err) {
         console.warn(`Speaking attempt ${attempt} warning:`, err?.message || err);
+      } finally {
+        clearTimeout(timeoutId);
       }
     }
 
@@ -2140,6 +2331,9 @@ export function renderSpeaking(container) {
   return () => {
     window.removeEventListener('pagehide', onPageHide);
     document.removeEventListener('visibilitychange', onVisibilityChange);
+    if ('speechSynthesis' in window && typeof window.speechSynthesis.removeEventListener === 'function') {
+      window.speechSynthesis.removeEventListener('voiceschanged', refreshCachedVoices);
+    }
     unsubscribeStore();
     stopAudioKeepAlive();
     clearMediaSession();
