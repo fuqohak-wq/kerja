@@ -20,6 +20,13 @@ import {
   getAllCachedDailyLessons,
   hasIndonesianListeningLeak
 } from './dailyLessonLock.js';
+import {
+  getVocabBankList,
+  getExcludedWordNames,
+  mergeVocabEntries,
+  recordVocabBatch,
+  getVocabBankCount
+} from './vocabBank.js';
 
 // Persistent + in-memory store for Telegram pairing, active quizzes, synced progress, and event ledger
 // Keyed by normalized linkCode (e.g. "IG-AB12CD")
@@ -265,6 +272,8 @@ function ensureTelegramStateLoaded() {
             archiveDate: String(meta.archiveDate || ''),
             archiveFileId: String(meta.archiveFileId || ''),
             archiveHash: String(meta.archiveHash || ''),
+            prevArchiveFileId: String(meta.prevArchiveFileId || ''),
+            prevArchiveDate: String(meta.prevArchiveDate || ''),
             lastLoadedAt: 0,
             lastQuizState: Array.isArray(meta.lastQuizState) ? meta.lastQuizState : null,
             lastScoreSig: String(meta.lastScoreSig || '')
@@ -341,6 +350,8 @@ function saveTelegramState() {
           archiveDate: String(meta.archiveDate || ''),
           archiveFileId: String(meta.archiveFileId || ''),
           archiveHash: String(meta.archiveHash || ''),
+          prevArchiveFileId: String(meta.prevArchiveFileId || ''),
+          prevArchiveDate: String(meta.prevArchiveDate || ''),
           lastQuizState: Array.isArray(meta.lastQuizState) ? meta.lastQuizState : null,
           lastScoreSig: String(meta.lastScoreSig || '')
         };
@@ -630,6 +641,8 @@ function getCloudMeta(chatId) {
       archiveDate: '',
       archiveFileId: '',
       archiveHash: '',
+      prevArchiveFileId: '',
+      prevArchiveDate: '',
       lastLoadedAt: 0,
       lastQuizState: null,
       lastScoreSig: ''
@@ -886,11 +899,11 @@ function buildCompactCloudPayload(chatId, record, todayKey = getJakartaNow().dat
       m: Number(meta.archiveMsgId) || 0,
       h: String(meta.archiveHash || '').slice(0, 12)
     };
-  } else if (meta.archiveMsgId) {
-    // Preserve previous archive message ID so editMessageMedia keeps zero chat clutter
+  } else if (meta.archiveMsgId || meta.prevArchiveFileId || meta.archiveFileId) {
+    // Preserve previous archive message ID & file_id across midnight so permanent vocabBank survives day rollover!
     payload.lf = {
-      d: meta.archiveDate || '',
-      id: '',
+      d: meta.archiveDate || meta.prevArchiveDate || '',
+      id: meta.archiveFileId || meta.prevArchiveFileId || '',
       m: Number(meta.archiveMsgId) || 0,
       h: ''
     };
@@ -950,7 +963,7 @@ function applyParsedCloudState(chatId, record, parsed, todayKey) {
   const key = String(chatId || '');
   const meta = getCloudMeta(key);
 
-  // Always preserve archiveMsgId even across days so editMessageMedia reuses the single message
+  // Always preserve archiveMsgId and previous file_id across days so vocabBank & single archive message survive midnight
   if (parsed.lf && typeof parsed.lf === 'object') {
     const mId = Number(parsed.lf.m) || 0;
     if (mId > 0) meta.archiveMsgId = mId;
@@ -958,6 +971,9 @@ function applyParsedCloudState(chatId, record, parsed, todayKey) {
       meta.archiveDate = todayKey;
       meta.archiveFileId = String(parsed.lf.id);
       meta.archiveHash = String(parsed.lf.h || '');
+    } else if (parsed.lf.id) {
+      meta.prevArchiveDate = String(parsed.lf.d || '');
+      meta.prevArchiveFileId = String(parsed.lf.id);
     }
   }
 
@@ -1172,7 +1188,9 @@ function computeLessonBundleHash(lessons) {
       return `${sk}:${qCount}:${len}`;
     })
     .join('|');
-  return crypto.createHash('sha1').update(summary).digest('hex').slice(0, 12);
+  const vocabBankList = getVocabBankList({ days: 0 });
+  const vocabSig = `vb:${vocabBankList.length}:${vocabBankList.slice(0, 10).map((w) => w.word).join(',')}`;
+  return crypto.createHash('sha1').update(`${summary}|${vocabSig}`).digest('hex').slice(0, 12);
 }
 
 async function uploadDailyLessonBundle(chatId, todayKey, lessons, meta) {
@@ -1184,10 +1202,11 @@ async function uploadDailyLessonBundle(chatId, todayKey, lessons, meta) {
     return meta;
   }
 
-  const bundleObj = { date: todayKey, lessons };
+  const vocabBank = getVocabBankList({ days: 0 });
+  const bundleObj = { date: todayKey, lessons, vocabBank };
   const blob = new Blob([JSON.stringify(bundleObj)], { type: 'application/json' });
   const filename = `inggrisku-${todayKey}.json`;
-  const caption = `🔒 Arsip sinkron materi harian Inggrisku (${todayKey}). Jangan dihapus agar soal Web & Telegram selalu sama dan kuis tidak restart.`;
+  const caption = `🔒 Arsip sinkron materi harian & bank ${vocabBank.length} kosakata Inggrisku (${todayKey}). Jangan dihapus agar soal Web & Telegram sama dan kosakata tidak berulang.`;
 
   // Reuse existing archive message via editMessageMedia so zero extra chat clutter is ever sent
   if (meta.archiveMsgId > 0) {
@@ -1258,19 +1277,32 @@ async function downloadDailyLessonBundle(fileId, todayKey) {
     const res = await fetch(`https://api.telegram.org/file/bot${token}/${info.file_path}`);
     if (!res.ok) return false;
     const parsed = await res.json().catch(() => null);
-    if (!parsed || parsed.date !== todayKey || !parsed.lessons || typeof parsed.lessons !== 'object') {
+    if (!parsed || typeof parsed !== 'object') {
       return false;
     }
+
     let loadedCount = 0;
-    for (const [sk, payload] of Object.entries(parsed.lessons)) {
-      if (!DAILY_LESSON_SKILLS.has(sk) || !payload || typeof payload !== 'object') continue;
-      if (sk === 'listening' && hasIndonesianListeningLeak(payload)) continue;
-      const existing = getCachedDailyLesson(sk, todayKey);
-      const existingGood = existing && hasEnoughQuizzes(sk, existing);
-      const incomingGood = hasEnoughQuizzes(sk, payload);
-      if (!existing || (!existingGood && incomingGood)) {
-        setCachedDailyLesson(sk, payload, todayKey);
+    // ALWAYS hydrate permanent vocabBank even if the archive file is from a previous day!
+    if (Array.isArray(parsed.vocabBank) && parsed.vocabBank.length > 0) {
+      if (mergeVocabEntries(parsed.vocabBank, parsed.date || todayKey)) {
         loadedCount++;
+      }
+    }
+
+    if (parsed.date === todayKey && parsed.lessons && typeof parsed.lessons === 'object') {
+      for (const [sk, payload] of Object.entries(parsed.lessons)) {
+        if (!DAILY_LESSON_SKILLS.has(sk) || !payload || typeof payload !== 'object') continue;
+        if (sk === 'listening' && hasIndonesianListeningLeak(payload)) continue;
+        if (sk === 'vocab' && Array.isArray(payload.words)) {
+          recordVocabBatch(payload.words, todayKey);
+        }
+        const existing = getCachedDailyLesson(sk, todayKey);
+        const existingGood = existing && hasEnoughQuizzes(sk, existing);
+        const incomingGood = hasEnoughQuizzes(sk, payload);
+        if (!existing || (!existingGood && incomingGood)) {
+          setCachedDailyLesson(sk, payload, todayKey);
+          loadedCount++;
+        }
       }
     }
     return loadedCount > 0;
@@ -1287,18 +1319,23 @@ async function syncDailyLessonBundleToCloud(chatId, todayKey = getJakartaDateKey
   if (!meta.lastLoadedAt) {
     await loadCloudState(key, todayKey, { force: true });
   }
-  // Pull existing archive first so we merge rather than overwrite other skills
+  // Pull existing archive first (or previous day's archive for permanent vocabBank!) so we merge rather than overwrite
   if (meta.archiveDate === todayKey && meta.archiveFileId) {
     await downloadDailyLessonBundle(meta.archiveFileId, todayKey);
+  } else if (meta.prevArchiveFileId) {
+    await downloadDailyLessonBundle(meta.prevArchiveFileId, todayKey);
   }
   const lessons = getAllCachedDailyLessons(todayKey);
   const filtered = {};
   for (const sk of DAILY_LESSON_SKILLS) {
     if (lessons[sk] && !(sk === 'listening' && hasIndonesianListeningLeak(lessons[sk]))) {
+      if (sk === 'vocab' && Array.isArray(lessons[sk].words)) {
+        recordVocabBatch(lessons[sk].words, todayKey);
+      }
       filtered[sk] = lessons[sk];
     }
   }
-  if (Object.keys(filtered).length === 0) return false;
+  if (Object.keys(filtered).length === 0 && getVocabBankCount() === 0) return false;
   const prevHash = meta.archiveHash;
   const prevDate = meta.archiveDate;
   const uploaded = await uploadDailyLessonBundle(key, todayKey, filtered, meta);
@@ -1315,6 +1352,8 @@ export async function ensureDailyLessonLoadedFromCloud(skill, todayKey = getJaka
   const meta = await loadCloudState(key, todayKey, { ttlMs: PUSH_CLOUD_LOAD_TTL_MS });
   if (meta?.archiveDate === todayKey && meta?.archiveFileId) {
     await downloadDailyLessonBundle(meta.archiveFileId, todayKey);
+  } else if (meta?.prevArchiveFileId) {
+    await downloadDailyLessonBundle(meta.prevArchiveFileId, todayKey);
   }
   const cached = getCachedDailyLesson(skill, todayKey);
   if (cached && !(skill === 'listening' && hasIndonesianListeningLeak(cached)) && hasEnoughQuizzes(skill, cached)) {
@@ -1325,6 +1364,9 @@ export async function ensureDailyLessonLoadedFromCloud(skill, todayKey = getJaka
 
 export async function persistDailyLessonToCloud(skill, payload, todayKey = getJakartaDateKey()) {
   if (!DAILY_LESSON_SKILLS.has(skill) || !payload || typeof payload !== 'object') return false;
+  if (skill === 'vocab' && Array.isArray(payload.words)) {
+    recordVocabBatch(payload.words, todayKey);
+  }
   const defaultChat = getDefaultChatId();
   if (!defaultChat || !getBotToken()) return false;
   try {
@@ -1406,7 +1448,8 @@ function mainMenuKeyboard() {
         { text: '✍️ Writing', callback_data: 'cmd:writing' }
       ],
       [
-        { text: '🎧 Listening', callback_data: 'cmd:listening' }
+        { text: '🎧 Listening', callback_data: 'cmd:listening' },
+        { text: '🗓️ Evaluasi Mingguan', callback_data: 'cmd:weekly_vocab' }
       ],
       [
         { text: '🚀 Selesai Hari Ini (Kirim Sheet B6)', callback_data: 'cmd:finish' }
@@ -1634,9 +1677,16 @@ async function getSharedWebLesson(skill, todayKey = getJakartaDateKey(), chatId 
   const cloudLesson = await ensureDailyLessonLoadedFromCloud(skill, todayKey, chatId);
   if (isValidLesson(cloudLesson)) return cloudLesson;
 
-  const fresh = await invokeWebLessonHandler(skill, todayKey);
+  const fresh = await invokeWebLessonHandler(
+    skill,
+    todayKey,
+    skill === 'vocab' ? { exclude: getExcludedWordNames() } : {}
+  );
   const badFresh = skill === 'listening' && hasIndonesianListeningLeak(fresh);
   if (!badFresh) {
+    if (skill === 'vocab' && Array.isArray(fresh.words)) {
+      recordVocabBatch(fresh.words, todayKey);
+    }
     setCachedDailyLesson(skill, fresh, todayKey);
     await syncDailyLessonBundleToCloud(chatId || getDefaultChatId(), todayKey);
   }
@@ -2053,7 +2103,7 @@ export async function dispatchTelegramAction(chatId, linkCode, action, payload =
   const ledger = getAutoLedger(targetChatId, todayDateKey);
 
   // Always hydrate latest persistent scores/events from Telegram pinned scoreboard on cold containers
-  if (['progress', 'finish', 'semangat', 'vocab', 'reading', 'grammar', 'listening', 'writing'].includes(action)) {
+  if (['progress', 'finish', 'semangat', 'vocab', 'weekly_vocab', 'reading', 'grammar', 'listening', 'writing'].includes(action)) {
     await loadCloudState(targetChatId, todayDateKey, { force: action === 'finish' || action === 'progress' });
   }
 
@@ -2126,11 +2176,12 @@ export async function dispatchTelegramAction(chatId, linkCode, action, payload =
 
   if (action === 'vocab') {
     const pack = await generateVocabPack(targetChatId);
+    const totalBank = getVocabBankCount();
     const wordLines = pack.words.map((w, i) => {
       const pron = w.pronunciation ? ` /${w.pronunciation}/` : '';
       return `${i + 1}. ${w.word}${pron} — ${w.meaning}\n   Contoh: "${w.example}"`;
     }).join('\n');
-    await sendMessage(targetChatId, `📚 Daily Vocab Hari Ini (Sama Persis dengan Web)\n\n${wordLines}\n\nSekarang jawab ${pack.quizzes.length} soal menjebak di bawah (semua opsi A–D murni dari 5 kosakata hari ini)! ✅`);
+    await sendMessage(targetChatId, `📚 Daily Vocab Hari Ini (Anti-Ulang • ${totalBank} kata tersimpan)\n\n${wordLines}\n\nSekarang jawab ${pack.quizzes.length} soal menjebak di bawah (semua opsi A–D murni dari 5 kosakata baru hari ini)!\nKetik /review kapan saja untuk Evaluasi Mingguan seluruh kosakata. ✅`);
     if (pack.quizzes.length > 0) {
       const startedAt = Date.now();
       const tsMin = getQuizTimestampMinute(startedAt);
@@ -2148,6 +2199,47 @@ export async function dispatchTelegramAction(chatId, linkCode, action, payload =
       await saveCloudState(targetChatId, todayDateKey, record);
       await sendQuizQuestion(targetChatId, 'vocab');
     }
+    return { sent: true };
+  }
+
+  if (action === 'weekly_vocab') {
+    // Hydrate permanent vocab bank across previous days before running weekly refresher
+    await ensureDailyLessonLoadedFromCloud('vocab', todayDateKey, targetChatId);
+    const review = await invokeWebLessonHandler('vocab', todayDateKey, {
+      action: 'weeklyReview',
+      days: 0,
+      maxQuestions: 20
+    });
+    const quizzes = (Array.isArray(review?.quizzes) ? review.quizzes : [])
+      .map((q) => convertWebQuizItemToTelegram(q))
+      .filter((q) => q && q.question && q.options.length >= 2);
+    const totalWords = Number(review?.totalWordsInBank) || getVocabBankCount();
+    if (quizzes.length === 0) {
+      await sendMessage(
+        targetChatId,
+        '🗓️ Evaluasi Mingguan Kosakata\n\nBelum ada cukup riwayat kosakata yang tersimpan. Kerjakan Daily Vocab (/vocab) dulu ya agar bank kosakata terisi!',
+        mainMenuKeyboard()
+      );
+      return { sent: true };
+    }
+    const previewWords = (Array.isArray(review?.testedWords) ? review.testedWords : [])
+      .slice(0, 12)
+      .map((w) => w.word)
+      .join(', ');
+    await sendMessage(
+      targetChatId,
+      `🗓️ Evaluasi Mingguan Kosakata\nTotal bank tersimpan: ${totalWords} kosakata (contoh: ${previewWords}${totalWords > 12 ? ', ...' : ''})\n\nSesi ini sengaja mengacak kembali kosakata yang PERNAH dipelajari untuk menyegarkan ingatan! Jawab ${quizzes.length} soal berikut:`
+    );
+    activeQuizByChatId.set(targetChatId, {
+      skill: 'weekly_vocab',
+      linkCode: record.linkCode,
+      quizzes,
+      index: 0,
+      correct: 0,
+      startedAt: Date.now()
+    });
+    saveTelegramState();
+    await sendWeeklyVocabQuestion(targetChatId);
     return { sent: true };
   }
 
@@ -2630,6 +2722,63 @@ async function handleQuizAnswer(chatId, callbackQueryId, skill, qIndex, choiceId
   }
 }
 
+async function sendWeeklyVocabQuestion(chatId) {
+  const session = activeQuizByChatId.get(String(chatId));
+  if (!session || session.skill !== 'weekly_vocab') return;
+  const q = session.quizzes[session.index];
+  if (!q) return;
+  const opts = (q.options || []).slice(0, 4);
+  const rows = opts.map((opt, idx) => [
+    {
+      text: `${String.fromCharCode(65 + idx)}. ${opt}`.slice(0, 62),
+      callback_data: `wr:${session.index}:${idx}:${session.correct}`
+    }
+  ]);
+  await sendMessage(
+    chatId,
+    `🗓️ Evaluasi Mingguan • Soal ${session.index + 1}/${session.quizzes.length}\n\n${q.question}`,
+    { inline_keyboard: rows }
+  );
+}
+
+async function handleWeeklyVocabAnswer(chatId, callbackQueryId, qIndex, choiceIdx) {
+  ensureTelegramStateLoaded();
+  const key = String(chatId);
+  try {
+    await telegramApi('answerCallbackQuery', { callback_query_id: callbackQueryId });
+  } catch {}
+  const session = activeQuizByChatId.get(key);
+  if (!session || session.skill !== 'weekly_vocab') {
+    await sendMessage(chatId, 'Sesi evaluasi mingguan sudah selesai atau kedaluwarsa. Ketik /review untuk memulai kembali.', mainMenuKeyboard());
+    return;
+  }
+  if (session.index !== qIndex || !session.quizzes[qIndex]) return;
+  const q = session.quizzes[qIndex];
+  const isRight = Number(choiceIdx) === Number(q.answerIndex);
+  if (isRight) session.correct++;
+  const correctLabel = q.options?.[q.answerIndex] || '-';
+  await sendMessage(
+    chatId,
+    isRight
+      ? `✅ Benar! ${q.explanation || ''}`
+      : `❌ Kurang tepat. Jawaban benar: ${correctLabel}\n${q.explanation || ''}`
+  );
+  session.index++;
+  if (session.index < session.quizzes.length) {
+    saveTelegramState();
+    await sendWeeklyVocabQuestion(chatId);
+  } else {
+    const score = Math.round((session.correct / session.quizzes.length) * 100);
+    activeQuizByChatId.delete(key);
+    saveTelegramState();
+    await sendMessage(
+      chatId,
+      `🏆 Evaluasi Mingguan Kosakata Selesai!\n🎯 Skor Refresher: ${score}/100 (Benar ${session.correct}/${session.quizzes.length})\n📚 Total bank kosakata tersimpan: ${getVocabBankCount()} kata.\n\nNilai harian Daily Vocab tetap aman! Besok akan tetap diberikan 5 kata yang benar-benar BARU.`,
+      mainMenuKeyboard()
+    );
+  }
+}
+
 async function handleWritingReply(chatId, text) {
   ensureTelegramStateLoaded();
   const key = String(chatId);
@@ -2841,6 +2990,16 @@ export async function processTelegramWebhookUpdate(update) {
       return;
     }
 
+    if (data.startsWith('wr:')) {
+      const parts = data.split(':');
+      const qIdx = Number(parts[1]);
+      const cIdx = Number(parts[2]);
+      if (Number.isInteger(qIdx) && Number.isInteger(cIdx)) {
+        await handleWeeklyVocabAnswer(chatId, cq.id, qIdx, cIdx);
+      }
+      return;
+    }
+
     if (data.startsWith('cmd:')) {
       const cmd = data.slice(4);
       await dispatchTelegramAction(chatId, linkedCode, cmd);
@@ -2941,6 +3100,8 @@ export async function processTelegramWebhookUpdate(update) {
     '/menu': 'menu',
     '/semangat': 'semangat',
     '/vocab': 'vocab',
+    '/review': 'weekly_vocab',
+    '/mingguan': 'weekly_vocab',
     '/reading': 'reading',
     '/grammar': 'grammar',
     '/writing': 'writing',
@@ -3102,6 +3263,9 @@ export async function handleTelegramPushProgress(req, res) {
       typeof lessonPayload === 'object' &&
       !(lessonSkill === 'listening' && hasIndonesianListeningLeak(lessonPayload))
     ) {
+      if (lessonSkill === 'vocab' && Array.isArray(lessonPayload.words)) {
+        recordVocabBatch(lessonPayload.words, lessonDate);
+      }
       const existing = getCachedDailyLesson(lessonSkill, lessonDate);
       const existingGood = existing && hasEnoughQuizzes(lessonSkill, existing);
       const incomingGood = hasEnoughQuizzes(lessonSkill, lessonPayload);

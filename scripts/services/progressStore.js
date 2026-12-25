@@ -1032,6 +1032,39 @@ export async function saveDailyLesson(skill, payload) {
   }
 }
 
+export async function loadAllLearnedVocabFromFirestore() {
+  const collected = [];
+  if (!state.user || !state.db) return collected;
+  try {
+    const colRef = collection(state.db, 'users', state.user.uid, 'dailyLessons');
+    const q = query(colRef, where('ownerId', '==', state.user.uid));
+    const snap = await getDocs(q);
+    snap.forEach((docSnap) => {
+      const data = docSnap.data();
+      if (!data || data.skill !== 'vocab' || !data.payloadJson) return;
+      try {
+        const parsed = JSON.parse(data.payloadJson);
+        const words = Array.isArray(parsed?.words) ? parsed.words : [];
+        const docDate = String(data.date || parsed?.date || '');
+        for (const w of words) {
+          if (w && w.word) {
+            collected.push({
+              word: String(w.word).trim(),
+              pronunciation: String(w.pronunciation || '').trim(),
+              meaning: String(w.meaning || '').trim(),
+              example: String(w.example || '').trim(),
+              date: docDate
+            });
+          }
+        }
+      } catch {}
+    });
+  } catch (err) {
+    console.info('Historical vocab load skipped:', err?.message || err);
+  }
+  return collected;
+}
+
 export function balanceQuizOptions(items, seedKey = getTodayKey()) {
   if (!Array.isArray(items) || items.length === 0) return items;
 

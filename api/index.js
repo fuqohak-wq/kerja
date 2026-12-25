@@ -179,12 +179,18 @@ export default async function handler(req, res) {
       return res.status(status).json({ error: status === 413 ? 'Ukuran data terlalu besar.' : 'Format JSON tidak valid.' });
     }
 
-    // Serve identical daily lesson across Tablet, HP, and Laptop unless forceRefresh is requested
+    // Serve identical daily lesson across Tablet, HP, and Laptop unless forceRefresh or special vocab action is requested
     const forceRefresh = Boolean(req.body?.forceRefresh || req.query?.forceRefresh === '1');
+    const vocabSpecialAction = routeKey === 'vocab' && Boolean(req.body?.action);
     const isDailyLockedRoute =
       DAILY_LOCKED_SKILLS.has(routeKey) &&
       (method === 'POST' || method === 'GET') &&
-      !forceRefresh;
+      !forceRefresh &&
+      !vocabSpecialAction;
+
+    if (vocabSpecialAction && ['getBank', 'syncBank', 'weeklyReview'].includes(req.body?.action)) {
+      await ensureDailyLessonLoadedFromCloud('vocab', getJakartaDateKey()).catch(() => null);
+    }
 
     if (isDailyLockedRoute) {
       const todayKey = getJakartaDateKey();
