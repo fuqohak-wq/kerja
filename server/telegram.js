@@ -84,6 +84,8 @@ function getAutoLedger(chatId, dateKey) {
     autoSendLedger.set(key, {
       morningSent: false,
       reminder9amSent: false,
+      lastHourlySlot: '',
+      lastQuote: '',
       lastPointsNotifyAt: 0,
       lastNotifiedTotalPoints: 0
     });
@@ -213,6 +215,7 @@ function ensureTelegramStateLoaded() {
           autoSend: item.autoSend !== false,
           lastAutoSentDate: String(item.lastAutoSentDate || ''),
           lastReminder9amDate: String(item.lastReminder9amDate || ''),
+          lastHourlySentSlot: String(item.lastHourlySentSlot || ''),
           latestSummary: item.latestSummary && typeof item.latestSummary === 'object' ? item.latestSummary : null,
           latestTargets: item.latestTargets && typeof item.latestTargets === 'object'
             ? { ...DEFAULT_TARGETS, ...item.latestTargets }
@@ -305,6 +308,7 @@ function saveTelegramState() {
         autoSend: rec.autoSend !== false,
         lastAutoSentDate: rec.lastAutoSentDate || '',
         lastReminder9amDate: rec.lastReminder9amDate || '',
+        lastHourlySentSlot: rec.lastHourlySentSlot || '',
         latestSummary: rec.latestSummary || null,
         latestTargets: rec.latestTargets || { ...DEFAULT_TARGETS },
         eventsByDate: eventsObj
@@ -2164,24 +2168,128 @@ export async function dispatchTelegramAction(chatId, linkCode, action, payload =
   const ledger = getAutoLedger(targetChatId, todayDateKey);
 
   // Always hydrate latest persistent scores/events from Telegram pinned scoreboard on cold containers
-  if (['progress', 'finish', 'semangat', 'vocab', 'weekly_vocab', 'reading', 'grammar', 'listening', 'writing'].includes(action)) {
-    await loadCloudState(targetChatId, todayDateKey, { force: action === 'finish' || action === 'progress' });
+  if (['progress', 'finish', 'semangat', 'hourly_motivation', 'vocab', 'weekly_vocab', 'reading', 'grammar', 'listening', 'writing'].includes(action)) {
+    await loadCloudState(targetChatId, todayDateKey, {
+      force: action === 'finish' || action === 'progress' || action === 'hourly_motivation'
+    });
   }
 
   if (action === 'semangat') {
     if (!isManual && ledger.morningSent) {
       return { sent: false, skipped: true, reason: 'already_sent_today' };
     }
-    const mot = payload.quote ? { quote: payload.quote } : await getDailyMotivation({ refresh: Boolean(payload.refresh) });
-    const ptsToday = Math.max(0, Math.round(Number(record?.latestSummary?.totalPoints) || 0));
-    const ptsLine = ptsToday > 0 ? `\n🏆 Poin Hari Ini: ${ptsToday} Poin` : '\n🎯 Yuk mulai kumpulkan poin pertamamu hari ini!';
+    const { hhmm } = getJakartaNow();
+    const curHour = Number(hhmm.slice(0, 2));
+    const sum = buildMergedDailySummary(record, todayDateKey);
+    const skillNames = {
+      speaking: 'Speaking',
+      listening: 'Listening',
+      reading: 'Reading',
+      writing: 'Writing',
+      vocab: 'Vocab',
+      grammar: 'Grammar'
+    };
+    const remainingSkills = TG_SKILLS.filter((sk) => !sum.skills?.[sk]?.completed).map((sk) => skillNames[sk]);
+    const mot = payload.quote
+      ? { quote: payload.quote }
+      : await getDailyMotivation({
+          refresh: true,
+          hour: curHour,
+          exclude: ledger.lastQuote ? [ledger.lastQuote] : [],
+          remainingSkills,
+          completedCount: sum.completedCount,
+          totalSkills: TG_SKILLS.length
+        });
+    ledger.lastQuote = mot.quote;
+    const ptsToday = Math.max(0, Math.round(Number(sum.totalPoints) || 0));
+    const ptsLine = ptsToday > 0
+      ? `\n🏆 Poin Hari Ini: ${ptsToday} Poin (${sum.completedCount}/${TG_SKILLS.length} tugas selesai)`
+      : '\n🎯 Yuk mulai kumpulkan poin pertamamu hari ini!';
+    const remLine = remainingSkills.length > 0 && sum.completedCount > 0
+      ? `\n📌 Sisa: ${remainingSkills.join(', ')}`
+      : '';
     await sendMessage(
       targetChatId,
-      `🔥 Kata Penyemangat Harian\n\n"${mot.quote}"${ptsLine}\n\nPilih latihan cepat di bawah:`,
+      `🔥 Kata Penyemangat Harian (${todayDateKey})\n\n"${mot.quote}"${ptsLine}${remLine}\n\nPilih latihan cepat di bawah:`,
       mainMenuKeyboard()
     );
-    if (!isManual) ledger.morningSent = true;
+    if (!isManual) {
+      ledger.morningSent = true;
+      record.lastHourlySentSlot = `${todayDateKey}-${String(curHour).padStart(2, '0')}`;
+      ledger.lastHourlySlot = record.lastHourlySentSlot;
+      saveTelegramState();
+    }
     return { sent: true, quote: mot.quote };
+  }
+
+  if (action === 'hourly_motivation') {
+    const { hhmm } = getJakartaNow();
+    const curHour = Number(hhmm.slice(0, 2));
+    const hourStr = String(curHour).padStart(2, '0');
+    const slotKey = `${todayDateKey}-${hourStr}`;
+
+    // Respect sleeping hours unless manually triggered for testing
+    if (!isManual && (curHour < 7 || curHour > 21)) {
+      return { sent: false, skipped: true, reason: 'quiet_hours', jakartaTime: hhmm };
+    }
+
+    // Stop automatically once all 6 daily tasks are completed!
+    const sum = buildMergedDailySummary(record, todayDateKey);
+    if (sum.completedCount >= TG_SKILLS.length) {
+      return {
+        sent: false,
+        skipped: true,
+        reason: 'all_tasks_completed',
+        completedCount: sum.completedCount,
+        totalSkills: TG_SKILLS.length
+      };
+    }
+
+    if (!isManual && (ledger.lastHourlySlot === slotKey || record.lastHourlySentSlot === slotKey)) {
+      return { sent: false, skipped: true, reason: 'already_sent_this_hour', slotKey };
+    }
+
+    const skillNames = {
+      speaking: 'Speaking',
+      listening: 'Listening',
+      reading: 'Reading',
+      writing: 'Writing',
+      vocab: 'Vocab',
+      grammar: 'Grammar'
+    };
+    const remainingSkills = TG_SKILLS.filter((sk) => !sum.skills?.[sk]?.completed).map((sk) => skillNames[sk]);
+    const mot = await getDailyMotivation({
+      refresh: true,
+      hour: curHour,
+      exclude: ledger.lastQuote ? [ledger.lastQuote] : [],
+      remainingSkills,
+      completedCount: sum.completedCount,
+      totalSkills: TG_SKILLS.length
+    });
+    ledger.lastQuote = mot.quote;
+
+    const greetingIcon = curHour < 11 ? '🌅' : curHour < 15 ? '☀️' : curHour < 19 ? '🌇' : '🌙';
+    const greetingLabel = curHour < 11 ? 'Semangat Pagi' : curHour < 15 ? 'Semangat Siang' : curHour < 19 ? 'Semangat Sore' : 'Semangat Malam';
+    const ptsToday = Math.max(0, Math.round(Number(sum.totalPoints) || 0));
+
+    await sendMessage(
+      targetChatId,
+      `${greetingIcon} ${greetingLabel} (${hourStr}.00 WIB)\n\n"${mot.quote}"\n\n📊 Progres Hari Ini: ${sum.completedCount}/${TG_SKILLS.length} tugas selesai • ${ptsToday} poin\n⏳ Sisa tugas: ${remainingSkills.join(', ')}\n\n(Notif per jam otomatis berhenti begitu semua 6/6 tugas selesai ✅)`,
+      mainMenuKeyboard()
+    );
+
+    if (!isManual) {
+      ledger.lastHourlySlot = slotKey;
+      record.lastHourlySentSlot = slotKey;
+      saveTelegramState();
+    }
+    return {
+      sent: true,
+      quote: mot.quote,
+      slotKey,
+      completedCount: sum.completedCount,
+      remainingSkills
+    };
   }
 
   if (action === 'progress') {
@@ -3663,7 +3771,10 @@ export async function handleTelegramCron(req, res) {
   const results = [];
   for (const t of targets) {
     try {
-      if (mode === 'reminder9am') {
+      if (mode === 'hourly') {
+        const resHourly = await dispatchTelegramAction(t.chatId, t.linkCode, 'hourly_motivation', { manual: forceSend });
+        results.push({ chatIdMasked: maskChatId(t.chatId), ok: true, mode: 'hourly', ...resHourly });
+      } else if (mode === 'reminder9am') {
         const sum = t.record?.latestSummary;
         const alreadyStudiedToday =
           !forceSend &&
@@ -3696,6 +3807,9 @@ export function startTelegramScheduler() {
     if (!getBotToken()) return;
     ensureTelegramStateLoaded();
     const { dateKey, hhmm } = getJakartaNow();
+    const curHour = Number(hhmm.slice(0, 2));
+    const curMin = Number(hhmm.slice(3, 5));
+    const slotKey = `${dateKey}-${String(curHour).padStart(2, '0')}`;
 
     for (const record of linksByCode.values()) {
       if (!record.chatId || !record.autoSend) continue;
@@ -3710,6 +3824,7 @@ export function startTelegramScheduler() {
         } catch (err) {
           console.warn('[Telegram Scheduler Warning]:', err?.message || err);
         }
+        continue;
       }
 
       // 2. Heartfelt AI 09:00 WIB reminder — ONLY inside 09:00..10:30 WIB if user still has 0 progress today
@@ -3721,11 +3836,23 @@ export function startTelegramScheduler() {
         record.lastReminder9amDate = dateKey;
         saveTelegramState();
         if (!alreadyStudied) {
+          record.lastHourlySentSlot = slotKey;
+          saveTelegramState();
           try {
             await dispatchTelegramAction(record.chatId, record.linkCode, 'reminder9am', { manual: false });
           } catch (err) {
             console.warn('[Telegram 9AM Reminder Warning]:', err?.message || err);
           }
+          continue;
+        }
+      }
+
+      // 3. Hourly fresh motivation (07:00–21:59 WIB, top of the hour) — auto-stops once all 6/6 tasks are done!
+      if (curHour >= 7 && curHour <= 21 && curMin < 10 && record.lastHourlySentSlot !== slotKey) {
+        try {
+          await dispatchTelegramAction(record.chatId, record.linkCode, 'hourly_motivation', { manual: false });
+        } catch (err) {
+          console.warn('[Telegram Hourly Motivation Warning]:', err?.message || err);
         }
       }
     }
