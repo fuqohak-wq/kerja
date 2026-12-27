@@ -1,6 +1,6 @@
 import dailyHandler from '../server/handlers/daily.js';
 import evaluateHandler from '../server/handlers/evaluate.js';
-import grammarHandler from '../server/handlers/grammar.js';
+import grammarHandler, { normalizeGrammarLevel } from '../server/handlers/grammar.js';
 import listeningHandler from '../server/handlers/listening.js';
 import motivationHandler from '../server/handlers/motivation.js';
 import readingHandler from '../server/handlers/reading.js';
@@ -182,6 +182,9 @@ export default async function handler(req, res) {
     // Serve identical daily lesson across Tablet, HP, and Laptop unless forceRefresh or special vocab action is requested
     const forceRefresh = Boolean(req.body?.forceRefresh || req.query?.forceRefresh === '1');
     const vocabSpecialAction = routeKey === 'vocab' && Boolean(req.body?.action);
+    const rawGrammarLevel = routeKey === 'grammar' ? (req.body?.level || req.query?.level) : '';
+    const hasExplicitGrammarLevel = routeKey === 'grammar' && Boolean(String(rawGrammarLevel || '').trim());
+    const grammarLevel = routeKey === 'grammar' ? normalizeGrammarLevel(rawGrammarLevel) : 'default';
     const isDailyLockedRoute =
       DAILY_LOCKED_SKILLS.has(routeKey) &&
       (method === 'POST' || method === 'GET') &&
@@ -194,14 +197,30 @@ export default async function handler(req, res) {
 
     if (isDailyLockedRoute) {
       const todayKey = getJakartaDateKey();
-      let cached = getCachedDailyLesson(routeKey, todayKey);
+      let cached = getCachedDailyLesson(routeKey, todayKey, grammarLevel);
+      if (routeKey === 'grammar' && cached && hasExplicitGrammarLevel) {
+        const cachedLvl = cached.level ? normalizeGrammarLevel(cached.level) : '';
+        if (cachedLvl !== grammarLevel) {
+          cached = null;
+        }
+      }
       let staleListening = routeKey === 'listening' && cached && hasIndonesianListeningLeak(cached);
       if (!cached || staleListening) {
         // Hydrate from shared Telegram daily lesson archive on cold Vercel serverless containers
         const cloudCached = await ensureDailyLessonLoadedFromCloud(routeKey, todayKey).catch(() => null);
         if (cloudCached) {
-          cached = cloudCached;
-          staleListening = routeKey === 'listening' && hasIndonesianListeningLeak(cached);
+          const cloudLvl = cloudCached.level ? normalizeGrammarLevel(cloudCached.level) : '';
+          const cloudMatchesGrammarLevel =
+            routeKey !== 'grammar' ||
+            !hasExplicitGrammarLevel ||
+            (Boolean(cloudLvl) && cloudLvl === grammarLevel);
+          if (cloudMatchesGrammarLevel) {
+            cached = cloudCached;
+            staleListening = routeKey === 'listening' && hasIndonesianListeningLeak(cached);
+            if (routeKey === 'grammar' && cloudLvl) {
+              setCachedDailyLesson('grammar', cloudCached, todayKey, cloudLvl);
+            }
+          }
         }
       }
       if (cached && !staleListening) {
@@ -213,7 +232,11 @@ export default async function handler(req, res) {
         const statusCode = res.statusCode || 200;
         const badListening = routeKey === 'listening' && hasIndonesianListeningLeak(payload);
         if (statusCode >= 200 && statusCode < 300 && payload && typeof payload === 'object' && !payload.error && !badListening) {
-          setCachedDailyLesson(routeKey, payload, todayKey);
+          setCachedDailyLesson(routeKey, payload, todayKey, grammarLevel);
+          if (routeKey === 'grammar') {
+            // Keep default slot aligned with the user's active level for Telegram & cold-start quiz restore
+            setCachedDailyLesson('grammar', payload, todayKey, 'default');
+          }
           // Best-effort persist to Telegram daily archive so other containers & Telegram serve identical questions
           persistDailyLessonToCloud(routeKey, payload, todayKey).catch(() => {});
           return originalJson({ ...payload, dailyLocked: true, dailyDate: todayKey });

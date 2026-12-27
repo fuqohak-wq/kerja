@@ -4,7 +4,7 @@ import { getDailyMotivation } from './handlers/motivation.js';
 import { submitScoreToGoogleSheet } from './handlers/submit-score.js';
 import vocabHandler from './handlers/vocab.js';
 import readingHandler from './handlers/reading.js';
-import grammarHandler from './handlers/grammar.js';
+import grammarHandler, { GRAMMAR_LEVEL_META, normalizeGrammarLevel } from './handlers/grammar.js';
 import listeningHandler from './handlers/listening.js';
 import writingHandler from './handlers/writing.js';
 import {
@@ -1526,6 +1526,27 @@ export function readingThemeKeyboard(currentThemeTitle = '') {
   return { inline_keyboard: rows };
 }
 
+export function grammarLevelKeyboard(currentLevel = '', currentTopic = '') {
+  const rows = [];
+  if (currentTopic && currentLevel) {
+    const meta = GRAMMAR_LEVEL_META[normalizeGrammarLevel(currentLevel)] || GRAMMAR_LEVEL_META.menengah;
+    rows.push([
+      {
+        text: `▶️ Lanjut (${meta.icon} ${meta.shortLabel}): ${currentTopic}`.slice(0, 62),
+        callback_data: 'gl:current'
+      }
+    ]);
+  }
+  rows.push([
+    { text: '🌱 Dasar (A1–A2)', callback_data: 'gl:dasar' },
+    { text: '📘 Menengah (B1–B2)', callback_data: 'gl:menengah' }
+  ]);
+  rows.push([
+    { text: '🔥 Lanjut (C1)', callback_data: 'gl:lanjut' }
+  ]);
+  return { inline_keyboard: rows };
+}
+
 async function getWebhookInfoCached(force = false) {
   if (!getBotToken()) return null;
   if (!force && cachedWebhookInfo && Date.now() - cachedWebhookInfoAt < 15000) {
@@ -1778,9 +1799,46 @@ async function generateReadingPack(chatId = '', themeId = '') {
   return { title, passage, vocabularyMap, quizzes };
 }
 
-async function generateGrammarPack(chatId = '') {
+async function generateGrammarPack(chatId = '', requestedLevel = '') {
   const todayKey = getJakartaDateKey();
-  const webData = await getSharedWebLesson('grammar', todayKey, chatId);
+  let webData = null;
+
+  if (requestedLevel && requestedLevel !== 'current') {
+    const level = normalizeGrammarLevel(requestedLevel);
+    const meta = GRAMMAR_LEVEL_META[level] || GRAMMAR_LEVEL_META.menengah;
+    const existing = getCachedDailyLesson('grammar', todayKey, level);
+    const sameLevel =
+      existing &&
+      hasEnoughQuizzes('grammar', existing) &&
+      existing.level &&
+      normalizeGrammarLevel(existing.level) === level;
+    if (sameLevel) {
+      webData = existing;
+    } else {
+      const fresh = await invokeWebLessonHandler('grammar', todayKey, {
+        level,
+        forceRefresh: true
+      });
+      webData = {
+        ...fresh,
+        level,
+        levelLabel: fresh.levelLabel || meta.label,
+        date: todayKey
+      };
+    }
+    setCachedDailyLesson('grammar', webData, todayKey, level);
+    // Keep default slot aligned so stateless quiz restoration reloads the exact same 20 questions
+    setCachedDailyLesson('grammar', webData, todayKey, 'default');
+    await syncDailyLessonBundleToCloud(chatId || getDefaultChatId(), todayKey);
+  } else {
+    webData = await getSharedWebLesson('grammar', todayKey, chatId);
+    if (webData?.level) {
+      setCachedDailyLesson('grammar', webData, todayKey, normalizeGrammarLevel(webData.level));
+    }
+  }
+
+  const resolvedLevel = webData?.level ? normalizeGrammarLevel(webData.level) : 'menengah';
+  const resolvedMeta = GRAMMAR_LEVEL_META[resolvedLevel] || GRAMMAR_LEVEL_META.menengah;
   const examples = (Array.isArray(webData.examples) ? webData.examples : []).map((ex) => {
     if (typeof ex === 'string') return ex;
     if (ex && typeof ex === 'object') {
@@ -1795,6 +1853,9 @@ async function generateGrammarPack(chatId = '') {
     .filter((q) => q && q.question && q.options.length >= 2)
     .slice(0, 25);
   return {
+    level: resolvedLevel,
+    levelLabel: String(webData.levelLabel || resolvedMeta.label),
+    levelIcon: resolvedMeta.icon,
     topic: String(webData.topic || 'Daily Grammar'),
     explanation: String(webData.explanation || ''),
     formula: String(webData.formula || ''),
@@ -2291,10 +2352,30 @@ export async function dispatchTelegramAction(chatId, linkCode, action, payload =
   }
 
   if (action === 'grammar') {
-    const pack = await generateGrammarPack(targetChatId);
+    const requestedLevel = String(payload.level || '').trim();
+    if (!requestedLevel) {
+      const existing = getCachedDailyLesson('grammar', todayDateKey, 'default');
+      const currentTopic = existing && hasEnoughQuizzes('grammar', existing)
+        ? String(existing.topic || '')
+        : '';
+      const currentLevel = existing && existing.level
+        ? normalizeGrammarLevel(existing.level)
+        : '';
+      await sendMessage(
+        targetChatId,
+        '⚙️ Pilih Tingkat Kesulitan Grammar:\n\n• 🌱 Dasar (A1–A2): Pondasi kalimat harian yang mudah.\n• 📘 Menengah (B1–B2): Komunikasi praktis kampus & kerja.\n• 🔥 Lanjut (C1): Struktur akademik, seminar & jurnal.\n\nAtau ketik langsung: /grammar dasar, /grammar menengah, atau /grammar lanjut.',
+        grammarLevelKeyboard(currentLevel, currentTopic)
+      );
+      return { sent: true };
+    }
+
+    const pack = await generateGrammarPack(targetChatId, requestedLevel);
     const examples = (pack.examples || []).map((e) => `• ${e}`).join('\n');
     const noteBlock = pack.usageNotes ? `\n\n💡 Catatan: ${pack.usageNotes}` : '';
-    await sendMessage(targetChatId, `⚙️ Grammar Hari Ini: ${pack.topic} (Sama Persis dengan Web)\n\n${pack.explanation}\n\nRumus: ${pack.formula}\n${examples}${noteBlock}\n\nJawab ${pack.quizzes.length} soal latihan di bawah agar benar-benar menguasai topik hari ini! ✅`);
+    await sendMessage(
+      targetChatId,
+      `⚙️ Grammar ${pack.levelIcon} ${pack.levelLabel}: ${pack.topic}\n\n${pack.explanation}\n\nRumus: ${pack.formula}\n${examples}${noteBlock}\n\nJawab ${pack.quizzes.length} soal latihan di bawah! (Ketik /grammar kapan saja untuk ganti level) ✅`
+    );
     if (pack.quizzes.length > 0) {
       const startedAt = Date.now();
       const tsMin = getQuizTimestampMinute(startedAt);
@@ -2955,6 +3036,12 @@ export async function processTelegramWebhookUpdate(update) {
       return;
     }
 
+    if (data.startsWith('gl:')) {
+      const level = data.slice(3).trim();
+      await dispatchTelegramAction(chatId, linkedCode, 'grammar', { level });
+      return;
+    }
+
     if (data.startsWith('lt:')) {
       const qIdx = Number(data.slice(3));
       const { dateKey: todayKey } = getJakartaNow();
@@ -3112,11 +3199,19 @@ export async function processTelegramWebhookUpdate(update) {
     '/kirim': 'finish'
   };
 
-  const firstWord = text.split(/\s+/)[0].toLowerCase().split('@')[0];
+  const textParts = text.split(/\s+/);
+  const firstWord = textParts[0].toLowerCase().split('@')[0];
   if (cmdMap[firstWord]) {
     if (cmdMap[firstWord] === 'menu') {
       await sendMessage(chatId, 'Pilih latihan atau fitur yang ingin kamu buka:', mainMenuKeyboard());
       return;
+    }
+    if (cmdMap[firstWord] === 'grammar' && textParts[1]) {
+      const arg = textParts[1].toLowerCase();
+      if (/(dasar|beginner|basic|pemula|a1|a2|menengah|intermediate|b1|b2|lanjut|advanced|mahir|c1|c2)/.test(arg)) {
+        await dispatchTelegramAction(chatId, linkedCode, 'grammar', { level: normalizeGrammarLevel(arg) });
+        return;
+      }
     }
     await dispatchTelegramAction(chatId, linkedCode, cmdMap[firstWord]);
     return;
