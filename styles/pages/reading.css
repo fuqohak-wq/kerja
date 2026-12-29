@@ -2,9 +2,117 @@
 .reading-container {
     background-color: var(--surface-color);
     border-radius: var(--radius-lg);
-    padding: 20px;
+    padding: 18px;
     box-shadow: var(--shadow-md);
     border: 1px solid var(--border-color);
+    position: relative;
+    width: 100%;
+    max-width: 100%;
+    box-sizing: border-box;
+    overflow-x: hidden;
+}
+
+.reading-theme-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+    margin-bottom: 20px;
+    width: 100%;
+}
+
+@media (min-width: 560px) {
+    .reading-theme-grid {
+        grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+    }
+}
+
+@media (max-width: 340px) {
+    .reading-theme-grid {
+        grid-template-columns: 1fr;
+    }
+}
+
+.reading-theme-grid .theme-btn {
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+    padding: 11px 12px;
+    font-size: 0.86rem;
+    line-height: 1.32;
+    font-weight: 600;
+    white-space: normal;
+    overflow-wrap: break-word;
+    word-break: break-word;
+    text-align: left;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    border-radius: 10px;
+    box-sizing: border-box;
+}
+
+.reading-topbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin-bottom: 14px;
+}
+
+.reading-status-badge {
+    font-weight: 600;
+    font-size: 0.84rem;
+    color: var(--primary-color);
+    background: #e8f0fe;
+    padding: 7px 12px;
+    border-radius: 8px;
+    line-height: 1.35;
+    overflow-wrap: anywhere;
+    flex: 1 1 200px;
+    min-width: 0;
+}
+
+.reading-switch-btn {
+    background: #fff;
+    border: 1px solid var(--border-color);
+    color: var(--text-main);
+    border-radius: 8px;
+    padding: 7px 12px;
+    font-size: 0.8rem;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+.reading-switch-btn:hover {
+    background: #f1f3f4;
+}
+
+#text-article-box {
+    background: #fff;
+    border: 1px solid #dadce0;
+    padding: 20px;
+    border-radius: 12px;
+    text-align: left;
+    line-height: 1.75;
+    font-size: 1.02rem;
+    margin-bottom: 20px;
+    box-shadow: 0 1px 3px rgba(0,0,0,0.05);
+    position: relative;
+    overflow-wrap: break-word;
+    word-break: break-word;
+    box-sizing: border-box;
+}
+
+#quiz-article-box {
+    background: #f8f9fa;
+    border: 1px solid #dadce0;
+    padding: 18px;
+    border-radius: 12px;
+    text-align: left;
+    box-sizing: border-box;
+    overflow-wrap: break-word;
 }
 
 .article-box {
@@ -17,31 +125,40 @@
     overflow-y: auto;
     font-size: 0.95rem;
     color: #3c4043;
-    white-space: pre-line; /* Mempertahankan paragraph spacing */
+    white-space: pre-line;
 }
 
 .question-title {
-    font-size: 1.1rem;
+    font-size: 1.05rem;
     font-weight: 600;
-    margin-bottom: 16px;
+    margin-bottom: 14px;
+    line-height: 1.45;
 }
 
 .options-list {
     display: flex;
     flex-direction: column;
-    gap: 12px;
-    margin-bottom: 20px;
+    gap: 10px;
+    margin-bottom: 18px;
 }
 
 .option-btn {
     background-color: var(--surface-color);
     border: 2px solid var(--border-color);
     border-radius: var(--radius-md);
-    padding: 14px 16px;
+    padding: 12px 14px;
     text-align: left;
-    font-size: 0.95rem;
+    font-size: 0.94rem;
+    line-height: 1.42;
     cursor: pointer;
     transition: all 0.2s ease;
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+    box-sizing: border-box;
 }
 
 .option-btn:hover {
@@ -49,7 +166,6 @@
     background-color: var(--primary-light);
 }
 
-/* State Jawaban */
 .option-btn.correct {
     background-color: #e6f4ea;
     border-color: var(--secondary-color);
@@ -63,13 +179,14 @@
     color: #c5221f;
 }
 
-/* Kotak Pembahasan */
 .explanation-box {
     background-color: #f1f3f4;
     border-radius: var(--radius-md);
     padding: 16px;
-    margin-top: 20px;
+    margin-top: 16px;
     border-top: 3px solid var(--primary-color);
+    line-height: 1.65;
+    overflow-wrap: anywhere;
 }
 
 .explanation-box h4 {
@@ -84,7 +201,7 @@
     border: none;
     padding: 14px;
     border-radius: var(--radius-md);
-    font-size: 1rem;
+    font-size: 0.98rem;
     font-weight: 600;
     cursor: pointer;
     margin-top: 10px;
@@ -92,4 +209,83 @@
 
 .action-btn:hover {
     background-color: #1557b0;
+}
+
+/* Mobile-safe Dictionary Tooltip */
+#dict-popup {
+    position: absolute;
+    background: #0f766e;
+    color: #ffffff;
+    padding: 8px 12px;
+    border-radius: 8px;
+    font-size: 0.86rem;
+    font-weight: 500;
+    line-height: 1.38;
+    z-index: 1000;
+    box-shadow: 0 6px 16px rgba(0,0,0,0.18);
+    display: none;
+    transform: translate(-50%, -100%);
+    margin-top: -10px;
+    max-width: min(260px, calc(100% - 16px));
+    white-space: normal;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+    text-align: center;
+    pointer-events: none;
+    transition: opacity 0.12s ease;
+}
+
+#dict-popup::after {
+    content: "";
+    position: absolute;
+    bottom: -6px;
+    left: var(--arrow-left, 50%);
+    transform: translateX(-50%);
+    border-width: 6px 6px 0;
+    border-style: solid;
+    border-color: #0f766e transparent;
+    display: block;
+    width: 0;
+}
+
+#dict-popup.below {
+    transform: translate(-50%, 0);
+    margin-top: 10px;
+}
+
+#dict-popup.below::after {
+    bottom: auto;
+    top: -6px;
+    border-width: 0 6px 6px;
+    border-color: transparent transparent #0f766e;
+}
+
+.reading-clickable-word {
+    display: inline-block;
+    border-radius: 4px;
+    padding: 0 2px;
+    transition: background-color 0.15s, color 0.15s;
+}
+
+.reading-clickable-word.active-vocab-highlight {
+    background-color: #0f766e !important;
+    color: #ffffff !important;
+}
+
+@media (max-width: 480px) {
+    .reading-container {
+        padding: 12px;
+    }
+    #text-article-box {
+        padding: 14px;
+        font-size: 0.98rem;
+        line-height: 1.72;
+    }
+    #quiz-article-box {
+        padding: 14px;
+    }
+    .option-btn {
+        padding: 11px 12px;
+        font-size: 0.9rem;
+    }
 }

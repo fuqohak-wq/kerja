@@ -1,5 +1,6 @@
 import { getJakartaDateKey, balanceQuizItems } from '../dailyLessonLock.js';
 import { generateTextWithGemini, extractJsonFromText } from '../gemini.js';
+import { getDasarFallbackLesson } from './grammarDasarFallbacks.js';
 
 export const GRAMMAR_LEVEL_META = {
   dasar: {
@@ -128,44 +129,9 @@ const GRAMMAR_SCHEMA = {
   required: ['topic', 'explanation', 'formula', 'examples', 'usageNotes', 'quizzes']
 };
 
-function getFallbackForLevel(level, todayKey) {
+function getFallbackForLevel(level, todayKey, topicHint = '') {
   if (level === 'dasar') {
-    return {
-      level: 'dasar',
-      levelLabel: GRAMMAR_LEVEL_META.dasar.label,
-      topic: 'Simple Present Tense (Kebiasaan & Fakta Sehari-hari)',
-      explanation: 'Simple Present Tense dipakai untuk menyatakan kebiasaan rutin, jadwal tetap, dan fakta umum. Kata kuncinya sederhana: subjek tunggal (he, she, it) menambahkan -s/-es pada kata kerja positif, sedangkan kalimat negatif dan tanya memakai do/does dan kata kerja kembali ke bentuk dasar (V1).',
-      formula: '(+) S + V1(s/es)  |  (-) S + do/does + not + V1  |  (?) Do/Does + S + V1?',
-      examples: [
-        { en: 'I teach two English classes every Monday.', id: 'Saya mengajar dua kelas bahasa Inggris setiap hari Senin.' },
-        { en: 'She arrives at campus before 8 a.m.', id: 'Dia tiba di kampus sebelum jam 8 pagi.' },
-        { en: 'They do not drink coffee at night.', id: 'Mereka tidak minum kopi pada malam hari.' }
-      ],
-      usageNotes: 'Kesalahan yang paling sering terjadi: menulis "She don\'t" (seharusnya "She doesn\'t") atau tetap menambah -s setelah "does" (salah: "Does he teaches?", benar: "Does he teach?").',
-      quizzes: balanceQuizItems([
-        { question: 'My colleague _____ to campus by motorcycle every morning.', options: ['goes', 'go', 'going', 'is go'], answer: 'goes', explanation: 'Subjek tunggal "My colleague" (he/she) memerlukan tambahan -es pada "go" menjadi "goes".' },
-        { question: 'Students _____ usually study in the library on Sundays.', options: ["don't", "doesn't", "isn't", "not"], answer: "don't", explanation: 'Subjek jamak "Students" memakai auxiliary negatif "don\'t", bukan "doesn\'t".' },
-        { question: '_____ your brother work in Jakarta?', options: ['Does', 'Do', 'Is', 'Are'], answer: 'Does', explanation: 'Untuk kalimat tanya dengan kata kerja utama "work" dan subjek tunggal "your brother", gunakan "Does".' },
-        { question: 'The sun _____ in the east every day.', options: ['rises', 'rise', 'rising', 'is rise'], answer: 'rises', explanation: 'Fakta umum memakai Simple Present. Subjek tunggal "The sun" membutuhkan "rises".' },
-        { question: 'She _____ not like very spicy food.', options: ['does', 'do', 'is', 'has'], answer: 'does', explanation: 'Kalimat negatif verbal untuk subjek "she" memakai "does not + V1 (like)".' },
-        { question: 'We _____ breakfast together at seven o\'clock.', options: ['have', 'has', 'having', 'are have'], answer: 'have', explanation: 'Subjek "we" selalu berpasangan dengan "have", bukan "has".' },
-        { question: 'Does Budi _____ English at home?', options: ['practice', 'practices', 'practiced', 'practicing'], answer: 'practice', explanation: 'Setelah "Does", kata kerja selalu kembali ke bentuk dasar (V1) tanpa -s.' },
-        { question: 'I _____ always tired after a three-hour meeting.', options: ['am', 'is', 'are', 'do'], answer: 'am', explanation: 'Kata sifat "tired" tidak memiliki verb, sehingga subjek "I" memerlukan to be "am".' },
-        { question: 'Our department _____ a seminar every semester.', options: ['holds', 'hold', 'holding', 'is hold'], answer: 'holds', explanation: '"Our department" dianggap subjek tunggal sehingga kata kerja menjadi "holds".' },
-        { question: '_____ they live near the university?', options: ['Do', 'Does', 'Are', 'Is'], answer: 'Do', explanation: 'Subjek "they" dengan kata kerja "live" memakai kata tanya bantu "Do".' },
-        { question: 'He never _____ late to morning lectures.', options: ['comes', 'come', 'coming', 'do come'], answer: 'comes', explanation: '"Never" tidak menghilangkan aturan -s/-es untuk subjek tunggal "he".' },
-        { question: 'Water _____ at 100 degrees Celsius.', options: ['boils', 'boil', 'boiling', 'is boil'], answer: 'boils', explanation: 'Fakta ilmiah memakai Simple Present dengan subjek tak terhitung/tunggal "water" -> "boils".' },
-        { question: 'My parents _____ in Surabaya.', options: ['live', 'lives', 'living', 'are live'], answer: 'live', explanation: '"My parents" jamak (lebih dari satu orang), sehingga kata kerjanya "live" tanpa -s.' },
-        { question: 'Choose the correct sentence:', options: ["She doesn't eat meat.", "She don't eat meat.", "She doesn't eats meat.", "She not eats meat."], answer: "She doesn't eat meat.", explanation: 'Bentuk benar: She + doesn\'t + V1 (eat tanpa -s).' },
-        { question: 'The library _____ at 8 a.m. every weekday.', options: ['opens', 'open', 'opening', 'do open'], answer: 'opens', explanation: 'Jadwal rutin dengan subjek tunggal "The library" memakai "opens".' },
-        { question: 'What time _____ your class start?', options: ['does', 'do', 'is', 'are'], answer: 'does', explanation: 'Kata kerja utama "start" + subjek tunggal "your class" memakai "does".' },
-        { question: 'Children _____ to play outside in the afternoon.', options: ['love', 'loves', 'loving', 'is love'], answer: 'love', explanation: '"Children" adalah bentuk jamak tidak beraturan dari "child", maka gunakan "love".' },
-        { question: 'Rina _____ her email every evening.', options: ['checks', 'check', 'checking', 'is check'], answer: 'checks', explanation: 'Subjek tunggal "Rina" + kebiasaan rutin -> "checks".' },
-        { question: 'I _____ understand this question yet.', options: ["don't", "doesn't", "am not", "not"], answer: "don't", explanation: 'Subjek "I" dalam kalimat negatif verbal selalu memakai "don\'t + V1".' },
-        { question: 'Choose the sentence with NO grammar mistake:', options: ['He washes his car every Sunday.', 'He wash his car every Sunday.', 'He washs his car every Sunday.', 'He does washes his car every Sunday.'], answer: 'He washes his car every Sunday.', explanation: 'Kata kerja berakhiran -sh ditambah -es untuk subjek tunggal "he" -> "washes".' }
-      ], `${todayKey}:grammar:dasar`),
-      source: 'fallback'
-    };
+    return getDasarFallbackLesson(todayKey, topicHint);
   }
 
   if (level === 'menengah') {
@@ -278,7 +244,10 @@ CRITICAL RULES:
 2. Mix question formats: sentence completion, spotting the ONLY grammatically correct sentence, choosing the right verb form/tense/auxiliary/preposition.
 3. Make all 4 options (A, B, C, D) plausible for that level — avoid silly/unrelated options.
 4. Every "answer" MUST exactly match one string inside "options".
-5. Write "explanation", "usageNotes", and every quiz "explanation" in clear, friendly Bahasa Indonesia explaining why the answer is right and why the closest wrong option is wrong.
+5. Write every quiz "explanation" in RICH, DETAILED, EASY-TO-UNDERSTAND Bahasa Indonesia using these 3 concise lines separated by "\\n":
+   - Arti: "<terjemahan singkat kalimat soal lengkap dengan jawaban benar>"
+   - • Kenapa benar: jelaskan aturan/pola grammar spesifik yang berlaku.
+   - • Kenapa salah: jelaskan singkat mengapa opsi pengecoh lain keliru (sebutkan kata/frasa opsinya, JANGAN sebut huruf "Opsi A/B/C/D" karena urutan opsi diacak).
 6. Balance the correct answer evenly across positions A, B, C, and D.`;
 
   try {
@@ -288,7 +257,9 @@ CRITICAL RULES:
       model: 'gemini-helium',
       expectJson: true,
       jsonSchema: GRAMMAR_SCHEMA,
-      timeoutMs: 18000
+      thinkingLevel: 'minimal',
+      timeoutMs: 22000,
+      totalTimeoutMs: 24000
     });
     const parsed = extractJsonFromText(raw);
     if (parsed?.topic && Array.isArray(parsed.quizzes) && parsed.quizzes.length >= 15) {
@@ -305,5 +276,5 @@ CRITICAL RULES:
     console.warn(`[Grammar ${level} AI Fallback]:`, err?.message || err);
   }
 
-  return res.status(200).json(getFallbackForLevel(level, todayKey));
+  return res.status(200).json(getFallbackForLevel(level, todayKey, activeTheme));
 }

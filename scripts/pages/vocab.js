@@ -452,20 +452,33 @@ function renderQuizSystem(quizzes, scoreKey, container, opts = {}) {
         const btns = container.querySelectorAll('.opt-btn');
         btns.forEach((btn) => {
             btn.onclick = (e) => {
-                btns.forEach((b) => { b.disabled = true; });
+                btns.forEach((b) => {
+                    b.disabled = true;
+                    if (b.getAttribute('data-val') === String(q.answer)) {
+                        b.style.background = '#e6f4ea';
+                        b.style.borderColor = '#34a853';
+                        b.style.color = '#137333';
+                    }
+                });
                 const val = e.currentTarget.getAttribute('data-val');
 
                 if (val === String(q.answer)) {
                     correctCount++;
-                    e.currentTarget.style.background = '#e6f4ea';
-                    e.currentTarget.style.borderColor = '#34a853';
-                    e.currentTarget.style.color = '#137333';
-                    container.querySelector('#expl-box').innerHTML = `<div style="color:#137333; font-size:0.9rem; background:#e6f4ea; padding:8px 12px; border-radius:6px;">🎉 <strong>Benar!</strong> ${escapeHtml(q.explanation || '')}</div>`;
+                    container.querySelector('#expl-box').innerHTML = `
+                        <div style="color:#137333; font-size:0.92rem; line-height:1.65; background:#e6f4ea; border-left:4px solid #34a853; padding:12px 14px; border-radius:8px; overflow-wrap:anywhere;">
+                            <div style="font-weight:700; margin-bottom:6px;">🎉 Benar!</div>
+                            <div style="color:#1e4620; white-space:pre-line;"><strong>💡 Pembahasan Lengkap:</strong>\n${escapeHtml(q.explanation || '')}</div>
+                        </div>`;
                 } else {
                     e.currentTarget.style.background = '#fce8e6';
                     e.currentTarget.style.borderColor = '#ea4335';
                     e.currentTarget.style.color = '#c5221f';
-                    container.querySelector('#expl-box').innerHTML = `<div style="color:#c5221f; font-size:0.9rem; background:#fce8e6; padding:8px 12px; border-radius:6px;">❌ <strong>Salah.</strong> Jawaban tepat: <strong>${escapeHtml(q.answer)}</strong>.<br>${escapeHtml(q.explanation || '')}</div>`;
+                    container.querySelector('#expl-box').innerHTML = `
+                        <div style="color:#c5221f; font-size:0.92rem; line-height:1.65; background:#fce8e6; border-left:4px solid #ea4335; padding:12px 14px; border-radius:8px; overflow-wrap:anywhere;">
+                            <div style="font-weight:700; margin-bottom:4px;">❌ Kurang Tepat</div>
+                            <div style="margin-bottom:6px;"><strong>✅ Jawaban Tepat:</strong> ${escapeHtml(q.answer)}</div>
+                            <div style="color:#5f2120; white-space:pre-line;"><strong>💡 Pembahasan Lengkap:</strong>\n${escapeHtml(q.explanation || '')}</div>
+                        </div>`;
                 }
                 container.querySelector('#btn-next-q').style.display = 'block';
             };

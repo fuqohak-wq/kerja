@@ -52,7 +52,10 @@ Requirements for the 5 questions inside "quizzes":
 1. Test: main idea, specific detail, logical inference, vocabulary-in-context, and author's tone/purpose.
 2. Make all 4 options (A, B, C, D) plausible and subtly grounded in the article so the reader must actually read carefully (avoid silly distractors).
 3. "answer" must exactly match one option string.
-4. "explanation" must be clear Bahasa Indonesia explaining the textual clue.
+4. "explanation" MUST be rich, detailed Bahasa Indonesia formatted with "\\n" covering 3 clear parts:
+   - • Bukti teks: sebutkan paragraf & kutipan frasa singkat beserta terjemahan Indonesianya.
+   - • Kenapa benar: jelaskan hubungan bukti teks dengan jawaban benar.
+   - • Kenapa salah: jelaskan mengapa opsi pengecoh terdekat tidak sesuai isi bacaan (sebutkan kata/frasa opsinya, JANGAN sebut huruf "Opsi A/B/C/D" karena urutan opsi diacak).
 5. Balance the correct answer evenly across A, B, C, and D.
 
 Respond strictly in JSON format matching this schema:
@@ -73,7 +76,7 @@ Respond strictly in JSON format matching this schema:
       "question": "Reading comprehension question in English?",
       "options": ["Option A", "Option B", "Option C", "Option D"],
       "answer": "Exact matching text of the correct option",
-      "explanation": "Penjelasan singkat dalam Bahasa Indonesia"
+      "explanation": "• Bukti teks: ...\\n• Kenapa benar: ...\\n• Kenapa salah: ..."
     }
   ]
 }`;
@@ -166,31 +169,31 @@ Respond strictly in JSON format matching this schema:
                     question: "What is the main focus of the article?",
                     options: ["Ongoing research into whether Mars could support future human life", "A recent astronaut mission already living permanently on Mars", "Building faster rockets to leave the solar system", "Comparing Earth's oceans with modern deserts"],
                     answer: "Ongoing research into whether Mars could support future human life",
-                    explanation: "Paragraf 1 menegaskan fokus riset untuk mengetahui apakah manusia bisa tinggal di Mars di masa depan."
+                    explanation: "• Bukti teks (Paragraf 1): \"whether human life could ever exist there in the future\" (apakah kehidupan manusia bisa ada di sana di masa depan).\n• Kenapa benar: Keseluruhan artikel membahas persiapan dan penelitian jangka panjang mengenai kemungkinan hunian manusia di Mars.\n• Kenapa salah: Tidak ada astronaut yang sudah tinggal permanen di Mars, dan artikel tidak membahas roket meninggalkan tata surya atau membandingkan gurun dengan samudra."
                 },
                 {
                     question: "What are robotic rovers currently doing on Mars?",
                     options: ["Collecting soil samples and taking high-resolution photos", "Constructing permanent shelters for future astronauts", "Pumping liquid drinking water to the surface", "Planting experimental crops in the dry soil"],
                     answer: "Collecting soil samples and taking high-resolution photos",
-                    explanation: "Paragraf 2 menyebutkan bahwa rover mengumpulkan sampel tanah dan foto beresolusi tinggi."
+                    explanation: "• Bukti teks (Paragraf 2): \"collecting soil samples and capturing high-resolution photographs of its dry landscape\" (mengumpulkan sampel tanah dan mengambil foto beresolusi tinggi).\n• Kenapa benar: Pernyataan ini sama persis dengan aktivitas rover saat ini.\n• Kenapa salah: Desain hunian masih diuji di Bumi (bukan dibangun oleh rover), dan rover tidak memompa air atau menanam tanaman."
                 },
                 {
                     question: "Why are rover findings important for engineers on Earth?",
                     options: ["They help test shelters and solar equipment before humans go", "They prove Mars is warmer than previously assumed", "They replace the need for decades of careful planning", "They allow tourists to visit Mars without special gear"],
                     answer: "They help test shelters and solar equipment before humans go",
-                    explanation: "Paragraf 2 menjelaskan temuan rover dipakai untuk menguji desain hunian dan panel surya."
+                    explanation: "• Bukti teks (Paragraf 2): \"allow engineers on Earth to test shelter designs and solar equipment before astronauts arrive\" (memungkinkan insinyur di Bumi menguji desain hunian dan peralatan surya sebelum astronaut tiba).\n• Kenapa benar: Inilah fungsi utama data yang dikirim rover.\n• Kenapa salah: Suhu Mars tetap membeku (freezing), dan perencanaan tetap membutuhkan puluhan tahun (decades)."
                 },
                 {
                     question: "In paragraph 3, the word 'hospitable' is closest in meaning to:",
                     options: ["Suitable for living", "Completely frozen", "Extremely distant", "Scientifically mysterious"],
                     answer: "Suitable for living",
-                    explanation: "'Hospitable' berarti ramah/layak untuk dihuni makhluk hidup."
+                    explanation: "• Bukti teks (Paragraf 3): \"Earth remains far more hospitable for human survival\" (Bumi tetap jauh lebih layak huni bagi kelangsungan hidup manusia).\n• Kenapa benar: Dalam konteks tempat tinggal, \"hospitable\" berarti ramah/layak untuk dihuni (suitable for living).\n• Kenapa salah: \"Completely frozen\" justru lawan konteks kenyamanan hunian; \"distant\" berarti jauh; \"mysterious\" berarti misterius."
                 },
                 {
                     question: "What can be inferred from the final sentence?",
                     options: ["Researchers do not expect Mars to be easier to live on than Earth", "Tiny organisms currently dominate the Martian surface", "Mars will soon replace Earth as humanity's primary home", "Engineers have stopped studying ancient Martian water"],
                     answer: "Researchers do not expect Mars to be easier to live on than Earth",
-                    explanation: "Kalimat terakhir menegaskan Earth 'remains far more hospitable', sehingga Mars jauh lebih sulit dihuni."
+                    explanation: "• Bukti teks (Paragraf 3): \"most researchers agree that Earth remains far more hospitable for human survival.\"\n• Kenapa benar: Dari kalimat tersebut bisa disimpulkan bahwa tinggal di Mars jauh lebih sulit dibanding Bumi.\n• Kenapa salah: Organisme hanya diduga pernah ada miliaran tahun lalu (bukan sekarang), dan Mars tidak akan segera menggantikan Bumi."
                 }
             ]
         },
@@ -205,31 +208,31 @@ Respond strictly in JSON format matching this schema:
                     question: "What is the central idea of the passage?",
                     options: ["AI offers practical benefits but must be guided responsibly and ethically", "AI will completely replace doctors and teachers within a year", "Automated systems never make mistakes when trained once", "Privacy laws prevent modern society from using any AI tools"],
                     answer: "AI offers practical benefits but must be guided responsibly and ethically",
-                    explanation: "Ketiga paragraf menyoroti manfaat AI sekaligus pentingnya tanggung jawab, privasi, dan etika."
+                    explanation: "• Bukti teks: Paragraf 1–2 membahas manfaat praktis AI, lalu paragraf 2–3 menegaskan perlunya penilaian manusia, privasi, dan standar etika.\n• Kenapa benar: Ide pokok merangkum dua sisi utama artikel (manfaat + tanggung jawab).\n• Kenapa salah: Artikel tidak menyebut AI menggantikan dokter/guru sepenuhnya atau bebas kesalahan."
                 },
                 {
                     question: "According to paragraph 2, how does AI support healthcare?",
                     options: ["By helping doctors diagnose diseases earlier", "By performing complex surgeries without supervision", "By reducing the need for clean medical datasets", "By replacing hospital scheduling staff entirely"],
                     answer: "By helping doctors diagnose diseases earlier",
-                    explanation: "Paragraf 2 menyebutkan algoritma cerdas membantu dokter mendiagnosis penyakit lebih dini."
+                    explanation: "• Bukti teks (Paragraf 2): \"assist doctors in diagnosing diseases earlier\" (membantu dokter mendiagnosis penyakit lebih dini).\n• Kenapa benar: Sesuai langsung dengan isi teks.\n• Kenapa salah: Teks justru menekankan AI membantu (assist), bukan mengoperasi sendiri atau menghilangkan kebutuhan data bersih."
                 },
                 {
                     question: "What limitation of AI is implied in paragraph 2?",
                     options: ["It depends on human judgment and accurate data to avoid errors", "It cannot operate interactively for language practice", "It only works for repetitive scheduling tasks", "It automatically guarantees error-free medical decisions"],
                     answer: "It depends on human judgment and accurate data to avoid errors",
-                    explanation: "Disebutkan bahwa AI tetap bergantung pada penilaian manusia dan data yang bersih."
+                    explanation: "• Bukti teks (Paragraf 2): \"these tools still rely on accurate human judgment and clean datasets to avoid costly mistakes.\"\n• Kenapa benar: Ketergantungan pada manusia dan data bersih adalah keterbatasan yang tersirat jelas.\n• Kenapa salah: AI justru disebut bisa membantu latihan bahasa secara interaktif, dan tidak menjamin bebas kesalahan."
                 },
                 {
                     question: "The word 'repetitive' in paragraph 1 most nearly means:",
                     options: ["Done over and over again", "Extremely dangerous", "Difficult to measure", "Completely creative"],
                     answer: "Done over and over again",
-                    explanation: "'Repetitive' berarti berulang-ulang dan rutin."
+                    explanation: "• Bukti teks (Paragraf 1): \"handle many repetitive daily tasks\" (menangani banyak tugas harian yang berulang).\n• Kenapa benar: Awalan \"re-\" (kembali/ulang) + \"petitive\" berarti dilakukan berulang-ulang (done over and over again).\n• Kenapa salah: Tidak berkaitan dengan bahaya (dangerous), sulit diukur, atau kreativitas."
                 },
                 {
                     question: "What does the author recommend in paragraph 3?",
                     options: ["Balancing innovation with privacy protection and ethical standards", "Slowing down all technological progress immediately", "Sharing personal datasets openly to train better algorithms", "Using AI only in universities and hospitals"],
                     answer: "Balancing innovation with privacy protection and ethical standards",
-                    explanation: "Paragraf 3 menyarankan adopsi seimbang agar inovasi berjalan berdampingan dengan standar etika."
+                    explanation: "• Bukti teks (Paragraf 3): \"Balanced adoption allows society to enjoy faster innovation while keeping ethical standards intact.\"\n• Kenapa benar: Penulis merekomendasikan keseimbangan antara kemajuan teknologi, privasi, dan etika.\n• Kenapa salah: Penulis tidak menyuruh menghentikan kemajuan atau membagikan data pribadi secara terbuka."
                 }
             ]
         }

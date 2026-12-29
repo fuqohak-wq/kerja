@@ -115,7 +115,10 @@ ${JSON.stringify(recentExcluded)}${extraRejectLine}
    - Mix fill-in-the-blank (context sentence), definition matching (English definition -> target word), meaning matching (word -> Bahasa Indonesia meaning), reverse meaning (Bahasa Indonesia meaning -> target word), and subtle academic nuance/error-check questions.
    - **ALL 4 OPTIONS (A, B, C, D) MUST BE DRAWN EXCLUSIVELY FROM TODAY'S 5 TARGET WORDS** (or exclusively from their 5 Bahasa Indonesia meanings / short English definitions)!
    - NEVER invent unrelated random words outside today's 5 target words.
-   - Keep quiz "explanation" in clear Bahasa Indonesia explaining why the correct word fits AND why the closest distractor does NOT fit.
+   - Write quiz "explanation" in RICH, DETAILED Bahasa Indonesia formatted with "\\n":
+     - Arti konteks: terjemahan singkat kalimat/pertanyaan.
+     - • Kenapa benar: jelaskan makna & penggunaan kata yang tepat.
+     - • Kenapa salah: jelaskan singkat perbedaan kata pengecoh terdekat agar tidak tertukar.
 7. "answer" must exactly match one string inside "options".
 8. Randomize and balance the correct answer evenly across positions A, B, C, and D.`;
 }
@@ -158,13 +161,17 @@ RULES:
 1. Spread questions evenly across as many of the studied words above as possible (do not test only 2-3 words).
 2. Mix fill-in-the-blank context sentences (realistic academic/campus life), English definition -> word, word -> Bahasa Indonesia meaning, and Bahasa Indonesia meaning -> word.
 3. ALL 4 OPTIONS (A, B, C, D) MUST come EXCLUSIVELY from the studied vocabulary list above (or their Bahasa Indonesia meanings). Every distractor must be another studied word so the learner genuinely refreshes their memory!
-4. Keep "explanation" in clear Bahasa Indonesia explaining the nuance and contrasting with close distractors.
+4. Write "explanation" in RICH, DETAILED Bahasa Indonesia formatted with "\\n":
+   - • Kenapa benar: arti tepat kata kunci & kecocokannya dengan konteks kalimat.
+   - • Kenapa salah: perbedaan makna dengan kata pengecoh terdekat.
 5. "answer" must exactly match one string inside "options".
 6. Balance answer positions evenly across A, B, C, and D.`,
         model: 'gemini-helium',
         expectJson: true,
         jsonSchema: WEEKLY_REVIEW_SCHEMA,
-        timeoutMs: 18000
+        thinkingLevel: 'minimal',
+        timeoutMs: 26000,
+        totalTimeoutMs: 30000
       });
       const parsed = extractJsonFromText(raw);
       if (Array.isArray(parsed?.quizzes) && parsed.quizzes.length >= Math.min(5, targetCount)) {
@@ -259,7 +266,9 @@ export default async function handler(req, res) {
         model: 'gemini-helium',
         expectJson: true,
         jsonSchema: VOCAB_BATCH_SCHEMA,
-        timeoutMs: 18000
+        thinkingLevel: 'minimal',
+        timeoutMs: 26000,
+        totalTimeoutMs: 30000
       });
 
       const parsed = extractJsonFromText(raw);

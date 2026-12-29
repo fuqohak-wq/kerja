@@ -1,10 +1,10 @@
 import { renderHome } from './pages/home.js';
-import { renderReading } from './pages/reading.js';
+import { renderReading } from './pages/reading.js?v=20261228fix';
 import { renderWriting } from './pages/writing.js';
 import { renderListening } from './pages/listening.js';
 import { renderSpeaking } from './pages/speaking.js?v=20261223resilient';
-import { renderVocab } from './pages/vocab.js?v=20261224vocab';
-import { renderGrammar } from './pages/grammar.js?v=20261226grammar';
+import { renderVocab } from './pages/vocab.js?v=20261228fix';
+import { renderGrammar } from './pages/grammar.js?v=20261228fix';
 import { renderProgress } from './pages/progress.js';
 import { renderSettings } from './pages/settings.js';
 import {

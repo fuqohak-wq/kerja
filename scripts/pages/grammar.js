@@ -345,19 +345,34 @@ function renderQuizSystem(quizzes, scoreKey, levelMeta, container) {
         const btns = container.querySelectorAll('.opt-btn');
         btns.forEach((btn) => {
             btn.onclick = (e) => {
-                btns.forEach((b) => { b.disabled = true; });
+                btns.forEach((b, idx) => {
+                    b.disabled = true;
+                    if (options[idx] === q.answer) {
+                        b.style.background = '#e6f4ea';
+                        b.style.borderColor = '#34a853';
+                        b.style.color = '#137333';
+                    }
+                });
                 const pickedIdx = Number(e.currentTarget.getAttribute('data-idx'));
                 const val = options[pickedIdx];
 
                 if (val === q.answer) {
                     correctCount++;
-                    e.currentTarget.style.background = '#e6f4ea';
-                    e.currentTarget.style.borderColor = '#34a853';
-                    container.querySelector('#expl-box').innerHTML = `<div style="color:#137333; font-size:0.9rem; background:#e6f4ea; padding:10px; border-radius:6px;">🎉 <strong>Tepat Sekali!</strong> ${escapeHtml(q.explanation || '')}</div>`;
+                    container.querySelector('#expl-box').innerHTML = `
+                        <div style="color:#137333; font-size:0.92rem; line-height:1.65; background:#e6f4ea; border-left:4px solid #34a853; padding:12px 14px; border-radius:8px; overflow-wrap:anywhere;">
+                            <div style="font-weight:700; margin-bottom:6px;">🎉 Tepat Sekali!</div>
+                            <div style="color:#1e4620; white-space:pre-line;"><strong>💡 Pembahasan Lengkap:</strong>\n${escapeHtml(q.explanation || '')}</div>
+                        </div>`;
                 } else {
                     e.currentTarget.style.background = '#fce8e6';
                     e.currentTarget.style.borderColor = '#ea4335';
-                    container.querySelector('#expl-box').innerHTML = `<div style="color:#c5221f; font-size:0.9rem; background:#fce8e6; padding:10px; border-radius:6px;">❌ <strong>Kurang Tepat.</strong> Jawaban benar: <strong>${escapeHtml(q.answer)}</strong>.<br>${escapeHtml(q.explanation || '')}</div>`;
+                    e.currentTarget.style.color = '#c5221f';
+                    container.querySelector('#expl-box').innerHTML = `
+                        <div style="color:#c5221f; font-size:0.92rem; line-height:1.65; background:#fce8e6; border-left:4px solid #ea4335; padding:12px 14px; border-radius:8px; overflow-wrap:anywhere;">
+                            <div style="font-weight:700; margin-bottom:4px;">❌ Kurang Tepat</div>
+                            <div style="margin-bottom:6px;"><strong>✅ Kunci Jawaban:</strong> ${escapeHtml(q.answer)}</div>
+                            <div style="color:#5f2120; white-space:pre-line;"><strong>💡 Pembahasan Lengkap:</strong>\n${escapeHtml(q.explanation || '')}</div>
+                        </div>`;
                 }
                 container.querySelector('#btn-next-q').style.display = 'block';
             };
