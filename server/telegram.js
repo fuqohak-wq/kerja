@@ -3,7 +3,7 @@ import fs from 'fs';
 import { getDailyMotivation } from './handlers/motivation.js';
 import { submitScoreToGoogleSheet } from './handlers/submit-score.js';
 import vocabHandler from './handlers/vocab.js';
-import readingHandler from './handlers/reading.js';
+import readingHandler, { READING_LEVEL_META, normalizeReadingLevel } from './handlers/reading.js';
 import grammarHandler, { GRAMMAR_LEVEL_META, normalizeGrammarLevel } from './handlers/grammar.js';
 import listeningHandler from './handlers/listening.js';
 import writingHandler from './handlers/writing.js';
@@ -1508,7 +1508,29 @@ export const READING_THEMES = [
   { id: 'sains', label: '🚀 Sains & Teknologi' }
 ];
 
-export function readingThemeKeyboard(currentThemeTitle = '') {
+export function readingLevelKeyboard(currentLevel = '', currentThemeTitle = '') {
+  const rows = [];
+  if (currentThemeTitle) {
+    const meta = READING_LEVEL_META[normalizeReadingLevel(currentLevel)] || READING_LEVEL_META.sedang;
+    rows.push([
+      {
+        text: `▶️ Lanjut (${meta.icon} ${meta.shortLabel}): ${currentThemeTitle}`.slice(0, 62),
+        callback_data: 'rd:current'
+      }
+    ]);
+  }
+  rows.push([
+    { text: '🌱 Mudah (A1–A2)', callback_data: 'rl:mudah' },
+    { text: '📘 Sedang (B1–B2)', callback_data: 'rl:sedang' }
+  ]);
+  rows.push([
+    { text: '🔥 Sulit (C1)', callback_data: 'rl:sulit' }
+  ]);
+  return { inline_keyboard: rows };
+}
+
+export function readingThemeKeyboard(currentThemeTitle = '', level = 'sedang') {
+  const lv = normalizeReadingLevel(level);
   const rows = [];
   if (currentThemeTitle) {
     rows.push([
@@ -1520,13 +1542,16 @@ export function readingThemeKeyboard(currentThemeTitle = '') {
   }
   for (let i = 0; i < READING_THEMES.length; i += 2) {
     const row = [
-      { text: READING_THEMES[i].label, callback_data: `rd:${READING_THEMES[i].id}` }
+      { text: READING_THEMES[i].label, callback_data: `rd:${lv}:${READING_THEMES[i].id}` }
     ];
     if (READING_THEMES[i + 1]) {
-      row.push({ text: READING_THEMES[i + 1].label, callback_data: `rd:${READING_THEMES[i + 1].id}` });
+      row.push({ text: READING_THEMES[i + 1].label, callback_data: `rd:${lv}:${READING_THEMES[i + 1].id}` });
     }
     rows.push(row);
   }
+  rows.push([
+    { text: '⬅️ Ganti Level Reading', callback_data: 'cmd:reading' }
+  ]);
   return { inline_keyboard: rows };
 }
 
@@ -1766,32 +1791,52 @@ async function generateVocabPack(chatId = '') {
   return { words, quizzes };
 }
 
-async function generateReadingPack(chatId = '', themeId = '') {
+async function generateReadingPack(chatId = '', themeId = '', requestedLevel = '') {
   const todayKey = getJakartaDateKey();
   const chosenTheme = themeId && themeId !== 'current'
     ? READING_THEMES.find((t) => t.id === themeId)
     : null;
+  const level = requestedLevel && requestedLevel !== 'current'
+    ? normalizeReadingLevel(requestedLevel)
+    : '';
+  const meta = READING_LEVEL_META[level || 'sedang'] || READING_LEVEL_META.sedang;
 
   let webData = null;
-  if (chosenTheme) {
-    const existing = getCachedDailyLesson('reading', todayKey);
-    const sameTheme = existing && hasEnoughQuizzes('reading', existing) &&
-      String(existing.theme || '').trim().toLowerCase() === chosenTheme.label.trim().toLowerCase();
-    if (sameTheme) {
+  if (chosenTheme || level) {
+    const targetLevel = level || 'sedang';
+    const existing = getCachedDailyLesson('reading', todayKey, targetLevel)
+      || (!level ? getCachedDailyLesson('reading', todayKey, 'default') : null);
+    const sameLevel = existing && existing.level && normalizeReadingLevel(existing.level) === targetLevel;
+    const sameTheme = !chosenTheme || (existing && String(existing.theme || '').trim().toLowerCase() === chosenTheme.label.trim().toLowerCase());
+    if (existing && hasEnoughQuizzes('reading', existing) && sameLevel && sameTheme) {
       webData = existing;
     } else {
       const fresh = await invokeWebLessonHandler('reading', todayKey, {
-        theme: chosenTheme.label,
+        level: targetLevel,
+        theme: chosenTheme ? chosenTheme.label : (existing?.theme || ''),
         forceRefresh: true
       });
-      webData = { ...fresh, theme: fresh.theme || chosenTheme.label, date: todayKey };
-      setCachedDailyLesson('reading', webData, todayKey);
-      await syncDailyLessonBundleToCloud(chatId || getDefaultChatId(), todayKey);
+      webData = {
+        ...fresh,
+        level: fresh.level || targetLevel,
+        levelLabel: fresh.levelLabel || meta.label,
+        theme: fresh.theme || chosenTheme?.label || 'Daily Reading',
+        date: todayKey
+      };
     }
+    const resolvedLv = normalizeReadingLevel(webData.level || targetLevel);
+    setCachedDailyLesson('reading', webData, todayKey, resolvedLv);
+    setCachedDailyLesson('reading', webData, todayKey, 'default');
+    await syncDailyLessonBundleToCloud(chatId || getDefaultChatId(), todayKey);
   } else {
     webData = await getSharedWebLesson('reading', todayKey, chatId);
+    if (webData?.level) {
+      setCachedDailyLesson('reading', webData, todayKey, normalizeReadingLevel(webData.level));
+    }
   }
 
+  const resolvedLevel = webData?.level ? normalizeReadingLevel(webData.level) : 'sedang';
+  const resolvedMeta = READING_LEVEL_META[resolvedLevel] || READING_LEVEL_META.sedang;
   const title = String(webData.theme || webData.title || chosenTheme?.label || 'Daily Reading');
   const passageParts = [webData.paragraph1, webData.paragraph2, webData.paragraph3]
     .filter(Boolean)
@@ -1814,7 +1859,15 @@ async function generateReadingPack(chatId = '', themeId = '') {
     .map((q) => convertWebQuizItemToTelegram(q))
     .filter((q) => q && q.question && q.options.length >= 2)
     .slice(0, 5);
-  return { title, passage, vocabularyMap, quizzes };
+  return {
+    level: resolvedLevel,
+    levelLabel: String(webData.levelLabel || resolvedMeta.label),
+    levelIcon: resolvedMeta.icon,
+    title,
+    passage,
+    vocabularyMap,
+    quizzes
+  };
 }
 
 async function generateGrammarPack(chatId = '', requestedLevel = '') {
@@ -1923,12 +1976,14 @@ async function sendQuizQuestion(chatId, skill) {
   session.tsMin = tsMin;
 
   const opts = (q.options || []).slice(0, 4);
-  const rows = opts.map((opt, idx) => [
-    {
-      text: `${String.fromCharCode(65 + idx)}. ${opt}`.slice(0, 62),
-      callback_data: buildStatelessQuizCallback(skill, session.index, idx, session.correct, tsMin)
-    }
-  ]);
+  const optionsText = opts
+    .map((opt, idx) => `${String.fromCharCode(65 + idx)}. ${String(opt || '').trim()}`)
+    .join('\n');
+  const answerRow = opts.map((_, idx) => ({
+    text: String.fromCharCode(65 + idx),
+    callback_data: buildStatelessQuizCallback(skill, session.index, idx, session.correct, tsMin)
+  }));
+  const rows = [answerRow];
   if (skill === 'listening' && q.transcript) {
     rows.push([
       { text: '📝 Lihat Teks Transkrip Audio', callback_data: `lt:${session.index}` }
@@ -1948,7 +2003,7 @@ async function sendQuizQuestion(chatId, skill) {
   // For Listening: send real spoken English audio (playable even with screen off!) and keep transcript hidden until answered
   if (skill === 'listening' && q.transcript) {
     const voice = session.index % 2 === 0 ? 'Kore' : 'Charon';
-    const audioCaption = `🎧 Soal ${session.index + 1}/${session.quizzes.length}${scoreHint}\nDengarkan audio di atas, lalu pilih jawaban:\n\n❓ ${q.question}`.slice(0, 1000);
+    const audioCaption = `🎧 Soal ${session.index + 1}/${session.quizzes.length}${scoreHint}\nDengarkan audio di atas, lalu ketuk A/B/C/D:\n\n❓ ${q.question}\n\n${optionsText}`.slice(0, 1000);
     try {
       const { buffer } = await synthesizeSpeechWithGemini({
         text: q.transcript,
@@ -1968,7 +2023,7 @@ async function sendQuizQuestion(chatId, skill) {
       console.warn('[Telegram Listening TTS fallback to text]:', err?.message || err);
       await sendMessage(
         chatId,
-        `⚠️ Audio sementara belum tersedia, berikut teks dialognya:\n"${q.transcript}"\n\n❓ Soal ${session.index + 1}/${session.quizzes.length}${scoreHint}:\n${q.question}`,
+        `⚠️ Audio sementara belum tersedia, berikut teks dialognya:\n"${q.transcript}"\n\n❓ Soal ${session.index + 1}/${session.quizzes.length}${scoreHint}:\n${q.question}\n\n${optionsText}\n\nPilih jawaban:`,
         keyboard
       );
       return;
@@ -1978,7 +2033,7 @@ async function sendQuizQuestion(chatId, skill) {
   const dialoguePrefix = q.transcript ? `🎧 Dialogue:\n"${q.transcript}"\n\n` : '';
   await sendMessage(
     chatId,
-    `${dialoguePrefix}❓ Soal ${session.index + 1}/${session.quizzes.length}${scoreHint}:\n${q.question}`,
+    `${dialoguePrefix}❓ Soal ${session.index + 1}/${session.quizzes.length}${scoreHint}:\n${q.question}\n\n${optionsText}\n\nPilih jawaban:`,
     keyboard
   );
 }
@@ -2428,20 +2483,40 @@ export async function dispatchTelegramAction(chatId, linkCode, action, payload =
 
   if (action === 'reading') {
     const requestedThemeId = String(payload.themeId || '').trim();
-    if (!requestedThemeId) {
-      const existing = getCachedDailyLesson('reading', todayDateKey);
+    const requestedLevel = String(payload.level || '').trim();
+
+    if (!requestedThemeId && !requestedLevel) {
+      const existing = getCachedDailyLesson('reading', todayDateKey, 'default');
+      const currentThemeTitle = existing && hasEnoughQuizzes('reading', existing)
+        ? String(existing.theme || '')
+        : '';
+      const currentLevel = existing && existing.level
+        ? normalizeReadingLevel(existing.level)
+        : '';
+      await sendMessage(
+        targetChatId,
+        '📖 Pilih Tingkat Kesulitan Reading:\n\n• 🌱 Mudah (A1–A2): Bacaan pendek & kosakata harian.\n• 📘 Sedang (B1–B2): Artikel berita & kampus alami.\n• 🔥 Sulit (C1): Bacaan analitis & akademik.\n\nAtau ketik langsung: /reading mudah, /reading sedang, atau /reading sulit.',
+        readingLevelKeyboard(currentLevel, currentThemeTitle)
+      );
+      return { sent: true };
+    }
+
+    if (requestedLevel && !requestedThemeId) {
+      const level = normalizeReadingLevel(requestedLevel);
+      const meta = READING_LEVEL_META[level] || READING_LEVEL_META.sedang;
+      const existing = getCachedDailyLesson('reading', todayDateKey, level);
       const currentThemeTitle = existing && hasEnoughQuizzes('reading', existing)
         ? String(existing.theme || '')
         : '';
       await sendMessage(
         targetChatId,
-        '📖 Pilih Topik Reading (Sama Persis dengan Web App):\n\nPilih tema artikel yang ingin Anda baca hari ini. Artikel & 5 soal pemahaman akan dibuat dalam Bahasa Inggris sesuai topik pilihan Anda!',
-        readingThemeKeyboard(currentThemeTitle)
+        `📖 Level ${meta.icon} ${meta.label} dipilih!\nSekarang pilih topik artikel yang ingin Anda baca:`,
+        readingThemeKeyboard(currentThemeTitle, level)
       );
       return { sent: true };
     }
 
-    const pack = await generateReadingPack(targetChatId, requestedThemeId);
+    const pack = await generateReadingPack(targetChatId, requestedThemeId, requestedLevel);
     const vocabLines = pack.vocabularyMap
       ? Object.entries(pack.vocabularyMap)
           .slice(0, 6)
@@ -2451,7 +2526,7 @@ export async function dispatchTelegramAction(chatId, linkCode, action, payload =
     const vocabBlock = vocabLines ? `\n\n📌 Kosakata Kunci:\n${vocabLines}` : '';
     await sendMessage(
       targetChatId,
-      `📖 Reading: ${pack.title}\n\n${pack.passage}${vocabBlock}\n\nJawab ${pack.quizzes.length} pertanyaan pemahaman berikut! (Ketik /reading kapan saja untuk ganti topik)`
+      `📖 Reading ${pack.levelIcon} ${pack.levelLabel}: ${pack.title}\n\n${pack.passage}${vocabBlock}\n\nJawab ${pack.quizzes.length} pertanyaan pemahaman berikut! Pilihan jawaban tampil utuh di bawah soal — cukup ketuk tombol A/B/C/D. (Ketik /reading kapan saja untuk ganti level/topik)`
     );
     if (pack.quizzes.length > 0) {
       const startedAt = Date.now();
@@ -2931,16 +3006,17 @@ async function sendWeeklyVocabQuestion(chatId) {
   const q = session.quizzes[session.index];
   if (!q) return;
   const opts = (q.options || []).slice(0, 4);
-  const rows = opts.map((opt, idx) => [
-    {
-      text: `${String.fromCharCode(65 + idx)}. ${opt}`.slice(0, 62),
-      callback_data: `wr:${session.index}:${idx}:${session.correct}`
-    }
-  ]);
+  const optionsText = opts
+    .map((opt, idx) => `${String.fromCharCode(65 + idx)}. ${String(opt || '').trim()}`)
+    .join('\n');
+  const answerRow = opts.map((_, idx) => ({
+    text: String.fromCharCode(65 + idx),
+    callback_data: `wr:${session.index}:${idx}:${session.correct}`
+  }));
   await sendMessage(
     chatId,
-    `🗓️ Evaluasi Mingguan • Soal ${session.index + 1}/${session.quizzes.length}\n\n${q.question}`,
-    { inline_keyboard: rows }
+    `🗓️ Evaluasi Mingguan • Soal ${session.index + 1}/${session.quizzes.length}\n\n${q.question}\n\n${optionsText}\n\nPilih jawaban:`,
+    { inline_keyboard: [answerRow] }
   );
 }
 
@@ -3152,9 +3228,26 @@ export async function processTelegramWebhookUpdate(update) {
       return;
     }
 
+    if (data.startsWith('rl:')) {
+      const level = data.slice(3).trim();
+      await dispatchTelegramAction(chatId, linkedCode, 'reading', { level });
+      return;
+    }
+
     if (data.startsWith('rd:')) {
-      const themeId = data.slice(3).trim();
-      await dispatchTelegramAction(chatId, linkedCode, 'reading', { themeId });
+      const raw = data.slice(3).trim();
+      if (raw === 'current') {
+        await dispatchTelegramAction(chatId, linkedCode, 'reading', { themeId: 'current' });
+        return;
+      }
+      const colonIdx = raw.indexOf(':');
+      if (colonIdx !== -1) {
+        const level = raw.slice(0, colonIdx).trim();
+        const themeId = raw.slice(colonIdx + 1).trim();
+        await dispatchTelegramAction(chatId, linkedCode, 'reading', { level, themeId });
+      } else {
+        await dispatchTelegramAction(chatId, linkedCode, 'reading', { themeId: raw });
+      }
       return;
     }
 
@@ -3332,6 +3425,13 @@ export async function processTelegramWebhookUpdate(update) {
       const arg = textParts[1].toLowerCase();
       if (/(dasar|beginner|basic|pemula|a1|a2|menengah|intermediate|b1|b2|lanjut|advanced|mahir|c1|c2)/.test(arg)) {
         await dispatchTelegramAction(chatId, linkedCode, 'grammar', { level: normalizeGrammarLevel(arg) });
+        return;
+      }
+    }
+    if (cmdMap[firstWord] === 'reading' && textParts[1]) {
+      const arg = textParts[1].toLowerCase();
+      if (/(mudah|easy|dasar|beginner|pemula|a1|a2|sedang|medium|b1|b2|sulit|hard|lanjut|advanced|c1|c2)/.test(arg)) {
+        await dispatchTelegramAction(chatId, linkedCode, 'reading', { level: normalizeReadingLevel(arg) });
         return;
       }
     }

@@ -1,5 +1,12 @@
 import { getTodayKey, loadDailyLesson, saveDailyLesson, balanceQuizOptions } from '../services/progressStore.js';
 
+const READING_LEVEL_STORAGE_KEY = 'inggrisku_reading_level';
+const READING_LEVELS = [
+    { id: 'mudah', icon: '🌱', label: 'Mudah', cefr: 'A1–A2', full: 'Mudah (A1–A2)', desc: 'Artikel pendek & kosakata harian' },
+    { id: 'sedang', icon: '📘', label: 'Sedang', cefr: 'B1–B2', full: 'Sedang (B1–B2)', desc: 'Bacaan berita & kampus alami' },
+    { id: 'sulit', icon: '🔥', label: 'Sulit', cefr: 'C1', full: 'Sulit (C1)', desc: 'Artikel analitis & akademik' }
+];
+
 function escapeHtml(value) {
     return String(value ?? '')
         .replace(/&/g, '&amp;')
@@ -7,6 +14,24 @@ function escapeHtml(value) {
         .replace(/>/g, '&gt;')
         .replace(/"/g, '&quot;')
         .replace(/'/g, '&#39;');
+}
+
+function getLevelMeta(levelId) {
+    return READING_LEVELS.find((l) => l.id === levelId) || READING_LEVELS[1];
+}
+
+function getSavedReadingLevel() {
+    try {
+        const val = localStorage.getItem(READING_LEVEL_STORAGE_KEY);
+        if (val && READING_LEVELS.some((l) => l.id === val)) return val;
+    } catch {}
+    return 'sedang';
+}
+
+function saveReadingLevel(levelId) {
+    try {
+        localStorage.setItem(READING_LEVEL_STORAGE_KEY, levelId);
+    } catch {}
 }
 
 export function renderReading(container) {
@@ -31,21 +56,36 @@ export function renderReading(container) {
     let currentIndex = 0;
     let score = 0;
     let currentTheme = '';
+    let selectedLevel = getSavedReadingLevel();
     let sessionData = null;
 
     container.innerHTML = `
         <div class="welcome-section">
             <h2>📖 AI Reading &amp; Vocabulary Academy</h2>
-            <p>Pilih tema artikel. Ketuk kata manapun di dalam teks untuk melihat artinya dalam Bahasa Indonesia!</p>
+            <p>Pilih tingkat kesulitan dulu (Mudah / Sedang / Sulit), lalu pilih tema. Ketuk kata di teks untuk melihat artinya!</p>
         </div>
         <div class="reading-container" style="max-width:800px; margin:0 auto;">
-            <div id="theme-selector" class="reading-theme-grid">
-                ${themes.map((t) => `<button type="button" class="option-btn theme-btn" data-theme="${escapeHtml(t.label)}">${escapeHtml(t.label)}</button>`).join('')}
+            <div id="reading-picker">
+                <div class="reading-section-label">1. Pilih Tingkat Kesulitan:</div>
+                <div id="reading-level-selector" class="reading-level-grid">
+                    ${READING_LEVELS.map((lv) => `
+                        <button type="button" class="reading-level-btn ${lv.id === selectedLevel ? 'active' : ''}" data-level="${lv.id}">
+                            <span class="rlv-title">${lv.icon} ${escapeHtml(lv.label)}</span>
+                            <span class="rlv-cefr">${escapeHtml(lv.cefr)}</span>
+                            <span class="rlv-desc">${escapeHtml(lv.desc)}</span>
+                        </button>
+                    `).join('')}
+                </div>
+
+                <div class="reading-section-label">2. Pilih Topik Artikel:</div>
+                <div id="theme-selector" class="reading-theme-grid">
+                    ${themes.map((t) => `<button type="button" class="option-btn theme-btn" data-theme="${escapeHtml(t.label)}">${escapeHtml(t.label)}</button>`).join('')}
+                </div>
             </div>
 
             <div id="reading-topbar" class="reading-topbar" style="display:none;">
                 <div id="quiz-progress" class="reading-status-badge"></div>
-                <button id="btn-change-topic" type="button" class="reading-switch-btn">⬅️ Ganti Topik</button>
+                <button id="btn-change-topic" type="button" class="reading-switch-btn">⬅️ Ganti Level / Topik</button>
             </div>
 
             <div id="reading-loading" style="display:none; text-align:center; margin:30px 0; color:var(--primary-color);">
@@ -66,7 +106,8 @@ export function renderReading(container) {
         </div>
     `;
 
-    const themeSelector = container.querySelector('#theme-selector');
+    const readingPicker = container.querySelector('#reading-picker');
+    const levelButtons = container.querySelectorAll('.reading-level-btn');
     const themeButtons = container.querySelectorAll('.theme-btn');
     const readingTopbar = container.querySelector('#reading-topbar');
     const readingZone = container.querySelector('#reading-zone');
@@ -80,6 +121,22 @@ export function renderReading(container) {
     const dictPopup = container.querySelector('#dict-popup');
     const resultZone = container.querySelector('#result-zone');
 
+    function syncLevelButtonsUI() {
+        levelButtons.forEach((btn) => {
+            btn.classList.toggle('active', btn.getAttribute('data-level') === selectedLevel);
+        });
+    }
+
+    levelButtons.forEach((btn) => {
+        btn.addEventListener('click', (e) => {
+            const picked = e.currentTarget.getAttribute('data-level');
+            if (!picked) return;
+            selectedLevel = picked;
+            saveReadingLevel(selectedLevel);
+            syncLevelButtonsUI();
+        });
+    });
+
     function extractQuizzes(rawData) {
         if (!rawData) return [];
         const rawList = Array.isArray(rawData.quizzes) && rawData.quizzes.length > 0
@@ -92,22 +149,29 @@ export function renderReading(container) {
                     explanation: rawData.explanation
                 }]
                 : [];
-        return balanceQuizOptions(rawList.slice(0, 5), `${today}:reading:${rawData.theme || ''}`);
+        const lv = rawData.level || selectedLevel;
+        return balanceQuizOptions(rawList.slice(0, 5), `${today}:reading:${lv}:${rawData.theme || ''}`);
     }
 
     function openReadingLesson(data) {
         sessionData = data;
+        if (data.level && READING_LEVELS.some((l) => l.id === data.level)) {
+            selectedLevel = data.level;
+            saveReadingLevel(selectedLevel);
+            syncLevelButtonsUI();
+        }
+        const meta = getLevelMeta(selectedLevel);
         currentTheme = data.theme || currentTheme || 'Materi Harian';
         quizzes = extractQuizzes(data);
         currentIndex = 0;
         score = 0;
 
-        themeSelector.style.display = 'none';
+        readingPicker.style.display = 'none';
         resultZone.style.display = 'none';
         loadingDiv.style.display = 'none';
         readingTopbar.style.display = 'flex';
         readingZone.style.display = 'block';
-        progressDiv.textContent = `📖 ${currentTheme} • ${today}`;
+        progressDiv.textContent = `${meta.icon} ${meta.label} • ${currentTheme}`;
         renderInteractiveText(data);
         renderCurrentQuestion();
     }
@@ -118,7 +182,8 @@ export function renderReading(container) {
         readingTopbar.style.display = 'none';
         resultZone.style.display = 'none';
         loadingDiv.style.display = 'none';
-        themeSelector.style.display = 'grid';
+        syncLevelButtonsUI();
+        readingPicker.style.display = 'block';
     }
 
     changeTopicBtn.onclick = showThemePicker;
@@ -129,9 +194,9 @@ export function renderReading(container) {
             currentTheme = chosenTheme;
             currentIndex = 0;
             score = 0;
-            themeSelector.style.display = 'none';
+            readingPicker.style.display = 'none';
             resultZone.style.display = 'none';
-            loadReadingSession({ requestedTheme: chosenTheme });
+            loadReadingSession({ requestedTheme: chosenTheme, requestedLevel: selectedLevel });
         });
     });
 
@@ -143,29 +208,30 @@ export function renderReading(container) {
     }
     initDailyReading();
 
-    async function loadReadingSession({ requestedTheme = '' } = {}) {
+    async function loadReadingSession({ requestedTheme = '', requestedLevel = selectedLevel } = {}) {
+        const meta = getLevelMeta(requestedLevel);
         readingZone.style.display = 'none';
         nextBtn.style.display = 'none';
         dictPopup.style.display = 'none';
         readingTopbar.style.display = 'flex';
         loadingDiv.style.display = 'block';
         quizArticleBox.innerHTML = '';
-        progressDiv.textContent = `📖 ${requestedTheme || currentTheme || 'Reading'} • ${today}`;
+        progressDiv.textContent = `${meta.icon} ${meta.label} • ${requestedTheme || currentTheme || 'Reading'}`;
 
         const locked = await loadDailyLesson('reading');
+        const lockedLevel = locked?.level || 'sedang';
         const sameTheme = locked && locked.paragraph1 && (
             !requestedTheme ||
             String(locked.theme || '').trim().toLowerCase() === String(requestedTheme).trim().toLowerCase()
         );
-        if (sameTheme) {
+        const sameLevel = locked && lockedLevel === requestedLevel;
+        if (sameTheme && sameLevel) {
             openReadingLesson(locked);
             return;
         }
 
         const forceRefresh = Boolean(
-            requestedTheme &&
-            locked?.theme &&
-            String(locked.theme).trim().toLowerCase() !== String(requestedTheme).trim().toLowerCase()
+            locked?.paragraph1 && (!sameTheme || !sameLevel)
         );
 
         const maxRetries = 2;
@@ -177,13 +243,14 @@ export function renderReading(container) {
                 attempt++;
                 loadingStatusText.textContent = attempt > 1
                     ? `Menghubungkan ulang ke AI (Percobaan ${attempt}/${maxRetries + 1})...`
-                    : 'Menganalisis dan meracik materi artikel hari ini dari AI...';
+                    : `Menyiapkan artikel ${meta.label} dari AI...`;
 
                 const res = await fetch('/api/reading', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({
                         theme: requestedTheme || currentTheme || '',
+                        level: requestedLevel,
                         date: today,
                         forceRefresh
                     })
@@ -192,7 +259,13 @@ export function renderReading(container) {
                 if (!res.ok) throw new Error('Gagal mengambil data reading.');
 
                 const data = await res.json();
-                const lockedPayload = { ...data, date: today, theme: data.theme || requestedTheme || currentTheme };
+                const lockedPayload = {
+                    ...data,
+                    date: today,
+                    level: data.level || requestedLevel,
+                    levelLabel: data.levelLabel || meta.full,
+                    theme: data.theme || requestedTheme || currentTheme
+                };
                 await saveDailyLesson('reading', lockedPayload);
                 openReadingLesson(lockedPayload);
                 success = true;
@@ -206,7 +279,7 @@ export function renderReading(container) {
                         <button id="btn-retry-reading" class="action-btn" style="margin:10px auto; display:block;">🔄 Muat Ulang</button>
                     `;
                     const retryBtn = container.querySelector('#btn-retry-reading');
-                    if (retryBtn) retryBtn.onclick = () => loadReadingSession({ requestedTheme });
+                    if (retryBtn) retryBtn.onclick = () => loadReadingSession({ requestedTheme, requestedLevel });
                 } else {
                     await new Promise((resolve) => setTimeout(resolve, 1000));
                 }
@@ -435,6 +508,7 @@ export function renderReading(container) {
             resultZone.style.display = 'block';
 
             const finalScore = quizzes.length > 0 ? Math.round((score / quizzes.length) * 100) : 0;
+            const meta = getLevelMeta(selectedLevel);
             if (window.updateGlobalScore) {
                 window.updateGlobalScore('reading', finalScore);
             }
@@ -442,6 +516,7 @@ export function renderReading(container) {
             resultZone.innerHTML = `
                 <div style="font-size:3.5rem;">🎓</div>
                 <h3 style="margin:12px 0; color:var(--primary-color);">Sesi Evaluasi Reading Selesai!</h3>
+                <p style="font-size:1rem; margin-bottom:6px; overflow-wrap:anywhere;">Level: <strong>${meta.icon} ${escapeHtml(meta.full)}</strong></p>
                 <p style="font-size:1.05rem; margin-bottom:10px; overflow-wrap:anywhere;">Tema Fokus: <strong>${escapeHtml(currentTheme)}</strong></p>
                 <div class="score-badge" style="display:inline-block; font-size:1.4rem; padding:10px 26px; margin-bottom:20px; background:var(--primary-color, #1a73e8); color:#fff; border-radius:30px; font-weight:bold;">
                     Nilai Anda: ${finalScore} / 100
@@ -449,7 +524,7 @@ export function renderReading(container) {
                 <p style="color:var(--text-muted); margin-bottom:20px;">Benar ${score} dari ${quizzes.length} pertanyaan pemahaman.</p>
                 <div style="display:flex; flex-direction:column; gap:10px; max-width:400px; margin:0 auto;">
                     <button id="btn-restart-reading" class="action-btn" style="background:#3c4043;">🔁 Ulangi Bacaan Ini</button>
-                    <button id="btn-other-topic" class="action-btn" style="background:var(--primary-color);">📚 Pilih Topik Lain</button>
+                    <button id="btn-other-topic" class="action-btn" style="background:var(--primary-color);">📚 Ganti Level / Topik</button>
                 </div>
             `;
 
