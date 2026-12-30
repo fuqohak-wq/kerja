@@ -325,16 +325,29 @@ function renderQuizSystem(quizzes, scoreKey, levelMeta, container) {
     let currentIndex = 0;
     let correctCount = 0;
 
+    const QUESTION_TYPE_LABELS = {
+        fill_blank: '✏️ Lengkapi Kalimat',
+        synonym_antonym: '🔁 Sinonim / Antonim',
+        en_to_id: '🇬🇧→🇮🇩 Terjemahan ke Indonesia',
+        id_to_en: '🇮🇩→🇬🇧 Terjemahan ke Inggris',
+        definition_en: '📘 Definisi (English)',
+        error_check: '🔍 Koreksi Kalimat'
+    };
+
     function showQuestion() {
         const q = quizzes[currentIndex];
         const options = Array.isArray(q.options) ? q.options : [];
+        const typeLabel = QUESTION_TYPE_LABELS[q.type] || '✏️ Latihan Grammar';
 
         container.innerHTML = `
             <div style="text-align:left; background:#f8f9fa; padding:18px; border-radius:10px; border:1px solid #e0e0e0;">
-                <p style="font-size:0.85rem; color:${levelMeta.color}; font-weight:bold; margin:0 0 8px 0;">🎯 Uji Pemahaman ${escapeHtml(levelMeta.title)} (${currentIndex + 1}/${quizzes.length})</p>
-                <p style="margin:0 0 15px 0; font-weight:bold; font-size:1.05rem; color:#202124;">${escapeHtml(q.question)}</p>
+                <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:6px; margin-bottom:10px;">
+                    <span style="font-size:0.84rem; color:${levelMeta.color}; font-weight:bold;">🎯 Uji Pemahaman ${escapeHtml(levelMeta.title)} (${currentIndex + 1}/${quizzes.length})</span>
+                    <span style="font-size:0.75rem; font-weight:700; color:#3c4043; background:#fff; border:1px solid #dadce0; padding:3px 9px; border-radius:999px;">${escapeHtml(typeLabel)}</span>
+                </div>
+                <p style="margin:0 0 15px 0; font-weight:bold; font-size:1.03rem; line-height:1.45; color:#202124; overflow-wrap:anywhere;">${escapeHtml(q.question)}</p>
                 <div style="display:flex; flex-direction:column; gap:10px;">
-                    ${options.map((o, oIdx) => `<button class="opt-btn" data-idx="${oIdx}" style="text-align:left; padding:11px 14px; background:#fff; border:1px solid #ccc; border-radius:8px; cursor:pointer; font-size:0.95rem;"><strong style="color:#137333; margin-right:6px;">${String.fromCharCode(65 + oIdx)}.</strong>${escapeHtml(o)}</button>`).join('')}
+                    ${options.map((o, oIdx) => `<button class="opt-btn" data-idx="${oIdx}" style="text-align:left; padding:11px 14px; background:#fff; border:1px solid #ccc; border-radius:8px; cursor:pointer; font-size:0.94rem; line-height:1.4; width:100%; box-sizing:border-box; white-space:normal; overflow-wrap:anywhere;"><strong style="color:#137333; margin-right:6px;">${String.fromCharCode(65 + oIdx)}.</strong>${escapeHtml(o)}</button>`).join('')}
                 </div>
                 <div id="expl-box" style="margin-top:12px;"></div>
                 <button id="btn-next-q" style="display:none; margin-top:15px; background:#34a853; color:white; border:none; padding:10px 22px; border-radius:6px; cursor:pointer; float:right; font-weight:bold;">Soal Lanjutan ➡️</button>

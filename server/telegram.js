@@ -1732,9 +1732,23 @@ function convertWebQuizItemToTelegram(item, transcript = '') {
   }
   if (answerIndex < 0) answerIndex = 0;
 
+  const TYPE_LABELS = {
+    fill_blank: '✏️ Lengkapi Kalimat',
+    synonym_antonym: '🔁 Sinonim / Antonim',
+    en_to_id: '🇬🇧→🇮🇩 Terjemahan ke Indonesia',
+    id_to_en: '🇮🇩→🇬🇧 Terjemahan ke Inggris',
+    definition_en: '📘 Definisi (English)',
+    error_check: '🔍 Koreksi Kalimat'
+  };
+  const rawQuestion = String(item.question || '').trim();
+  const typeLabel = TYPE_LABELS[String(item.type || '').trim()] || '';
+  const question = typeLabel && !rawQuestion.startsWith(typeLabel)
+    ? `[${typeLabel}]\n${rawQuestion}`
+    : rawQuestion;
+
   return {
     transcript: String(transcript || item.transcript || '').trim(),
-    question: String(item.question || '').trim(),
+    question,
     options: opts,
     answerIndex,
     explanation: String(item.explanation || '').trim()

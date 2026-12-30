@@ -15,124 +15,199 @@ function makeDasarSimplePresent(todayKey) {
     usageNotes: 'Kesalahan yang paling sering terjadi: menulis "She don\'t" (seharusnya "She doesn\'t") atau tetap menambah -s setelah "does" (salah: "Does he teaches?", benar: "Does he teach?").',
     quizzes: balanceQuizItems([
       {
+        type: 'fill_blank',
         question: 'My colleague _____ to campus by motorcycle every morning.',
         options: ['goes', 'go', 'going', 'is go'],
         answer: 'goes',
-        explanation: 'Arti: "Rekan saya pergi ke kampus naik motor setiap pagi."\n• Kenapa benar: "My colleague" adalah subjek tunggal (= he/she) dan ada keterangan rutin "every morning". Kata kerja "go" ditambah -es menjadi "goes".\n• Kenapa salah: "go" untuk subjek jamak/I/you/we/they; "going" butuh to be; "is go" tidak baku dalam bahasa Inggris.'
+        explanation: 'Arti: "Rekan saya pergi ke kampus naik motor setiap pagi."\n• Kenapa benar: "My colleague" subjek tunggal (= he/she) dan ada keterangan rutin "every morning", jadi "go" ditambah -es menjadi "goes".\n• Kenapa salah: "go" untuk subjek jamak/I/you/we/they; "going" butuh to be; "is go" tidak baku.'
       },
       {
+        type: 'synonym_antonym',
+        question: 'Choose the closest SYNONYM of "always" in: "He always arrives on time."',
+        options: ['Every time', 'Rarely', 'Never', 'Once'],
+        answer: 'Every time',
+        explanation: 'Arti: "Dia selalu tiba tepat waktu."\n• Kenapa benar: "always" berarti selalu / setiap saat, sinonim terdekatnya adalah "Every time".\n• Kenapa salah: "Rarely" berarti jarang; "Never" berarti tidak pernah (antonimnya!); "Once" berarti satu kali.'
+      },
+      {
+        type: 'en_to_id',
+        question: 'Translate into accurate Bahasa Indonesia: "She does not drink coffee at night."',
+        options: [
+          'Dia tidak minum kopi pada malam hari.',
+          'Dia sedang tidak minum kopi malam ini.',
+          'Dia tidak minum kopi tadi malam.',
+          'Dia belum minum kopi malam ini.'
+        ],
+        answer: 'Dia tidak minum kopi pada malam hari.',
+        explanation: 'Arti: "She does not drink coffee at night." = kebiasaan negatif Simple Present.\n• Kenapa benar: "does not drink" + "at night" menyatakan kebiasaan rutin yang tidak dilakukan pada malam hari.\n• Kenapa salah: "sedang tidak" = Present Continuous; "tadi malam" = Simple Past; "belum" = Present Perfect.'
+      },
+      {
+        type: 'definition_en',
+        question: 'Which English definition best describes the word "routine"?',
+        options: [
+          'A regular way of doing things that you repeat often',
+          'A sudden surprise that happens only once in life',
+          'A difficult exam taken at the end of a semester',
+          'A long journey across different countries'
+        ],
+        answer: 'A regular way of doing things that you repeat often',
+        explanation: 'Arti: "routine" = rutinitas / kebiasaan teratur.\n• Kenapa benar: "A regular way of doing things that you repeat often" (cara teratur melakukan sesuatu yang sering diulang) adalah arti tepat dari "routine".\n• Kenapa salah: Kejutan sekali seumur hidup (surprise), ujian akhir (exam), dan perjalanan jauh (journey) bukan makna "routine".'
+      },
+      {
+        type: 'fill_blank',
         question: 'Students _____ usually study in the library on Sundays.',
-        options: ["don't", "doesn't", "isn't", "not"],
+        options: ["don't", "doesn't", "isn't", 'not'],
         answer: "don't",
-        explanation: 'Arti: "Para mahasiswa biasanya tidak belajar di perpustakaan pada hari Minggu."\n• Kenapa benar: Subjek jamak "Students" (= they) memakai kata bantu negatif "don\'t" + V1 ("study").\n• Kenapa salah: "doesn\'t" hanya untuk he/she/it; "isn\'t" tidak dipakai langsung sebelum kata kerja dasar "study"; "not" tidak bisa berdiri sendiri.'
+        explanation: 'Arti: "Para mahasiswa biasanya tidak belajar di perpustakaan pada hari Minggu."\n• Kenapa benar: Subjek jamak "Students" (= they) memakai kata bantu negatif "don\'t" + V1 ("study").\n• Kenapa salah: "doesn\'t" hanya untuk he/she/it; "isn\'t" tidak langsung diikuti V1; "not" tidak boleh berdiri sendiri.'
       },
       {
-        question: '_____ your brother work in Jakarta?',
-        options: ['Does', 'Do', 'Is', 'Are'],
-        answer: 'Does',
-        explanation: 'Arti: "Apakah saudara laki-lakimu bekerja di Jakarta?"\n• Kenapa benar: Karena ada kata kerja utama "work" dan subjek tunggal "your brother" (= he), kalimat tanya wajib diawali "Does".\n• Kenapa salah: "Do" untuk I/you/we/they atau subjek jamak; "Is/Are" hanya dipakai bila tidak ada kata kerja V1 (atau untuk V-ing/kata sifat).'
+        type: 'id_to_en',
+        question: 'Translate into the best English sentence: "Apakah Budi berlatih bahasa Inggris di rumah?"',
+        options: [
+          'Does Budi practice English at home?',
+          'Does Budi practices English at home?',
+          'Do Budi practice English at home?',
+          'Is Budi practice English at home?'
+        ],
+        answer: 'Does Budi practice English at home?',
+        explanation: 'Arti: Pertanyaan kebiasaan dengan subjek tunggal "Budi".\n• Kenapa benar: Pola tanya Simple Present tunggal = Does + S + V1 dasar ("practice").\n• Kenapa salah: "Does Budi practices" dobel -s; "Do" hanya untuk jamak/I/you/we/they; "Is" tidak dipakai bersama V1 "practice".'
       },
       {
-        question: 'The sun _____ in the east every day.',
-        options: ['rises', 'rise', 'rising', 'is rise'],
-        answer: 'rises',
-        explanation: 'Arti: "Matahari terbit di timur setiap hari."\n• Kenapa benar: Ini fakta umum (Simple Present). Subjek tunggal "The sun" (= it) membutuhkan tambahan -s: "rises".\n• Kenapa salah: "rise" tanpa -s untuk subjek jamak; "rising" kurang to be; "is rise" struktur tidak gramatikal.'
+        type: 'error_check',
+        question: 'Choose the ONLY grammatically correct sentence:',
+        options: [
+          "She doesn't eat spicy food.",
+          "She don't eat spicy food.",
+          "She doesn't eats spicy food.",
+          'She not eats spicy food.'
+        ],
+        answer: "She doesn't eat spicy food.",
+        explanation: 'Arti: "Dia tidak makan makanan pedas."\n• Kenapa benar: Pola negatif subjek tunggal: She + doesn\'t + V1 ("eat").\n• Kenapa salah: "don\'t" bukan pasangan "she"; "doesn\'t eats" dobel -s; "not eats" kehilangan kata bantu "does".'
       },
       {
-        question: 'She _____ not like very spicy food.',
-        options: ['does', 'do', 'is', 'has'],
-        answer: 'does',
-        explanation: 'Arti: "Dia tidak suka makanan yang sangat pedas."\n• Kenapa benar: Pola negatif Simple Present untuk "she" adalah "she + does + not + V1 (like)".\n• Kenapa salah: "do" bukan pasangan "she"; "is not like" salah karena "like" adalah kata kerja aktif; "has not" harus diikuti V3.'
+        type: 'synonym_antonym',
+        question: 'Choose the ANTONYM (opposite) of "early" in: "The library opens early."',
+        options: ['Late', 'Quickly', 'Quietly', 'Open'],
+        answer: 'Late',
+        explanation: 'Arti: "Perpustakaan buka lebih awal."\n• Kenapa benar: "early" (awal/pagi-pagi) berlawanan arti dengan "Late" (terlambat/larut).\n• Kenapa salah: "Quickly" berarti cepat; "Quietly" berarti tenang; "Open" berarti terbuka (bukan lawan "early").'
       },
       {
-        question: 'We _____ breakfast together at seven o\'clock.',
-        options: ['have', 'has', 'having', 'are have'],
-        answer: 'have',
-        explanation: 'Arti: "Kami sarapan bersama pukul tujuh."\n• Kenapa benar: Subjek "we" selalu berpasangan dengan bentuk dasar "have" (idiom "have breakfast").\n• Kenapa salah: "has" hanya untuk he/she/it; "having" tidak lengkap tanpa to be; "are have" salah karena "have" di sini bukan passive/V-ing.'
-      },
-      {
-        question: 'Does Budi _____ English at home?',
-        options: ['practice', 'practices', 'practiced', 'practicing'],
-        answer: 'practice',
-        explanation: 'Arti: "Apakah Budi berlatih bahasa Inggris di rumah?"\n• Kenapa benar: Setelah kata bantu "Does", tanda orang ketiga tunggal sudah terwakili oleh "Does", jadi kata kerja kembali ke V1 dasar: "practice".\n• Kenapa salah: "practices" adalah dobel -s (kesalahan paling umum!); "practiced" adalah lampau; "practicing" butuh "is".'
-      },
-      {
-        question: 'I _____ always tired after a three-hour meeting.',
-        options: ['am', 'is', 'are', 'do'],
-        answer: 'am',
-        explanation: 'Arti: "Saya selalu lelah setelah rapat tiga jam."\n• Kenapa benar: "Tired" adalah kata sifat (bukan kata kerja). Kalimat nominal dengan subjek "I" wajib memakai to be "am".\n• Kenapa salah: "is" untuk he/she/it; "are" untuk you/we/they; "do" hanya untuk kalimat yang punya kata kerja utama.'
-      },
-      {
-        question: 'Our department _____ a seminar every semester.',
-        options: ['holds', 'hold', 'holding', 'is hold'],
-        answer: 'holds',
-        explanation: 'Arti: "Jurusan kami mengadakan seminar setiap semester."\n• Kenapa benar: "Our department" adalah satu kesatuan (subjek tunggal = it), sehingga kata kerjanya "holds".\n• Kenapa salah: "hold" untuk subjek jamak; "holding" butuh to be; "is hold" tidak baku.'
-      },
-      {
-        question: '_____ they live near the university?',
-        options: ['Do', 'Does', 'Are', 'Is'],
-        answer: 'Do',
-        explanation: 'Arti: "Apakah mereka tinggal dekat universitas?"\n• Kenapa benar: Subjek "they" + kata kerja utama "live" memakai kata bantu tanya "Do".\n• Kenapa salah: "Does" hanya untuk subjek tunggal; "Are/Is" tidak boleh langsung dipasangkan dengan kata kerja dasar "live".'
-      },
-      {
-        question: 'He never _____ late to morning lectures.',
-        options: ['comes', 'come', 'coming', 'do come'],
-        answer: 'comes',
-        explanation: 'Arti: "Dia tidak pernah datang terlambat ke kuliah pagi."\n• Kenapa benar: Meski ada kata negatif "never", secara bentuk kalimat ini tetap positif untuk subjek tunggal "he", sehingga tetap memakai "comes".\n• Kenapa salah: "come" kehilangan -s; "coming" tanpa to be; "do come" salah untuk "he" (dan tidak lazim dengan "never").'
-      },
-      {
+        type: 'fill_blank',
         question: 'Water _____ at 100 degrees Celsius.',
         options: ['boils', 'boil', 'boiling', 'is boil'],
         answer: 'boils',
-        explanation: 'Arti: "Air mendidih pada 100 derajat Celsius."\n• Kenapa benar: Fakta ilmiah selalu memakai Simple Present. "Water" adalah benda tak terhitung (dianggap tunggal) -> "boils".\n• Kenapa salah: "boil" tanpa -s salah untuk subjek tunggal; "boiling" dan "is boil" tidak gramatikal.'
+        explanation: 'Arti: "Air mendidih pada suhu 100 derajat Celsius."\n• Kenapa benar: Fakta ilmiah memakai Simple Present. Subjek "water" tak terhitung (tunggal) -> "boils".\n• Kenapa salah: "boil" tanpa -s salah untuk tunggal; "boiling" butuh to be; "is boil" tidak baku.'
       },
       {
-        question: 'My parents _____ in Surabaya.',
-        options: ['live', 'lives', 'living', 'are live'],
-        answer: 'live',
-        explanation: 'Arti: "Orang tua saya tinggal di Surabaya."\n• Kenapa benar: "My parents" berarti ayah dan ibu (jamak = they), jadi kata kerjanya "live" tanpa -s.\n• Kenapa salah: "lives" khusus subjek tunggal; "living" butuh to be; "are live" tidak tepat.'
+        type: 'en_to_id',
+        question: 'Translate into accurate Bahasa Indonesia: "Our department holds a seminar every semester."',
+        options: [
+          'Jurusan kami mengadakan seminar setiap semester.',
+          'Jurusan kami baru saja mengadakan seminar semester ini.',
+          'Jurusan kami akan mengadakan seminar semester depan.',
+          'Jurusan kami pernah mengadakan seminar tahun lalu.'
+        ],
+        answer: 'Jurusan kami mengadakan seminar setiap semester.',
+        explanation: 'Arti: "holds ... every semester" = kebiasaan/jadwal berulang.\n• Kenapa benar: Kata "holds" (Simple Present) + "every semester" berarti rutin diadakan setiap semester.\n• Kenapa salah: Opsi lain menggeser waktu ke baru saja, masa depan, atau masa lalu.'
       },
       {
-        question: 'Choose the correct sentence:',
-        options: ["She doesn't eat meat.", "She don't eat meat.", "She doesn't eats meat.", "She not eats meat."],
-        answer: "She doesn't eat meat.",
-        explanation: 'Arti: "Dia tidak makan daging."\n• Kenapa benar: Pola negatif subjek tunggal: She + doesn\'t + V1 dasar ("eat").\n• Kenapa salah: "don\'t" tidak cocok untuk "she"; "doesn\'t eats" salah karena ada dobel -s; "She not eats" kehilangan kata bantu "does".'
+        type: 'definition_en',
+        question: 'Choose the word that matches this English definition: "A person who works with you at the same campus or office."',
+        options: ['Colleague', 'Neighbor', 'Customer', 'Passenger'],
+        answer: 'Colleague',
+        explanation: 'Arti: "Colleague" = rekan kerja.\n• Kenapa benar: Orang yang bekerja di tempat/kampus yang sama disebut "colleague".\n• Kenapa salah: "Neighbor" = tetangga rumah; "Customer" = pelanggan; "Passenger" = penumpang kendaraan.'
       },
       {
-        question: 'The library _____ at 8 a.m. every weekday.',
-        options: ['opens', 'open', 'opening', 'do open'],
-        answer: 'opens',
-        explanation: 'Arti: "Perpustakaan buka pukul 8 pagi setiap hari kerja."\n• Kenapa benar: Jadwal tetap memakai Simple Present. Subjek tunggal "The library" -> "opens".\n• Kenapa salah: "open" untuk jamak; "opening" butuh "is"; "do open" tidak sesuai subjek tunggal.'
+        type: 'fill_blank',
+        question: 'The morning class starts _____ 7:30, so we leave home at 7:00.',
+        options: ['at', 'on', 'in', 'to'],
+        answer: 'at',
+        explanation: 'Arti: "Kelas pagi mulai pukul 7:30, jadi kami berangkat dari rumah pukul 7:00."\n• Kenapa benar: Kata acak dalam kalimat ini menguji preposisi jam: jam tepat selalu memakai "at".\n• Kenapa salah: "on" untuk hari/tanggal; "in" untuk bulan/tahun; "to" berarti arah.'
       },
       {
-        question: 'What time _____ your class start?',
-        options: ['does', 'do', 'is', 'are'],
-        answer: 'does',
-        explanation: 'Arti: "Jam berapa kelasmu mulai?"\n• Kenapa benar: Ada kata kerja utama "start" dengan subjek tunggal "your class" (= it), sehingga kata bantunya "does".\n• Kenapa salah: "do" untuk subjek jamak; "is/are" tidak dipakai bersama V1 "start".'
+        type: 'id_to_en',
+        question: 'Translate into the best English sentence: "Orang tua saya tinggal di Surabaya."',
+        options: [
+          'My parents live in Surabaya.',
+          'My parents lives in Surabaya.',
+          'My parent live in Surabaya.',
+          'My parents are live in Surabaya.'
+        ],
+        answer: 'My parents live in Surabaya.',
+        explanation: 'Arti: "My parents" = ayah dan ibu (jamak).\n• Kenapa benar: Subjek jamak memakai kata kerja dasar tanpa -s ("live") + kota memakai "in".\n• Kenapa salah: "lives" khusus tunggal; "My parent" berarti satu orang saja; "are live" salah pola.'
       },
       {
-        question: 'Children _____ to play outside in the afternoon.',
+        type: 'error_check',
+        question: 'Choose the sentence with NO grammar mistake:',
+        options: [
+          'He washes his car every Sunday.',
+          'He wash his car every Sunday.',
+          'He washs his car every Sunday.',
+          'He does washes his car every Sunday.'
+        ],
+        answer: 'He washes his car every Sunday.',
+        explanation: 'Arti: "Dia mencuci mobilnya setiap hari Minggu."\n• Kenapa benar: Verb berakhiran -sh/-ch/-s/-x/-o ditambah -es untuk he/she/it -> "washes".\n• Kenapa salah: "wash" kurang -es; "washs" salah ejaan; "does washes" dobel -es.'
+      },
+      {
+        type: 'synonym_antonym',
+        question: 'Choose the closest SYNONYM of "start" in: "What time does your class start?"',
+        options: ['Begin', 'Finish', 'Cancel', 'Delay'],
+        answer: 'Begin',
+        explanation: 'Arti: "Jam berapa kelasmu mulai?"\n• Kenapa benar: "start" (mulai) bersinonim erat dengan "Begin".\n• Kenapa salah: "Finish" = selesai (antonim); "Cancel" = membatalkan; "Delay" = menunda.'
+      },
+      {
+        type: 'definition_en',
+        question: 'Which English definition best matches the word "weekday"?',
+        options: [
+          'Any day from Monday to Friday',
+          'Only Saturday and Sunday',
+          'A national holiday celebrated every year',
+          'The first day of a new month'
+        ],
+        answer: 'Any day from Monday to Friday',
+        explanation: 'Arti: "weekday" = hari kerja (Senin–Jumat).\n• Kenapa benar: "Any day from Monday to Friday" mendefinisikan "weekday" dengan tepat.\n• Kenapa salah: Sabtu–Minggu adalah "weekend", bukan "weekday"; libur nasional disebut "public holiday".'
+      },
+      {
+        type: 'en_to_id',
+        question: 'Translate into accurate Bahasa Indonesia: "I never drink iced tea when I am tired."',
+        options: [
+          'Saya tidak pernah minum es teh saat saya lelah.',
+          'Saya sering minum es teh saat saya lelah.',
+          'Saya jarang minum es teh saat saya senang.',
+          'Saya tidak minum es teh kemarin saat lelah.'
+        ],
+        answer: 'Saya tidak pernah minum es teh saat saya lelah.',
+        explanation: 'Arti: "never" = tidak pernah; "tired" = lelah.\n• Kenapa benar: Menerjemahkan secara tepat frekuensi ("never") dan kondisi ("tired").\n• Kenapa salah: "sering" (often), "jarang/senang" (rarely/happy), dan "kemarin" (yesterday) mengubah makna kalimat.'
+      },
+      {
+        type: 'fill_blank',
+        question: 'Children _____ playing outside because it is sunny and warm.',
         options: ['love', 'loves', 'loving', 'is love'],
         answer: 'love',
-        explanation: 'Arti: "Anak-anak suka bermain di luar pada sore hari."\n• Kenapa benar: "Children" adalah bentuk jamak tidak beraturan dari "child" (= they), sehingga kata kerjanya "love" tanpa -s.\n• Kenapa salah: "loves" khusus subjek tunggal ("A child loves"); "loving" dan "is love" tidak baku.'
+        explanation: 'Arti: "Anak-anak suka bermain di luar karena cuacanya cerah dan hangat."\n• Kenapa benar: "Children" adalah bentuk jamak tidak beraturan dari "child" (= they), sehingga pakai "love" tanpa -s.\n• Kenapa salah: "loves" khusus subjek tunggal; "loving" butuh to be; "is love" tidak baku.'
       },
       {
-        question: 'Rina _____ her email every evening.',
-        options: ['checks', 'check', 'checking', 'is check'],
-        answer: 'checks',
-        explanation: 'Arti: "Rina memeriksa emailnya setiap sore/malam."\n• Kenapa benar: Subjek tunggal "Rina" + kebiasaan rutin ("every evening") -> tambahkan -s menjadi "checks".\n• Kenapa salah: "check" tanpa -s salah untuk "Rina"; "checking" butuh "is"; "is check" salah pola.'
+        type: 'id_to_en',
+        question: 'Translate into the best English sentence: "Dia (perempuan) selalu memeriksa email di malam hari."',
+        options: [
+          'She always checks her email in the evening.',
+          'She check always her email in the evening.',
+          'She always check her email in the evening.',
+          'She is always checks her email in the evening.'
+        ],
+        answer: 'She always checks her email in the evening.',
+        explanation: 'Arti: Adverb frekuensi "always" ditaruh SEBELUM kata kerja utama.\n• Kenapa benar: Urutan tepat: She + always + checks (ada -s karena tunggal) + her email + in the evening.\n• Kenapa salah: "check always" salah urutan; "always check" kehilangan -s; "is always checks" dobel verb.'
       },
       {
-        question: 'I _____ understand this question yet.',
-        options: ["don't", "doesn't", "am not", "not"],
-        answer: "don't",
-        explanation: 'Arti: "Saya belum mengerti pertanyaan ini."\n• Kenapa benar: Subjek "I" pada kalimat negatif yang punya kata kerja utama ("understand") selalu memakai "don\'t".\n• Kenapa salah: "doesn\'t" hanya untuk he/she/it; "am not" hanya untuk kata sifat/benda/V-ing; "not" tidak boleh berdiri sendiri.'
-      },
-      {
-        question: 'Choose the sentence with NO grammar mistake:',
-        options: ['He washes his car every Sunday.', 'He wash his car every Sunday.', 'He washs his car every Sunday.', 'He does washes his car every Sunday.'],
-        answer: 'He washes his car every Sunday.',
-        explanation: 'Arti: "Dia mencuci mobilnya setiap hari Minggu."\n• Kenapa benar: Kata kerja berakhiran -sh/-ch/-s/-x/-o wajib ditambah -es (bukan sekadar -s) untuk he/she/it -> "washes".\n• Kenapa salah: "wash" kurang -es; "washs" salah ejaan; "does washes" salah karena setelah "does" tidak boleh ada -es lagi.'
+        type: 'error_check',
+        question: 'Spot the ONLY grammatically correct question:',
+        options: [
+          'Do they live near the university?',
+          'Does they live near the university?',
+          'Are they live near the university?',
+          'Do they lives near the university?'
+        ],
+        answer: 'Do they live near the university?',
+        explanation: 'Arti: "Apakah mereka tinggal di dekat universitas?"\n• Kenapa benar: Subjek jamak "they" + kata kerja utama V1 "live" memakai "Do".\n• Kenapa salah: "Does" khusus tunggal; "Are" tidak dipasangkan dengan V1 "live"; "lives" tidak boleh memakai -s setelah "Do".'
       }
     ], `${todayKey}:grammar:dasar:0`),
     source: 'fallback'
@@ -154,124 +229,199 @@ function makeDasarSimplePast(todayKey) {
     usageNotes: 'Jebakan paling sering: menulis "Did you went?" atau "I didn\'t saw". Ingat, begitu muncul "did/didn\'t", kata kerja langsung kembali ke V1 ("Did you go?", "I didn\'t see").',
     quizzes: balanceQuizItems([
       {
-        question: 'We _____ a great documentary about history last night.',
-        options: ['watched', 'watch', 'watching', 'are watch'],
-        answer: 'watched',
-        explanation: 'Arti: "Kami menonton film dokumenter sejarah yang bagus tadi malam."\n• Kenapa benar: Penanda waktu "last night" menunjukkan masa lampau yang selesai, jadi gunakan V2 dari "watch" yaitu "watched".\n• Kenapa salah: "watch" untuk masa kini; "watching" butuh to be ("were watching"); "are watch" tidak baku.'
-      },
-      {
-        question: 'She _____ not come to campus yesterday because of rain.',
-        options: ['did', 'does', 'was', 'has'],
-        answer: 'did',
-        explanation: 'Arti: "Dia tidak datang ke kampus kemarin karena hujan."\n• Kenapa benar: Kalimat negatif lampau dengan kata kerja utama "come" memakai "did + not + V1".\n• Kenapa salah: "does" untuk masa kini; "was" tidak dipakai langsung dengan V1 "come"; "has" untuk Present Perfect (butuh V3).'
-      },
-      {
-        question: 'Did you _____ your umbrella in the classroom?',
-        options: ['leave', 'left', 'leaving', 'leaves'],
-        answer: 'leave',
-        explanation: 'Arti: "Apakah kamu meninggalkan payungmu di ruang kelas?"\n• Kenapa benar: Setelah kata bantu "Did", kata kerja wajib kembali ke bentuk dasar (V1): "leave".\n• Kenapa salah: "left" adalah V2 (dobel lampau!); "leaving" butuh was/were; "leaves" untuk Simple Present.'
-      },
-      {
+        type: 'fill_blank',
         question: 'My father _____ a new laptop two days ago.',
         options: ['bought', 'buy', 'buys', 'buyed'],
         answer: 'bought',
-        explanation: 'Arti: "Ayah saya membeli laptop baru dua hari lalu."\n• Kenapa benar: "Two days ago" = Simple Past. "Buy" adalah kata kerja tak beraturan (irregular verb), jadi V2-nya "bought".\n• Kenapa salah: "buy/buys" bukan lampau; "buyed" bentuk yang tidak ada dalam bahasa Inggris.'
+        explanation: 'Arti: "Ayah saya membeli laptop baru dua hari lalu."\n• Kenapa benar: "Two days ago" = Simple Past. "Buy" adalah irregular verb, sehingga V2-nya adalah "bought".\n• Kenapa salah: "buy/buys" untuk masa kini; "buyed" bukan bentuk yang sah.'
       },
       {
-        question: 'They _____ very happy after winning the competition.',
-        options: ['were', 'was', 'did', 'are'],
-        answer: 'were',
-        explanation: 'Arti: "Mereka sangat senang setelah memenangkan lomba."\n• Kenapa benar: "Happy" adalah kata sifat (kalimat nominal). Untuk subjek jamak "they" di masa lampau, gunakan to be "were".\n• Kenapa salah: "was" hanya untuk I/he/she/it; "did" butuh kata kerja utama; "are" untuk masa sekarang.'
+        type: 'synonym_antonym',
+        question: 'Choose the ANTONYM (opposite) of "remember" in: "He forgot his glasses yesterday."',
+        options: ['Forget', 'Notice', 'Borrow', 'Repair'],
+        answer: 'Forget',
+        explanation: 'Arti: "Dia melupakan kacamatanya kemarin."\n• Kenapa benar: "remember" (mengingat) berlawanan langsung dengan "Forget" (melupakan; V2: forgot).\n• Kenapa salah: "Notice" = menyadari; "Borrow" = meminjam; "Repair" = memperbaiki.'
       },
       {
-        question: 'I _____ to Bali with my family in 2021.',
-        options: ['went', 'go', 'goes', 'gone'],
-        answer: 'went',
-        explanation: 'Arti: "Saya pergi ke Bali bersama keluarga pada tahun 2021."\n• Kenapa benar: Tahun lampau spesifik "in 2021" memakai V2 dari "go", yaitu "went".\n• Kenapa salah: "go/goes" masa sekarang; "gone" adalah V3 (membutuhkan have/has).'
+        type: 'en_to_id',
+        question: 'Translate into accurate Bahasa Indonesia: "We watched a great documentary last night."',
+        options: [
+          'Kami menonton dokumenter yang bagus tadi malam.',
+          'Kami sedang menonton dokumenter yang bagus malam ini.',
+          'Kami selalu menonton dokumenter yang bagus setiap malam.',
+          'Kami akan menonton dokumenter yang bagus besok malam.'
+        ],
+        answer: 'Kami menonton dokumenter yang bagus tadi malam.',
+        explanation: 'Arti: "watched ... last night" = lampau selesai.\n• Kenapa benar: V2 "watched" + "last night" berarti kejadian sudah terjadi tadi malam.\n• Kenapa salah: Opsi lain salah waktu (sedang, selalu, atau akan).'
       },
       {
-        question: 'Choose the ONLY correct negative sentence:',
-        options: ["He didn't eat breakfast this morning.", "He didn't ate breakfast this morning.", "He doesn't ate breakfast this morning.", "He wasn't eat breakfast this morning."],
+        type: 'definition_en',
+        question: 'Which English definition best explains the word "yesterday"?',
+        options: [
+          'The day right before today',
+          'The day right after today',
+          'Two weeks from now',
+          'Every Sunday morning'
+        ],
+        answer: 'The day right before today',
+        explanation: 'Arti: "yesterday" = kemarin.\n• Kenapa benar: "The day right before today" (hari tepat sebelum hari ini) adalah arti dari "yesterday".\n• Kenapa salah: "The day right after today" adalah "tomorrow" (besok).'
+      },
+      {
+        type: 'fill_blank',
+        question: 'Did you _____ your umbrella in the classroom?',
+        options: ['leave', 'left', 'leaving', 'leaves'],
+        answer: 'leave',
+        explanation: 'Arti: "Apakah kamu meninggalkan payungmu di ruang kelas?"\n• Kenapa benar: Setelah "Did", kata kerja wajib kembali ke V1 dasar: "leave".\n• Kenapa salah: "left" adalah dobel lampau; "leaving" butuh to be; "leaves" untuk Simple Present.'
+      },
+      {
+        type: 'id_to_en',
+        question: 'Translate into the best English sentence: "Dia tidak datang ke kampus kemarin."',
+        options: [
+          'She did not come to campus yesterday.',
+          'She did not came to campus yesterday.',
+          'She does not come to campus yesterday.',
+          'She was not come to campus yesterday.'
+        ],
+        answer: 'She did not come to campus yesterday.',
+        explanation: 'Arti: Kalimat negatif lampau.\n• Kenapa benar: S + did not + V1 ("come") + yesterday.\n• Kenapa salah: "did not came" dobel lampau; "does not" masa kini; "was not come" tidak gramatikal.'
+      },
+      {
+        type: 'error_check',
+        question: 'Choose the ONLY grammatically correct sentence:',
+        options: [
+          "He didn't eat breakfast this morning.",
+          "He didn't ate breakfast this morning.",
+          "He doesn't ate breakfast this morning.",
+          "He wasn't eat breakfast this morning."
+        ],
         answer: "He didn't eat breakfast this morning.",
-        explanation: 'Arti: "Dia tidak sarapan pagi tadi."\n• Kenapa benar: Pola negatif lampau: S + didn\'t + V1 ("eat").\n• Kenapa salah: "didn\'t ate" dobel lampau; "doesn\'t ate" mencampur present dan past; "wasn\'t eat" salah karena "eat" adalah kata kerja aktif.'
+        explanation: 'Arti: "Dia tidak sarapan pagi tadi."\n• Kenapa benar: Negatif lampau memakai didn\'t + V1 ("eat").\n• Kenapa salah: "didn\'t ate" dobel lampau; "doesn\'t ate" campur tense; "wasn\'t eat" salah kata bantu.'
       },
       {
-        question: 'The lecturer _____ clearly during yesterday\'s seminar.',
-        options: ['spoke', 'speak', 'speaks', 'speaked'],
-        answer: 'spoke',
-        explanation: 'Arti: "Dosen itu berbicara dengan jelas selama seminar kemarin."\n• Kenapa benar: "Yesterday" -> V2 irregular dari "speak" adalah "spoke".\n• Kenapa salah: "speak/speaks" present tense; "speaked" tidak baku.'
+        type: 'synonym_antonym',
+        question: 'Choose the closest SYNONYM of "finished" in: "We finished our report last Friday."',
+        options: ['Completed', 'Delayed', 'Cancelled', 'Avoided'],
+        answer: 'Completed',
+        explanation: 'Arti: "Kami menyelesaikan laporan kami Jumat lalu."\n• Kenapa benar: "finished" bersinonim erat dengan "Completed" (menuntaskan).\n• Kenapa salah: "Delayed" = menunda; "Cancelled" = membatalkan; "Avoided" = menghindari.'
       },
       {
-        question: 'Where _____ you go last Sunday?',
-        options: ['did', 'do', 'were', 'was'],
-        answer: 'did',
-        explanation: 'Arti: "Ke mana kamu pergi hari Minggu lalu?"\n• Kenapa benar: Pertanyaan masa lalu ("last Sunday") dengan kata kerja utama "go" memakai "did".\n• Kenapa salah: "do" untuk masa kini; "were/was" tidak dipakai bersama V1 "go".'
+        type: 'fill_blank',
+        question: 'They were very happy _____ they won the first prize.',
+        options: ['because', 'before', 'until', 'during'],
+        answer: 'because',
+        explanation: 'Arti: "Mereka sangat senang karena memenangkan juara pertama."\n• Kenapa benar: Kata sambung sebab-akibat yang menjelaskan alasan senang adalah "because".\n• Kenapa salah: "before" (sebelum), "until" (sampai), dan "during" (selama + kata benda) tidak cocok menghubungkan alasan.'
       },
       {
-        question: 'She _____ late to the first class this morning.',
-        options: ['was', 'were', 'did', 'is'],
-        answer: 'was',
-        explanation: 'Arti: "Dia terlambat ke kelas pertama pagi tadi."\n• Kenapa benar: "Late" kata sifat, subjek tunggal "she", waktu sudah lewat -> "was".\n• Kenapa salah: "were" untuk jamak/you; "did" butuh verb utama; "is" untuk masa sekarang.'
+        type: 'definition_en',
+        question: 'Choose the word matching this English definition: "To go to a place to see a person or spend time there."',
+        options: ['Visit', 'Forget', 'Drop', 'Wait'],
+        answer: 'Visit',
+        explanation: 'Arti: "Visit" = mengunjungi.\n• Kenapa benar: Pergi ke suatu tempat untuk bertemu orang/menghabiskan waktu adalah definisi "visit".\n• Kenapa salah: "Forget" = lupa; "Drop" = menjatuhkan; "Wait" = menunggu.'
       },
       {
-        question: 'We _____ our report before the deadline last Friday.',
-        options: ['finished', 'finish', 'finishing', 'finishes'],
-        answer: 'finished',
-        explanation: 'Arti: "Kami menyelesaikan laporan kami sebelum tenggat Jumat lalu."\n• Kenapa benar: "Last Friday" memakai regular V2 "finished" (tambah -ed).\n• Kenapa salah: "finish/finishes" masa kini; "finishing" kurang to be.'
+        type: 'en_to_id',
+        question: 'Translate into accurate Bahasa Indonesia: "Where did you go last Sunday?"',
+        options: [
+          'Ke mana kamu pergi hari Minggu lalu?',
+          'Di mana kamu tinggal sekarang?',
+          'Kapan kamu pergi hari Minggu depan?',
+          'Mengapa kamu pulang cepat tadi malam?'
+        ],
+        answer: 'Ke mana kamu pergi hari Minggu lalu?',
+        explanation: 'Arti: "Where" = ke mana/di mana; "last Sunday" = Minggu lalu.\n• Kenapa benar: Menyampaikan tanya tujuan + waktu lampau secara tepat.\n• Kenapa salah: Opsi lain mengubah kata tanya ("Where" jadi "Kapan/Mengapa") atau waktunya.'
       },
       {
+        type: 'fill_blank',
         question: 'Budi _____ me an email an hour ago.',
         options: ['sent', 'send', 'sends', 'sended'],
         answer: 'sent',
-        explanation: 'Arti: "Budi mengirim saya sebuah email satu jam lalu."\n• Kenapa benar: "An hour ago" -> V2 irregular dari "send" adalah "sent".\n• Kenapa salah: "send/sends" bukan lampau; "sended" bentuk salah (tidak baku).'
+        explanation: 'Arti: "Budi mengirim saya sebuah email satu jam lalu."\n• Kenapa benar: "An hour ago" -> V2 irregular dari "send" adalah "sent".\n• Kenapa salah: "send/sends" present; "sended" bentuk salah.'
       },
       {
-        question: 'Did they _____ the museum when they visited Yogyakarta?',
-        options: ['visit', 'visited', 'visiting', 'visits'],
-        answer: 'visit',
-        explanation: 'Arti: "Apakah mereka mengunjungi museum saat berlibur ke Yogyakarta?"\n• Kenapa benar: Sudah ada "Did" di awal kalimat tanya, maka verb kembali ke V1 "visit".\n• Kenapa salah: "visited" dobel lampau; "visiting" butuh to be; "visits" tidak pernah dipakai setelah "did".'
+        type: 'id_to_en',
+        question: 'Translate into the best English sentence: "Dia (laki-laki) minum dua gelas air setelah berlari."',
+        options: [
+          'He drank two glasses of water after running.',
+          'He drinked two glasses of water after running.',
+          'He did drank two glasses of water after running.',
+          'He drunk two glasses of water after running.'
+        ],
+        answer: 'He drank two glasses of water after running.',
+        explanation: 'Arti: drink (V1) – drank (V2) – drunk (V3).\n• Kenapa benar: Kalimat positif lampau memakai V2 "drank".\n• Kenapa salah: "drinked" tidak ada; "did drank" dobel lampau; "drunk" butuh have/has.'
       },
       {
-        question: 'It _____ heavily throughout last night.',
-        options: ['rained', 'rain', 'rains', 'raining'],
-        answer: 'rained',
-        explanation: 'Arti: "Hujan turun deras sepanjang tadi malam."\n• Kenapa benar: "Last night" membutuhkan V2 "rained".\n• Kenapa salah: "rain/rains" masa kini; "raining" kurang to be "was".'
+        type: 'synonym_antonym',
+        question: 'Choose the ANTONYM (opposite) of "bought" in: "She bought an old book."',
+        options: ['Sold', 'Found', 'Borrowed', 'Read'],
+        answer: 'Sold',
+        explanation: 'Arti: "Dia membeli sebuah buku lama."\n• Kenapa benar: Lawan kata "bought" (membeli) adalah "Sold" (menjual; V1: sell).\n• Kenapa salah: "Found" = menemukan; "Borrowed" = meminjam; "Read" = membaca.'
       },
       {
-        question: 'I _____ the key on the table five minutes ago.',
-        options: ['put', 'putted', 'puts', 'putting'],
-        answer: 'put',
-        explanation: 'Arti: "Saya menaruh kunci itu di atas meja lima menit lalu."\n• Kenapa benar: "Put" termasuk kata kerja irregular yang V1, V2, dan V3-nya sama persis: "put".\n• Kenapa salah: "putted" tidak digunakan; "puts" untuk Simple Present; "putting" butuh to be.'
-      },
-      {
-        question: 'My sister _____ English at university from 2018 to 2022.',
-        options: ['studied', 'study', 'studies', 'studyed'],
-        answer: 'studied',
-        explanation: 'Arti: "Kakak/adik perempuan saya belajar bahasa Inggris di universitas dari 2018 sampai 2022."\n• Kenapa benar: Periode sudah selesai -> V2 dari "study" (konsonan + y berubah jadi -ied) yaitu "studied".\n• Kenapa salah: "study/studies" present; "studyed" salah ejaan.'
-      },
-      {
-        question: 'We _____ not tired after the short walk.',
-        options: ['were', 'did', 'was', 'are'],
-        answer: 'were',
-        explanation: 'Arti: "Kami tidak merasa lelah setelah jalan santai."\n• Kenapa benar: "Tired" adalah kata sifat (bukan verb), subjek "we" (jamak) di masa lalu -> "were".\n• Kenapa salah: "did" tidak boleh diikuti kata sifat; "was" untuk tunggal; "are" masa sekarang.'
-      },
-      {
-        question: 'He _____ his glasses at the cafe yesterday.',
-        options: ['forgot', 'forget', 'forgets', 'forgetted'],
-        answer: 'forgot',
-        explanation: 'Arti: "Dia melupakan kacamatanya di kafe kemarin."\n• Kenapa benar: V2 irregular dari "forget" adalah "forgot".\n• Kenapa salah: "forget/forgets" masa kini; "forgetted" tidak baku.'
-      },
-      {
-        question: 'When _____ you arrive in Bandung?',
-        options: ['did', 'do', 'were', 'have'],
-        answer: 'did',
-        explanation: 'Arti: "Kapan kamu tiba di Bandung?"\n• Kenapa benar: Menanyakan waktu lampau dengan kata kerja "arrive" -> gunakan "did".\n• Kenapa salah: "do" untuk kebiasaan rutin; "were" tidak dipasangkan dengan V1 "arrive"; "have" tidak cocok dengan "When" untuk titik waktu lampau.'
-      },
-      {
+        type: 'error_check',
         question: 'Choose the sentence with NO grammar mistake:',
-        options: ['She drank two glasses of water after jogging.', 'She drinked two glasses of water after jogging.', 'She did drank two glasses of water after jogging.', 'She drunk two glasses of water after jogging.'],
-        answer: 'She drank two glasses of water after jogging.',
-        explanation: 'Arti: "Dia minum dua gelas air setelah jogging."\n• Kenapa benar: Urutan irregular verb: drink (V1) – drank (V2) – drunk (V3). Kalimat positif lampau memakai V2 "drank".\n• Kenapa salah: "drinked" tidak ada; "did drank" dobel lampau; "drunk" adalah V3 (butuh have/has).'
+        options: [
+          'They were tired after the long meeting.',
+          'They was tired after the long meeting.',
+          'They did tired after the long meeting.',
+          'They are tired yesterday.'
+        ],
+        answer: 'They were tired after the long meeting.',
+        explanation: 'Arti: "Mereka lelah setelah rapat yang panjang."\n• Kenapa benar: "Tired" kata sifat, subjek jamak "they" di masa lampau -> "were".\n• Kenapa salah: "was" khusus tunggal; "did" butuh kata kerja utama; "are ... yesterday" salah tense.'
+      },
+      {
+        type: 'definition_en',
+        question: 'Which English definition describes the word "deadline"?',
+        options: [
+          'The latest time or date when something must be finished',
+          'A short break between two morning classes',
+          'A list of words with their meanings',
+          'A gift given on a birthday'
+        ],
+        answer: 'The latest time or date when something must be finished',
+        explanation: 'Arti: "deadline" = tenggat waktu.\n• Kenapa benar: Batas waktu terakhir penyelesaian tugas disebut "deadline".\n• Kenapa salah: Waktu istirahat (break), daftar kata (glossary/dictionary), dan hadiah (present) bukan arti "deadline".'
+      },
+      {
+        type: 'en_to_id',
+        question: 'Translate into accurate Bahasa Indonesia: "I put the keys on the table five minutes ago."',
+        options: [
+          'Saya meletakkan kunci itu di atas meja lima menit lalu.',
+          'Saya sedang mencari kunci itu di meja sekarang.',
+          'Saya selalu meletakkan kunci di laci setiap pagi.',
+          'Saya lupa membawa kunci itu kemarin.'
+        ],
+        answer: 'Saya meletakkan kunci itu di atas meja lima menit lalu.',
+        explanation: 'Arti: "put" (V1=V2=V3) + "five minutes ago" = lampau.\n• Kenapa benar: Menggambarkan tindakan meletakkan kunci yang sudah terjadi 5 menit lalu.\n• Kenapa salah: Opsi lain mengubah kata kerja menjadi mencari, selalu, atau lupa.'
+      },
+      {
+        type: 'fill_blank',
+        question: 'She _____ late to the first lecture this morning.',
+        options: ['was', 'were', 'did', 'is'],
+        answer: 'was',
+        explanation: 'Arti: "Dia terlambat ke kuliah pertama pagi tadi."\n• Kenapa benar: "Late" kata sifat, subjek tunggal "she", waktu sudah berlalu -> "was".\n• Kenapa salah: "were" untuk jamak; "did" butuh verb utama; "is" untuk masa sekarang.'
+      },
+      {
+        type: 'id_to_en',
+        question: 'Translate into the best English sentence: "Kapan kamu tiba di Bandung?"',
+        options: [
+          'When did you arrive in Bandung?',
+          'When do you arrived in Bandung?',
+          'When were you arrive in Bandung?',
+          'When did you arrived in Bandung?'
+        ],
+        answer: 'When did you arrive in Bandung?',
+        explanation: 'Arti: Pertanyaan titik waktu lampau.\n• Kenapa benar: Pola tanya: When + did + S + V1 ("arrive") + in Bandung.\n• Kenapa salah: "do you arrived" campur tense; "were you arrive" salah to be; "did you arrived" dobel lampau.'
+      },
+      {
+        type: 'error_check',
+        question: 'Spot the ONLY grammatically correct sentence:',
+        options: [
+          'My sister studied English from 2018 to 2022.',
+          'My sister studyed English from 2018 to 2022.',
+          'My sister did studied English from 2018 to 2022.',
+          'My sister studies English from 2018 to 2022.'
+        ],
+        answer: 'My sister studied English from 2018 to 2022.',
+        explanation: 'Arti: "Saudara perempuan saya belajar bahasa Inggris dari 2018 sampai 2022."\n• Kenapa benar: Konsonan + y pada "study" berubah jadi -ied -> "studied".\n• Kenapa salah: "studyed" salah ejaan; "did studied" salah bentuk; "studies" untuk rutinitas sekarang.'
       }
     ], `${todayKey}:grammar:dasar:1`),
     source: 'fallback'
@@ -293,124 +443,194 @@ function makeDasarPresentContinuous(todayKey) {
     usageNotes: 'Hati-hati dengan kata kerja keadaan (stative verbs) seperti know, like, want, believe, understand — kata-kata ini biasanya TIDAK memakai bentuk -ing (salah: "I am knowing him", benar: "I know him").',
     quizzes: balanceQuizItems([
       {
+        type: 'fill_blank',
         question: 'Look! The baby _____ peacefully on the sofa.',
         options: ['is sleeping', 'sleeps', 'sleeping', 'are sleeping'],
         answer: 'is sleeping',
-        explanation: 'Arti: "Lihat! Bayi itu sedang tidur nyenyak di sofa."\n• Kenapa benar: Kata "Look!" menandakan kejadian berlangsung saat ini, dan subjek "The baby" tunggal -> "is sleeping".\n• Kenapa salah: "sleeps" untuk kebiasaan rutin; "sleeping" kehilangan to be "is"; "are sleeping" untuk subjek jamak.'
+        explanation: 'Arti: "Lihat! Bayi itu sedang tidur nyenyak di sofa."\n• Kenapa benar: "Look!" menandakan sedang terjadi sekarang; "The baby" tunggal -> "is sleeping".\n• Kenapa salah: "sleeps" rutinitas; "sleeping" kurang to be; "are sleeping" untuk jamak.'
       },
       {
-        question: 'I _____ an email to the dean right now.',
-        options: ['am writing', 'write', 'writing', 'is writing'],
-        answer: 'am writing',
-        explanation: 'Arti: "Saya sedang menulis email kepada dekan sekarang."\n• Kenapa benar: "Right now" -> Present Continuous. Subjek "I" selalu berpasangan dengan "am" + "writing".\n• Kenapa salah: "write" kebiasaan; "writing" tanpa "am"; "is writing" bukan pasangan "I".'
+        type: 'synonym_antonym',
+        question: 'Choose the closest SYNONYM of "right now" in: "I am writing an email right now."',
+        options: ['At this moment', 'Next week', 'Last night', 'Usually'],
+        answer: 'At this moment',
+        explanation: 'Arti: "Saya sedang menulis email saat ini."\n• Kenapa benar: "right now" berarti tepat detik ini, sinonim terdekatnya "At this moment".\n• Kenapa salah: "Next week" (minggu depan), "Last night" (tadi malam), "Usually" (biasanya) berbeda waktu.'
       },
       {
-        question: 'They _____ football in the yard at the moment.',
-        options: ['are playing', 'is playing', 'play', 'plays'],
-        answer: 'are playing',
-        explanation: 'Arti: "Mereka sedang bermain sepak bola di halaman saat ini."\n• Kenapa benar: "At the moment" = sedang berlangsung. Subjek jamak "they" memakai "are playing".\n• Kenapa salah: "is playing" untuk tunggal; "play/plays" untuk kebiasaan.'
+        type: 'en_to_id',
+        question: 'Translate into accurate Bahasa Indonesia: "Be quiet! The students are taking their exam."',
+        options: [
+          'Harap tenang! Para mahasiswa sedang mengerjakan ujian mereka.',
+          'Harap tenang! Para mahasiswa sudah selesai ujian.',
+          'Harap tenang! Para mahasiswa akan ujian besok.',
+          'Harap tenang! Para mahasiswa tidak suka ujian.'
+        ],
+        answer: 'Harap tenang! Para mahasiswa sedang mengerjakan ujian mereka.',
+        explanation: 'Arti: "are taking" = sedang berlangsung.\n• Kenapa benar: Tepat menggambarkan aktivitas yang sedang terjadi saat diucapkan.\n• Kenapa salah: Opsi lain menggeser menjadi selesai, besok, atau tidak suka.'
       },
       {
-        question: 'Be quiet! The students _____ their final exam.',
-        options: ['are taking', 'take', 'took', 'is taking'],
-        answer: 'are taking',
-        explanation: 'Arti: "Harap tenang! Para mahasiswa sedang mengerjakan ujian akhir mereka."\n• Kenapa benar: "Be quiet!" memberi konteks kejadian sedang berlangsung detik ini, dan "students" jamak -> "are taking".\n• Kenapa salah: "take" rutinitas; "took" lampau; "is taking" untuk subjek tunggal.'
+        type: 'definition_en',
+        question: 'Which English definition best matches the word "temporary"?',
+        options: [
+          'Lasting only for a short time, not permanent',
+          'Never changing forever',
+          'Very expensive to buy',
+          'Difficult to understand'
+        ],
+        answer: 'Lasting only for a short time, not permanent',
+        explanation: 'Arti: "temporary" = sementara.\n• Kenapa benar: Present Continuous sering dipakai untuk situasi sementara ("staying at a hotel this week").\n• Kenapa salah: "Never changing" = permanen (antonimnya!); mahal dan sulit dipahami bukan arti "temporary".'
       },
       {
-        question: 'She _____ not listening to music; she is studying.',
-        options: ['is', 'are', 'does', 'do'],
-        answer: 'is',
-        explanation: 'Arti: "Dia tidak sedang mendengarkan musik; dia sedang belajar."\n• Kenapa benar: Sebelum V-ing ("listening") dengan subjek "she", to be yang tepat adalah "is".\n• Kenapa salah: "are" untuk jamak; "does/do" hanya dipakai bersama V1 dasar (listen), bukan V-ing.'
-      },
-      {
-        question: '_____ you waiting for the bus?',
-        options: ['Are', 'Do', 'Is', 'Am'],
-        answer: 'Are',
-        explanation: 'Arti: "Apakah kamu sedang menunggu bus?"\n• Kenapa benar: Ada V-ing "waiting" dan subjek "you" -> kalimat tanya diawali "Are".\n• Kenapa salah: "Do" butuh V1 "wait"; "Is" untuk he/she/it; "Am" untuk "I".'
-      },
-      {
-        question: 'Listen! Someone _____ at the door.',
+        type: 'fill_blank',
+        question: 'Listen! Someone _____ at the front door.',
         options: ['is knocking', 'knocks', 'knocking', 'are knocking'],
         answer: 'is knocking',
-        explanation: 'Arti: "Dengar! Seseorang sedang mengetuk pintu."\n• Kenapa benar: "Listen!" -> aksi sedang terjadi saat ini. "Someone" selalu dianggap subjek tunggal -> "is knocking".\n• Kenapa salah: "knocks" rutinitas; "knocking" tanpa to be; "are knocking" salah karena "someone" tunggal.'
+        explanation: 'Arti: "Dengar! Seseorang sedang mengetuk pintu depan."\n• Kenapa benar: "Someone" selalu dianggap subjek tunggal + "Listen!" -> "is knocking".\n• Kenapa salah: "knocks" rutinitas; "knocking" tanpa to be; "are knocking" salah karena "someone" tunggal.'
       },
       {
-        question: 'I _____ the answer to that difficult question right now.',
+        type: 'id_to_en',
+        question: 'Translate into the best English sentence: "Di luar sedang hujan sekarang."',
+        options: [
+          'It is raining outside right now.',
+          'It rains outside right now.',
+          'It raining outside right now.',
+          'It is rain outside right now.'
+        ],
+        answer: 'It is raining outside right now.',
+        explanation: 'Arti: Cuaca yang sedang berlangsung sekarang.\n• Kenapa benar: Subject "It" + to be "is" + V-ing "raining".\n• Kenapa salah: "rains" rutinitas; "raining" kurang "is"; "is rain" tidak memakai -ing.'
+      },
+      {
+        type: 'error_check',
+        question: 'Choose the ONLY grammatically correct sentence:',
+        options: [
+          'They are making a cake right now.',
+          'They making a cake right now.',
+          'They are makeing a cake right now.',
+          'They is making a cake right now.'
+        ],
+        answer: 'They are making a cake right now.',
+        explanation: 'Arti: "Mereka sedang membuat kue sekarang."\n• Kenapa benar: Huruf -e sunyi pada "make" dihapus sebelum -ing -> "making", pasangan "They are".\n• Kenapa salah: Opsi lain kehilangan "are", salah ejaan "makeing", atau salah to be "is".'
+      },
+      {
+        type: 'synonym_antonym',
+        question: 'Choose the ANTONYM (opposite) of "noisy" in: "The class is quiet now."',
+        options: ['Quiet', 'Crowded', 'Bright', 'Modern'],
+        answer: 'Quiet',
+        explanation: 'Arti: "Kelasnya tenang sekarang."\n• Kenapa benar: "noisy" (ramai/berisik) berlawanan dengan "Quiet" (tenang/hening).\n• Kenapa salah: "Crowded" (padat), "Bright" (terang), dan "Modern" bukan lawan kata "noisy".'
+      },
+      {
+        type: 'fill_blank',
+        question: 'I _____ the answer to that question right now.',
         options: ['know', 'am knowing', 'knowing', 'is knowing'],
         answer: 'know',
-        explanation: 'Arti: "Saya tahu jawaban untuk pertanyaan sulit itu sekarang."\n• Kenapa benar: "Know" adalah stative verb (kata kerja pikiran/pengetahuan) yang TIDAK dipakai dalam bentuk -ing. Jadi gunakan Simple Present "know".\n• Kenapa salah: "am knowing" terdengar tidak alami dalam bahasa Inggris baku; "knowing/is knowing" salah struktur.'
+        explanation: 'Arti: "Saya tahu jawaban pertanyaan itu sekarang."\n• Kenapa benar: "Know" adalah stative verb (keadaan pikiran), sehingga TIDAK memakai bentuk -ing.\n• Kenapa salah: "am knowing" tidak alami dalam bahasa Inggris baku.'
       },
       {
-        question: 'What _____ he cooking in the kitchen? It smells delicious!',
-        options: ['is', 'are', 'does', 'do'],
-        answer: 'is',
-        explanation: 'Arti: "Apa yang sedang dia masak di dapur? Aromanya enak sekali!"\n• Kenapa benar: Karena diikuti V-ing ("cooking") dan subjek "he", gunakan to be "is".\n• Kenapa salah: "are" untuk jamak; "does/do" hanya untuk V1 dasar.'
+        type: 'definition_en',
+        question: 'Choose the word matching this English definition: "To make a picture or plan clear so other people can understand it."',
+        options: ['Explain', 'Sleep', 'Drop', 'Whisper'],
+        answer: 'Explain',
+        explanation: 'Arti: "Explain" = menjelaskan.\n• Kenapa benar: Membantu orang lain memahami sesuatu secara jelas disebut "explain".\n• Kenapa salah: "Sleep" = tidur; "Drop" = menjatuhkan; "Whisper" = berbisik.'
       },
       {
-        question: 'We _____ ready for the trip — we are packing our bags now.',
-        options: ['are getting', 'get', 'getting', 'is getting'],
-        answer: 'are getting',
-        explanation: 'Arti: "Kami sedang bersiap-siap untuk perjalanan — kami sedang mengemas tas sekarang."\n• Kenapa benar: Proses yang sedang berjalan sekarang dengan subjek "we" memakai "are getting".\n• Kenapa salah: "get" rutinitas; "getting" butuh to be; "is getting" salah untuk "we".'
+        type: 'en_to_id',
+        question: 'Translate into accurate Bahasa Indonesia: "My friend is staying in a hotel this week."',
+        options: [
+          'Teman saya sedang menginap di hotel minggu ini.',
+          'Teman saya tinggal permanen di hotel itu.',
+          'Teman saya menginap di hotel bulan lalu.',
+          'Teman saya bekerja sebagai manajer hotel.'
+        ],
+        answer: 'Teman saya sedang menginap di hotel minggu ini.',
+        explanation: 'Arti: Situasi sementara ("this week").\n• Kenapa benar: "is staying ... this week" menyatakan tempat menginap sementara minggu ini.\n• Kenapa salah: Permanen memakai "lives/stays", bulan lalu = lampau.'
       },
       {
-        question: 'My friend _____ in a hotel this week while his house is renovated.',
-        options: ['is staying', 'stays', 'staying', 'are staying'],
-        answer: 'is staying',
-        explanation: 'Arti: "Teman saya sedang menginap di hotel minggu ini sementara rumahnya direnovasi."\n• Kenapa benar: Present Continuous juga dipakai untuk situasi sementara ("this week") -> "is staying".\n• Kenapa salah: "stays" untuk tempat tinggal permanen; "staying" tanpa to be; "are staying" salah untuk tunggal.'
+        type: 'fill_blank',
+        question: 'She is wearing a warm _____ because it is cold outside.',
+        options: ['jacket', 'umbrella', 'dictionary', 'spoon'],
+        answer: 'jacket',
+        explanation: 'Arti: "Dia sedang mengenakan jaket hangat karena di luar dingin."\n• Kenapa benar: Kata acak dalam kalimat ini menguji kosakata logis: benda hangat yang dipakai ("wearing") saat dingin adalah "jacket".\n• Kenapa salah: "umbrella" (payung) bukan pakaian hangat; "dictionary" (kamus) dan "spoon" (sendok) tidak masuk akal dipakai.'
       },
       {
-        question: 'Please take an umbrella; it _____ outside right now.',
-        options: ['is raining', 'rains', 'rained', 'rain'],
-        answer: 'is raining',
-        explanation: 'Arti: "Tolong bawa payung; di luar sedang hujan sekarang."\n• Kenapa benar: "Right now" menandakan hujan sedang berlangsung -> "is raining".\n• Kenapa salah: "rains" kebiasaan; "rained" lampau; "rain" tanpa -s dan bukan continuous.'
+        type: 'id_to_en',
+        question: 'Translate into the best English sentence: "Mengapa kamu tertawa begitu keras?"',
+        options: [
+          'Why are you laughing so loudly?',
+          'Why do you laughing so loudly?',
+          'Why is you laughing so loudly?',
+          'Why are you laugh so loudly?'
+        ],
+        answer: 'Why are you laughing so loudly?',
+        explanation: 'Arti: Pertanyaan aktivitas yang sedang berlangsung.\n• Kenapa benar: Why + are + you + V-ing ("laughing").\n• Kenapa salah: "do you laughing" salah kata bantu; "is you" salah to be; "are you laugh" kurang -ing.'
       },
       {
-        question: 'She _____ a blue jacket today.',
-        options: ['is wearing', 'wear', 'wearing', 'are wearing'],
-        answer: 'is wearing',
-        explanation: 'Arti: "Dia sedang mengenakan jaket biru hari ini."\n• Kenapa benar: Pakaian yang dipakai hari ini memakai Present Continuous "is wearing".\n• Kenapa salah: "wear" kurang -s dan bukan continuous; "wearing" tanpa to be; "are wearing" untuk jamak.'
-      },
-      {
+        type: 'error_check',
         question: 'Choose the correct spelling of the V-ing form of "run":',
         options: ['running', 'runing', 'runnging', 'runn'],
         answer: 'running',
-        explanation: 'Arti: "running" = sedang berlari.\n• Kenapa benar: Kata kerja satu suku kata berpola konsonan–vokal–konsonan (r-u-n) menggandakan konsonan terakhir sebelum -ing -> "running".\n• Kenapa salah: "runing" kurang satu huruf "n"; opsi lain salah ejaan.'
+        explanation: 'Arti: "running" = sedang berlari.\n• Kenapa benar: Pola CVC satu suku kata (r-u-n) menggandakan konsonan akhir sebelum -ing -> "running".\n• Kenapa salah: "runing" kurang satu "n"; lainnya salah ejaan.'
       },
       {
-        question: 'The teacher _____ the new grammar topic on the board now.',
-        options: ['is explaining', 'explains', 'explain', 'explaining'],
-        answer: 'is explaining',
-        explanation: 'Arti: "Guru itu sedang menjelaskan topik grammar baru di papan tulis sekarang."\n• Kenapa benar: Subjek tunggal "The teacher" + "now" -> "is explaining".\n• Kenapa salah: "explains" rutinitas; "explain" kurang -s; "explaining" kurang to be "is".'
+        type: 'synonym_antonym',
+        question: 'Choose the closest SYNONYM of "peacefully" in: "The baby is sleeping peacefully."',
+        options: ['Calmly', 'Loudly', 'Angrily', 'Quickly'],
+        answer: 'Calmly',
+        explanation: 'Arti: "Bayi itu sedang tidur dengan tenang."\n• Kenapa benar: "peacefully" bersinonim dengan "Calmly" (dengan tenang/damai).\n• Kenapa salah: "Loudly" = keras (berlawanan!); "Angrily" = marah; "Quickly" = cepat.'
       },
       {
+        type: 'definition_en',
+        question: 'Which English definition best explains "discussion"?',
+        options: [
+          'A conversation where people share ideas about a topic',
+          'A quiet place where you keep books',
+          'A long sleep during the afternoon',
+          'A mistake made in spelling'
+        ],
+        answer: 'A conversation where people share ideas about a topic',
+        explanation: 'Arti: "discussion" = diskusi.\n• Kenapa benar: Percakapan berbagi ide tentang suatu topik disebut "discussion".\n• Kenapa salah: Tempat buku = library; tidur siang = nap; salah eja = typo.'
+      },
+      {
+        type: 'en_to_id',
+        question: 'Translate into accurate Bahasa Indonesia: "I want to drink warm tea this afternoon."',
+        options: [
+          'Saya ingin minum teh hangat sore ini.',
+          'Saya sedang membuat teh dingin pagi ini.',
+          'Saya sudah minum teh hangat kemarin.',
+          'Saya tidak suka teh hangat setiap sore.'
+        ],
+        answer: 'Saya ingin minum teh hangat sore ini.',
+        explanation: 'Arti: "want" (stative verb) = ingin; "warm tea" = teh hangat.\n• Kenapa benar: Menyampaikan keinginan minum teh hangat sore ini.\n• Kenapa salah: Opsi lain mengubah kata kerja, suhu teh, atau waktunya.'
+      },
+      {
+        type: 'fill_blank',
         question: 'Are the laptops _____ properly right now?',
         options: ['working', 'work', 'worked', 'works'],
         answer: 'working',
-        explanation: 'Arti: "Apakah laptop-laptop itu berfungsi dengan baik sekarang?"\n• Kenapa benar: Kalimat tanya sudah diawali "Are", maka kata kerjanya wajib berbentuk V-ing: "working".\n• Kenapa salah: "work/works/worked" tidak boleh dipasangkan dengan "Are" untuk kalimat aktif continuous.'
+        explanation: 'Arti: "Apakah laptop-laptop itu berfungsi dengan baik sekarang?"\n• Kenapa benar: Setelah "Are" dalam kalimat tanya aktif continuous wajib diikuti V-ing "working".\n• Kenapa salah: "work/works/worked" tidak cocok langsung setelah "Are".'
       },
       {
-        question: 'I _____ to drink warm tea this afternoon.',
-        options: ['want', 'am wanting', 'wanting', 'is wanting'],
-        answer: 'want',
-        explanation: 'Arti: "Saya ingin minum teh hangat sore ini."\n• Kenapa benar: "Want" adalah stative verb (keinginan/perasaan), jadi tidak lazim memakai -ing -> cukup "want".\n• Kenapa salah: "am wanting" bukan penggunaan bahasa Inggris yang alami.'
+        type: 'id_to_en',
+        question: 'Translate into the best English sentence: "Apakah kamu sedang menunggu bus?"',
+        options: [
+          'Are you waiting for the bus?',
+          'Do you waiting for the bus?',
+          'Is you waiting for the bus?',
+          'Are you wait for the bus?'
+        ],
+        answer: 'Are you waiting for the bus?',
+        explanation: 'Arti: Tanya sedang menunggu.\n• Kenapa benar: Are + you + waiting + for the bus.\n• Kenapa salah: "Do" tidak berpasangan dengan V-ing; "Is" bukan pasangan "you"; "wait" kurang -ing.'
       },
       {
-        question: 'Choose the correct spelling of the V-ing form of "sit":',
-        options: ['sitting', 'siting', 'sittng', 'siteing'],
-        answer: 'sitting',
-        explanation: 'Arti: "sitting" = sedang duduk.\n• Kenapa benar: Pola CVC satu suku kata (s-i-t) menggandakan huruf "t" -> "sitting".\n• Kenapa salah: "siting" berbeda arti (menempatkan lokasi), bukan bentuk continuous dari "sit".'
-      },
-      {
-        question: 'Why _____ you laughing so loudly?',
-        options: ['are', 'do', 'is', 'did'],
-        answer: 'are',
-        explanation: 'Arti: "Mengapa kamu tertawa begitu keras?"\n• Kenapa benar: Kata kerja "laughing" (V-ing) dengan subjek "you" wajib memakai to be "are".\n• Kenapa salah: "do/did" hanya untuk V1 dasar; "is" bukan pasangan "you".'
-      },
-      {
-        question: 'Choose the sentence with NO grammar mistake:',
-        options: ['They are making a cake in the kitchen right now.', 'They making a cake in the kitchen right now.', 'They are makeing a cake in the kitchen right now.', 'They is making a cake in the kitchen right now.'],
-        answer: 'They are making a cake in the kitchen right now.',
-        explanation: 'Arti: "Mereka sedang membuat kue di dapur sekarang."\n• Kenapa benar: Kata "make" berakhiran huruf -e sunyi, sehingga huruf -e dihapus sebelum menambah -ing -> "making", dengan pasangan "They are".\n• Kenapa salah: opsi kedua kurang "are"; "makeing" salah ejaan; "They is" salah to be.'
+        type: 'error_check',
+        question: 'Spot the ONLY grammatically correct sentence:',
+        options: [
+          'He is sitting near the window right now.',
+          'He is siting near the window right now.',
+          'He sitting near the window right now.',
+          'He are sitting near the window right now.'
+        ],
+        answer: 'He is sitting near the window right now.',
+        explanation: 'Arti: "Dia sedang duduk di dekat jendela sekarang."\n• Kenapa benar: "sit" -> "sitting" (ganda t), dengan "He is".\n• Kenapa salah: "siting" salah ejaan/arti; opsi ketiga kurang "is"; "He are" salah to be.'
       }
     ], `${todayKey}:grammar:dasar:2`),
     source: 'fallback'
@@ -432,124 +652,199 @@ function makeDasarArticles(todayKey) {
     usageNotes: 'Ingat patokan utamanya adalah BUNYI pengucapan, bukan huruf pertama! "University" dibaca /juː.../ (bunyi konsonan y) -> "a university". "Hour" dibaca /aʊər/ (h sunyi, bunyi vokal) -> "an hour".',
     quizzes: balanceQuizItems([
       {
+        type: 'fill_blank',
         question: 'I waited for _____ hour at the campus gate.',
         options: ['an', 'a', 'the', 'many'],
         answer: 'an',
-        explanation: 'Arti: "Saya menunggu selama satu jam di gerbang kampus."\n• Kenapa benar: Huruf "h" pada "hour" tidak dibaca (silent h), sehingga dimulai bunyi vokal /aʊər/ -> pakai "an".\n• Kenapa salah: "a" hanya untuk bunyi konsonan; "the" mengubah makna jadi jam tertentu; "many" butuh benda jamak "hours".'
+        explanation: 'Arti: "Saya menunggu selama satu jam di gerbang kampus."\n• Kenapa benar: Huruf "h" pada "hour" tidak dibaca (silent h), jadi bunyi awalnya vokal -> "an".\n• Kenapa salah: "a" khusus bunyi konsonan; "the" mengubah jadi jam tertentu; "many" butuh jamak "hours".'
       },
       {
+        type: 'synonym_antonym',
+        question: 'Choose the closest SYNONYM of "honest" in: "Budi is an honest lecturer."',
+        options: ['Truthful', 'Greedy', 'Careless', 'Rude'],
+        answer: 'Truthful',
+        explanation: 'Arti: "Budi adalah dosen yang jujur."\n• Kenapa benar: "honest" (jujur) bersinonim dengan "Truthful".\n• Kenapa salah: "Greedy" (tamak), "Careless" (ceroboh), dan "Rude" (kasar) bernuansa negatif.'
+      },
+      {
+        type: 'en_to_id',
+        question: 'Translate into accurate Bahasa Indonesia: "Could you close the door, please?"',
+        options: [
+          'Tolong tutup pintunya ya?',
+          'Tolong buka jendelanya ya?',
+          'Apakah ada pintu di sana?',
+          'Dia sudah menutup pintu itu kemarin.'
+        ],
+        answer: 'Tolong tutup pintunya ya?',
+        explanation: 'Arti: "the door" = pintu tertentu yang sama-sama diketahui.\n• Kenapa benar: Permintaan sopan meminta menutup pintu tersebut.\n• Kenapa salah: Opsi lain mengubah kata kerja/objek/waktu.'
+      },
+      {
+        type: 'definition_en',
+        question: 'Which English definition best explains "essential"?',
+        options: [
+          'Completely necessary and very important',
+          'Hard to carry because it is heavy',
+          'Only useful on rainy days',
+          'Easy to forget immediately'
+        ],
+        answer: 'Completely necessary and very important',
+        explanation: 'Arti: "essential" = sangat penting / mutlak diperlukan.\n• Kenapa benar: Sesuatu yang mutlak dibutuhkan disebut "essential".\n• Kenapa salah: Berat (heavy), berguna saat hujan, dan mudah lupa bukan makna "essential".'
+      },
+      {
+        type: 'fill_blank',
         question: 'She teaches at _____ university in Yogyakarta.',
         options: ['a', 'an', 'the', 'some'],
         answer: 'a',
-        explanation: 'Arti: "Dia mengajar di sebuah universitas di Yogyakarta."\n• Kenapa benar: "University" diawali bunyi konsonan /juː/ (seperti "y"), sehingga memakai "a", bukan "an".\n• Kenapa salah: "an" khusus bunyi vokal; "the" dipakai jika universitasnya sudah spesifik disebut sebelumnya; "some" tidak untuk tunggal.'
+        explanation: 'Arti: "Dia mengajar di sebuah universitas di Yogyakarta."\n• Kenapa benar: "University" diawali bunyi konsonan /juː/ (seperti "y") -> pakai "a".\n• Kenapa salah: "an" khusus bunyi vokal; "some" tidak untuk benda tunggal.'
       },
       {
-        question: 'Could you close _____ door, please? It is windy.',
-        options: ['the', 'a', 'an', 'any'],
-        answer: 'the',
-        explanation: 'Arti: "Tolong tutup pintunya ya, sedang berangin."\n• Kenapa benar: Pembicara dan pendengar sama-sama tahu pintu mana yang dimaksud (di ruangan itu), jadi wajib pakai "the".\n• Kenapa salah: "a" berarti pintu acak mana saja; "an" salah bunyi; "any" tidak sesuai permintaan spesifik ini.'
+        type: 'id_to_en',
+        question: 'Translate into the best English sentence: "Dia adalah mahasiswa terbaik di kelas kami."',
+        options: [
+          'He is the best student in our class.',
+          'He is a best student in our class.',
+          'He is best student in our class.',
+          'He is an best student in our class.'
+        ],
+        answer: 'He is the best student in our class.',
+        explanation: 'Arti: Superlatif "best" (terbaik).\n• Kenapa benar: Bentuk superlatif wajib memakai artikel "the" -> "the best student".\n• Kenapa salah: "a/an" atau tanpa artikel tidak gramatikal di depan superlatif.'
       },
       {
-        question: '_____ sun rises early in the dry season.',
-        options: ['The', 'A', 'An', 'Some'],
-        answer: 'The',
-        explanation: 'Arti: "Matahari terbit lebih awal pada musim kemarau."\n• Kenapa benar: Karena di bumi kita hanya ada satu matahari (unik), benda unik selalu memakai "The".\n• Kenapa salah: "A/An" seolah ada banyak matahari; "Some" tidak cocok untuk benda tunggal unik.'
+        type: 'error_check',
+        question: 'Choose the ONLY grammatically correct sentence:',
+        options: [
+          'I bought an orange and a banana at the market.',
+          'I bought a orange and an banana at the market.',
+          'I bought orange and banana at market.',
+          'I bought an orange and a banana at market.'
+        ],
+        answer: 'I bought an orange and a banana at the market.',
+        explanation: 'Arti: "Saya membeli sebuah jeruk dan sebuah pisang di pasar."\n• Kenapa benar: "orange" vokal -> "an"; "banana" konsonan -> "a"; "at the market" baku.\n• Kenapa salah: Opsi lain menukar a/an atau menghapus artikel wajib.'
       },
       {
-        question: 'He eats _____ apple every morning before teaching.',
-        options: ['an', 'a', 'the', 'no article'],
-        answer: 'an',
-        explanation: 'Arti: "Dia makan sebuah apel setiap pagi sebelum mengajar."\n• Kenapa benar: "Apple" benda tunggal yang bisa dihitung dan diawali bunyi vokal /æ/ -> pakai "an".\n• Kenapa salah: "a" salah bunyi; "the" tidak perlu karena belum spesifik apel mana; tanpa artikel salah untuk kata benda tunggal countable.'
+        type: 'synonym_antonym',
+        question: 'Choose the ANTONYM (opposite) of "useful" in: "We had a useful discussion."',
+        options: ['Useless', 'Helpful', 'Valuable', 'Clear'],
+        answer: 'Useless',
+        explanation: 'Arti: "Kami melakukan diskusi yang bermanfaat."\n• Kenapa benar: "useful" (bermanfaat) berlawanan dengan "Useless" (sia-sia/tidak berguna).\n• Kenapa salah: "Helpful" & "Valuable" justru sinonimnya; "Clear" = jelas.'
       },
       {
-        question: 'Budi is _____ honest lecturer respected by students.',
-        options: ['an', 'a', 'the', 'few'],
-        answer: 'an',
-        explanation: 'Arti: "Budi adalah dosen jujur yang dihormati mahasiswa."\n• Kenapa benar: "Honest" dibaca /ˈɒnɪst/ (huruf h sunyi -> bunyi vokal), jadi wajib pakai "an".\n• Kenapa salah: "a" khusus bunyi konsonan; "the" dipakai bila ada penjelas unik; "few" untuk jamak.'
+        type: 'fill_blank',
+        question: 'Take an umbrella; the sky looks dark and it might _____ soon.',
+        options: ['rain', 'shine', 'freeze', 'laugh'],
+        answer: 'rain',
+        explanation: 'Arti: "Bawa payung; langit terlihat gelap dan mungkin akan segera hujan."\n• Kenapa benar: Kata acak kontekstual: petunjuk "umbrella" + "dark sky" mengarah ke "rain" (hujan).\n• Kenapa salah: "shine" (bersinar), "freeze" (membeku), dan "laugh" (tertawa) tidak nyambung dengan petunjuk payung.'
       },
       {
-        question: '_____ books are essential for lifelong learning.',
-        options: ['(tanpa artikel)', 'A', 'An', 'The'],
-        answer: '(tanpa artikel)',
-        explanation: 'Arti: "Buku (secara umum) sangat penting untuk belajar sepanjang hayat."\n• Kenapa benar: Saat membicarakan benda jamak secara umum, bahasa Inggris tidak memakai artikel di depannya.\n• Kenapa salah: "A/An" hanya untuk tunggal; "The books" berarti hanya sekelompok buku tertentu saja.'
+        type: 'definition_en',
+        question: 'Choose the word matching this English definition: "Something that protects you from rain or strong sun."',
+        options: ['Umbrella', 'Uniform', 'Notebook', 'Wallet'],
+        answer: 'Umbrella',
+        explanation: 'Arti: "Umbrella" = payung.\n• Kenapa benar: Pelindung dari hujan/panas matahari adalah "umbrella".\n• Kenapa salah: "Uniform" = seragam; "Notebook" = buku catatan; "Wallet" = dompet.'
       },
       {
+        type: 'en_to_id',
+        question: 'Translate into accurate Bahasa Indonesia: "Books are essential for lifelong learning."',
+        options: [
+          'Buku sangat penting untuk belajar sepanjang hayat.',
+          'Buku itu mahal untuk dibeli oleh mahasiswa.',
+          'Hanya buku sejarah yang berguna untuk belajar.',
+          'Buku-buku itu sudah hilang di perpustakaan.'
+        ],
+        answer: 'Buku sangat penting untuk belajar sepanjang hayat.',
+        explanation: 'Arti: Benda jamak umum ("Books" tanpa artikel) = buku secara umum.\n• Kenapa benar: Menerjemahkan "essential" (sangat penting) dan "lifelong learning" (belajar sepanjang hayat) secara akurat.\n• Kenapa salah: Opsi lain menambah makna yang tidak ada (mahal, sejarah, hilang).'
+      },
+      {
+        type: 'fill_blank',
         question: 'I saw a cat in the garden. _____ cat looked very hungry.',
         options: ['The', 'A', 'An', '(tanpa artikel)'],
         answer: 'The',
-        explanation: 'Arti: "Saya melihat seekor kucing di kebun. Kucing itu terlihat sangat lapar."\n• Kenapa benar: Pada kalimat pertama kucing baru disebut ("a cat"). Saat disebut ulang di kalimat kedua, ia sudah spesifik -> pakai "The".\n• Kenapa salah: "A" berarti kucing lain yang berbeda; "An" salah bunyi; tanpa artikel salah untuk benda tunggal countable.'
+        explanation: 'Arti: "Saya melihat seekor kucing di kebun. Kucing itu tampak sangat lapar."\n• Kenapa benar: Saat benda yang sudah diperkenalkan disebut ulang, gunakan "The".\n• Kenapa salah: "A" mengacu ke kucing lain yang berbeda.'
       },
       {
-        question: 'My friend plays _____ guitar every weekend.',
-        options: ['the', 'a', 'an', 'some'],
-        answer: 'the',
-        explanation: 'Arti: "Teman saya bermain gitar setiap akhir pekan."\n• Kenapa benar: Dalam bahasa Inggris, aktivitas memainkan alat musik memakai "play the + nama alat musik" ("play the guitar", "play the piano").\n• Kenapa salah: "a/an" biasanya dipakai jika menunjuk satu unit gitar fisik (misal: "buy a guitar").'
+        type: 'id_to_en',
+        question: 'Translate into the best English sentence: "Dia ingin menjadi seorang insinyur."',
+        options: [
+          'She wants to become an engineer.',
+          'She wants to become engineer.',
+          'She wants to become a engineer.',
+          'She want to become an engineer.'
+        ],
+        answer: 'She wants to become an engineer.',
+        explanation: 'Arti: Profesi tunggal wajib memakai a/an.\n• Kenapa benar: "She wants" + "an engineer" (bunyi vokal /e/).\n• Kenapa salah: Tanpa artikel tidak baku; "a engineer" salah bunyi; "She want" kurang -s.'
       },
       {
-        question: 'We need _____ umbrella because it is raining.',
-        options: ['an', 'a', 'the', 'many'],
-        answer: 'an',
-        explanation: 'Arti: "Kita butuh sebuah payung karena sedang hujan."\n• Kenapa benar: "Umbrella" tunggal dan dimulai bunyi vokal /ʌm-/ -> "an".\n• Kenapa salah: "a" salah bunyi; "many" untuk benda jamak.'
-      },
-      {
-        question: 'She is wearing _____ uniform today.',
-        options: ['a', 'an', 'the', 'much'],
-        answer: 'a',
-        explanation: 'Arti: "Dia memakai seragam hari ini."\n• Kenapa benar: "Uniform" dimulai bunyi konsonan /juː/ (seperti "y"), sehingga memakai "a", bukan "an".\n• Kenapa salah: "an" salah karena bukan bunyi vokal; "much" hanya untuk benda tak terhitung.'
-      },
-      {
-        question: '_____ water is necessary for all living things.',
-        options: ['(tanpa artikel)', 'A', 'An', 'The'],
-        answer: '(tanpa artikel)',
-        explanation: 'Arti: "Air (secara umum) penting bagi semua makhluk hidup."\n• Kenapa benar: "Water" benda tak terhitung (uncountable) yang dibahas secara umum -> tidak pakai artikel.\n• Kenapa salah: "A/An" tidak boleh untuk uncountable; "The water" berarti air tertentu saja (misal air di gelas itu).'
-      },
-      {
-        question: 'He is _____ best student in our English class.',
-        options: ['the', 'a', 'an', '(tanpa artikel)'],
-        answer: 'the',
-        explanation: 'Arti: "Dia adalah mahasiswa terbaik di kelas bahasa Inggris kami."\n• Kenapa benar: Bentuk superlatif (best, tallest, most useful) selalu wajib didahului artikel "the".\n• Kenapa salah: "a/an" atau tanpa artikel membuat kalimat tidak gramatikal di depan superlatif.'
-      },
-      {
-        question: 'Do you have _____ pen I can borrow for a minute?',
-        options: ['a', 'an', 'the', 'many'],
-        answer: 'a',
-        explanation: 'Arti: "Apakah kamu punya pulpen yang bisa kupinjam sebentar?"\n• Kenapa benar: Meminta satu pulpen mana saja (belum spesifik) + bunyi konsonan /p/ -> "a".\n• Kenapa salah: "an" untuk bunyi vokal; "the" hanya jika menunjuk pulpen tertentu; "many" butuh "pens".'
-      },
-      {
-        question: 'We had _____ useful discussion after the seminar.',
-        options: ['a', 'an', 'many', '(tanpa artikel)'],
-        answer: 'a',
-        explanation: 'Arti: "Kami melakukan diskusi yang bermanfaat setelah seminar."\n• Kenapa benar: Kata di belakang artikel adalah "useful" yang berbunyi /juː/ (konsonan), jadi gunakan "a", bukan "an".\n• Kenapa salah: Banyak pelajar terjebak huruf "u" lalu memilih "an" — patokan yang benar adalah bunyi pengucapan!'
-      },
-      {
-        question: 'She wants to become _____ engineer.',
-        options: ['an', 'a', 'the', '(tanpa artikel)'],
-        answer: 'an',
-        explanation: 'Arti: "Dia ingin menjadi seorang insinyur."\n• Kenapa benar: Menyebut profesi tunggal dalam bahasa Inggris wajib memakai "a/an". "Engineer" mulai bunyi vokal /e/ -> "an".\n• Kenapa salah: Tanpa artikel adalah kesalahan umum penutur Indonesia ("become engineer"); "a" salah bunyi.'
-      },
-      {
-        question: 'Please put your bag on _____ table near the window.',
-        options: ['the', 'a', 'an', 'many'],
-        answer: 'the',
-        explanation: 'Arti: "Tolong letakkan tasmu di meja dekat jendela itu."\n• Kenapa benar: Frasa "near the window" memperjelas meja spesifik mana yang dimaksud -> wajib pakai "the".\n• Kenapa salah: "a" terlalu umum karena sudah ada keterangan penjelas lokasi.'
-      },
-      {
-        question: 'I stayed at _____ European hotel during the conference.',
-        options: ['a', 'an', 'many', 'few'],
-        answer: 'a',
-        explanation: 'Arti: "Saya menginap di sebuah hotel Eropa selama konferensi."\n• Kenapa benar: "European" diawali bunyi konsonan /jʊər/ (bunyi "y"), bukan vokal -> pakai "a".\n• Kenapa salah: "an" salah meskipun huruf pertamanya "E".'
-      },
-      {
-        question: 'They eat _____ breakfast at 7 a.m. every day.',
-        options: ['(tanpa artikel)', 'a', 'an', 'the'],
-        answer: '(tanpa artikel)',
-        explanation: 'Arti: "Mereka sarapan pada jam 7 pagi setiap hari."\n• Kenapa benar: Nama waktu makan harian (breakfast, lunch, dinner) secara umum tidak memakai artikel: "have/eat breakfast".\n• Kenapa salah: Menambah "a/the" sebelum "breakfast" tanpa kata sifat penjelas tidak alami dalam bahasa Inggris.'
-      },
-      {
+        type: 'error_check',
         question: 'Choose the sentence with NO grammar mistake:',
-        options: ['I bought an orange and a banana at the market.', 'I bought a orange and an banana at the market.', 'I bought orange and banana at market.', 'I bought an orange and a banana at market.'],
-        answer: 'I bought an orange and a banana at the market.',
-        explanation: 'Arti: "Saya membeli sebuah jeruk dan sebuah pisang di pasar."\n• Kenapa benar: "orange" bunyi vokal -> "an"; "banana" bunyi konsonan -> "a"; frasa umum "at the market" memakai "the".\n• Kenapa salah: opsi lain menukar a/an atau menghilangkan artikel wajib pada kata benda tunggal.'
+        options: [
+          'She is wearing a uniform today.',
+          'She is wearing an uniform today.',
+          'She is wearing uniform today.',
+          'She wearing a uniform today.'
+        ],
+        answer: 'She is wearing a uniform today.',
+        explanation: 'Arti: "Dia sedang memakai seragam hari ini."\n• Kenapa benar: "Uniform" diawali bunyi konsonan /juː/ -> "a uniform".\n• Kenapa salah: "an uniform" terjebak huruf u; tanpa artikel salah; opsi terakhir kurang "is".'
+      },
+      {
+        type: 'synonym_antonym',
+        question: 'Choose the closest SYNONYM of "hungry" in: "The cat looked very hungry."',
+        options: ['Starving', 'Sleepy', 'Thirsty', 'Full'],
+        answer: 'Starving',
+        explanation: 'Arti: "Kucing itu tampak sangat lapar."\n• Kenapa benar: "Starving" berarti sangat lapar (sinonim intens dari "hungry").\n• Kenapa salah: "Sleepy" = mengantuk; "Thirsty" = haus; "Full" = kenyang (antonimnya!).'
+      },
+      {
+        type: 'definition_en',
+        question: 'Which English definition best describes "uniform"?',
+        options: [
+          'Special clothes worn by all members of a school or group',
+          'A round fruit with sweet orange juice',
+          'A small table beside a bed',
+          'A musical instrument with six strings'
+        ],
+        answer: 'Special clothes worn by all members of a school or group',
+        explanation: 'Arti: "uniform" = seragam.\n• Kenapa benar: Pakaian khusus yang dipakai serempak oleh anggota sekolah/instansi adalah "uniform".\n• Kenapa salah: Opsi lain mendeskripsikan jeruk, nakas, dan gitar.'
+      },
+      {
+        type: 'en_to_id',
+        question: 'Translate into accurate Bahasa Indonesia: "My friend plays the guitar every weekend."',
+        options: [
+          'Teman saya bermain gitar setiap akhir pekan.',
+          'Teman saya membeli sebuah gitar baru kemarin.',
+          'Teman saya sedang memperbaiki gitar sekarang.',
+          'Teman saya tidak suka suara gitar.'
+        ],
+        answer: 'Teman saya bermain gitar setiap akhir pekan.',
+        explanation: 'Arti: Idiom alat musik "play the guitar" + "every weekend".\n• Kenapa benar: Akurat menyampaikan kebiasaan bermain gitar setiap akhir pekan.\n• Kenapa salah: Opsi lain mengganti kata kerja atau waktunya.'
+      },
+      {
+        type: 'fill_blank',
+        question: '_____ sun rises early in the dry season.',
+        options: ['The', 'A', 'An', 'Some'],
+        answer: 'The',
+        explanation: 'Arti: "Matahari terbit lebih awal pada musim kemarau."\n• Kenapa benar: Benda unik satu-satunya di bumi selalu memakai "The".\n• Kenapa salah: "A/An/Some" seolah ada banyak matahari.'
+      },
+      {
+        type: 'id_to_en',
+        question: 'Translate into the best English sentence: "Air penting bagi semua makhluk hidup."',
+        options: [
+          'Water is necessary for all living things.',
+          'A water is necessary for all living things.',
+          'An water is necessary for all living things.',
+          'The waters are necessary for all living things.'
+        ],
+        answer: 'Water is necessary for all living things.',
+        explanation: 'Arti: Benda tak terhitung secara umum tanpa artikel.\n• Kenapa benar: "Water" (tanpa artikel) + "is necessary for all living things".\n• Kenapa salah: "A/An water" salah untuk uncountable; "The waters" berbeda makna.'
+      },
+      {
+        type: 'error_check',
+        question: 'Spot the ONLY grammatically correct sentence:',
+        options: [
+          'They eat breakfast at 7 a.m. every day.',
+          'They eat a breakfast at 7 a.m. every day.',
+          'They eat the breakfast at 7 a.m. every day.',
+          'They eats breakfast at 7 a.m. every day.'
+        ],
+        answer: 'They eat breakfast at 7 a.m. every day.',
+        explanation: 'Arti: "Mereka sarapan pada jam 7 pagi setiap hari."\n• Kenapa benar: Nama waktu makan umum (breakfast/lunch/dinner) tanpa artikel, dan subjek "They" memakai "eat".\n• Kenapa salah: Menambah a/the sebelum breakfast umum kurang alami; "They eats" salah -s.'
       }
     ], `${todayKey}:grammar:dasar:3`),
     source: 'fallback'
@@ -571,124 +866,199 @@ function makeDasarPrepositions(todayKey) {
     usageNotes: 'Pengecualian kecil yang sering diujikan: kita bilang "in the morning / in the afternoon / in the evening", tetapi untuk malam kita bilang "at night" (bukan "in night").',
     quizzes: balanceQuizItems([
       {
+        type: 'fill_blank',
         question: 'The meeting will begin _____ 9 o\'clock sharp.',
         options: ['at', 'on', 'in', 'to'],
         answer: 'at',
-        explanation: 'Arti: "Rapat akan dimulai tepat pukul 9."\n• Kenapa benar: Jam spesifik selalu memakai preposisi "at" (at 9 o\'clock, at 7:30 a.m.).\n• Kenapa salah: "on" untuk hari/tanggal; "in" untuk bulan/tahun/durasi; "to" berarti arah/menuju.'
+        explanation: 'Arti: "Rapat akan dimulai tepat pukul 9."\n• Kenapa benar: Jam spesifik selalu memakai "at".\n• Kenapa salah: "on" untuk hari/tanggal; "in" untuk bulan/tahun; "to" berarti arah.'
       },
       {
-        question: 'We have a faculty workshop _____ Friday.',
-        options: ['on', 'in', 'at', 'by'],
-        answer: 'on',
-        explanation: 'Arti: "Kami memiliki lokakarya fakultas pada hari Jumat."\n• Kenapa benar: Semua nama hari (Monday–Sunday) wajib memakai "on".\n• Kenapa salah: "in" untuk periode lebih luas seperti bulan/tahun; "at" untuk jam; "by" berarti paling lambat.'
+        type: 'synonym_antonym',
+        question: 'Choose the closest SYNONYM of "sharp" in: "The class starts at 8 a.m. sharp."',
+        options: ['Exactly', 'Roughly', 'Later', 'Slowly'],
+        answer: 'Exactly',
+        explanation: 'Arti: "Kelas mulai tepat pukul 8 pagi."\n• Kenapa benar: Dalam konteks waktu, "sharp" berarti tepat sekali ("Exactly").\n• Kenapa salah: "Roughly" = kira-kira (lawan makna); "Later" = nanti; "Slowly" = pelan.'
       },
       {
-        question: 'Indonesia gained independence _____ 1945.',
-        options: ['in', 'on', 'at', 'for'],
-        answer: 'in',
-        explanation: 'Arti: "Indonesia merdeka pada tahun 1945."\n• Kenapa benar: Tahun (tanpa tanggal/bulan lengkap) selalu memakai "in".\n• Kenapa salah: "on" hanya jika tanggal lengkapnya disebut (misal "on August 17, 1945"); "at" untuk jam.'
+        type: 'en_to_id',
+        question: 'Translate into accurate Bahasa Indonesia: "We have a family dinner on Monday evening."',
+        options: [
+          'Kami makan malam keluarga pada Senin malam.',
+          'Kami sarapan keluarga pada Senin pagi.',
+          'Kami makan malam keluarga setiap bulan.',
+          'Kami tidak jadi makan malam hari Senin.'
+        ],
+        answer: 'Kami makan malam keluarga pada Senin malam.',
+        explanation: 'Arti: "on Monday evening" (hari selalu menang pakai "on").\n• Kenapa benar: Menyebut makan malam keluarga dan waktu "Senin malam" secara persis.\n• Kenapa salah: Opsi lain mengubah waktu makan atau harinya.'
       },
       {
-        question: 'Please put the documents _____ the desk.',
-        options: ['on', 'in', 'at', 'under'],
-        answer: 'on',
-        explanation: 'Arti: "Tolong letakkan dokumen-dokumen itu di atas meja."\n• Kenapa benar: Benda yang menempel di permukaan datar (meja, lantai, dinding) memakai "on".\n• Kenapa salah: "in" berarti di dalam ruangan/laci tertutup; "at" menunjukkan titik lokasi secara umum.'
+        type: 'definition_en',
+        question: 'Which English definition best explains the word "venue"?',
+        options: [
+          'The place where an event, meeting, or conference happens',
+          'The person who teaches at a university',
+          'A book of maps of the world',
+          'The time when a student wakes up'
+        ],
+        answer: 'The place where an event, meeting, or conference happens',
+        explanation: 'Arti: "venue" = tempat/lokasi acara.\n• Kenapa benar: Gedung/tempat pelaksanaan acara disebut "venue".\n• Kenapa salah: Pengajar = lecturer; buku peta = atlas.'
       },
       {
-        question: 'I prefer to read quietly _____ night.',
-        options: ['at', 'in', 'on', 'for'],
-        answer: 'at',
-        explanation: 'Arti: "Saya lebih suka membaca dengan tenang pada malam hari."\n• Kenapa benar: "At night" adalah pasangan baku dalam bahasa Inggris (pengecualian dari "in the morning/afternoon/evening").\n• Kenapa salah: "in night" dan "on night" tidak alami dalam bahasa Inggris.'
-      },
-      {
-        question: 'My sister lives _____ Bandung.',
-        options: ['in', 'on', 'at', 'from'],
-        answer: 'in',
-        explanation: 'Arti: "Saudara perempuan saya tinggal di Bandung."\n• Kenapa benar: Nama kota, provinsi, dan negara selalu memakai "in".\n• Kenapa salah: "on" untuk permukaan/nama jalan; "at" untuk alamat nomor rumah/titik spesifik.'
-      },
-      {
-        question: 'The new semester starts _____ September 1st.',
-        options: ['on', 'in', 'at', 'of'],
-        answer: 'on',
-        explanation: 'Arti: "Semester baru dimulai pada 1 September."\n• Kenapa benar: Jika bulan diikuti angka tanggal spesifik ("September 1st"), preposisinya berubah menjadi "on".\n• Kenapa salah: "in" hanya dipakai jika menyebut bulan saja ("in September").'
-      },
-      {
-        question: 'She usually drinks coffee _____ the morning.',
-        options: ['in', 'on', 'at', 'to'],
-        answer: 'in',
-        explanation: 'Arti: "Dia biasanya minum kopi pada pagi hari."\n• Kenapa benar: Bagian hari (morning, afternoon, evening) memakai "in the ...".\n• Kenapa salah: "on" hanya jika digabung hari (misal "on Monday morning"); "at" khusus "at night/noon/midnight".'
-      },
-      {
-        question: 'I will meet you _____ the bus stop.',
-        options: ['at', 'in', 'on', 'between'],
-        answer: 'at',
-        explanation: 'Arti: "Saya akan menemuimu di halte bus."\n• Kenapa benar: Halte bus dipandang sebagai satu titik pertemuan spesifik -> gunakan "at".\n• Kenapa salah: "in" berarti di dalam ruang tertutup; "between" membutuhkan dua objek.'
-      },
-      {
+        type: 'fill_blank',
         question: 'There is a calendar hanging _____ the wall.',
         options: ['on', 'in', 'at', 'under'],
         answer: 'on',
-        explanation: 'Arti: "Ada kalender yang tergantung di dinding."\n• Kenapa benar: Dinding adalah permukaan tempat kalender menempel -> selalu pakai "on the wall".\n• Kenapa salah: "in the wall" berarti tertanam di dalam tembok; "at" tidak tepat untuk permukaan.'
+        explanation: 'Arti: "Ada kalender yang tergantung di dinding."\n• Kenapa benar: Dinding adalah permukaan tempat menempel -> "on the wall".\n• Kenapa salah: "in the wall" berarti tertanam di dalam tembok.'
       },
       {
-        question: 'They are going to Japan _____ August.',
-        options: ['in', 'on', 'at', 'by'],
-        answer: 'in',
-        explanation: 'Arti: "Mereka akan pergi ke Jepang pada bulan Agustus."\n• Kenapa benar: Nama bulan saja (tanpa tanggal) selalu memakai "in".\n• Kenapa salah: "on" butuh tanggal spesifik; "at" untuk jam.'
+        type: 'id_to_en',
+        question: 'Translate into the best English sentence: "Ulang tahun saya pada tanggal 10 Desember."',
+        options: [
+          'My birthday is on December 10.',
+          'My birthday is in December 10.',
+          'My birthday is at December 10.',
+          'My birthday is for December 10.'
+        ],
+        answer: 'My birthday is on December 10.',
+        explanation: 'Arti: Tanggal lengkap (bulan + angka).\n• Kenapa benar: Tanggal lengkap wajib memakai "on".\n• Kenapa salah: "in" hanya untuk bulan saja ("in December"); "at" khusus jam.'
       },
       {
-        question: 'Are you _____ home right now?',
-        options: ['at', 'in', 'on', 'to'],
-        answer: 'at',
-        explanation: 'Arti: "Apakah kamu sedang di rumah sekarang?"\n• Kenapa benar: Ungkapan tetap lokasi adalah "at home" (tanpa "the").\n• Kenapa salah: "in home" dan "on home" tidak baku dalam bahasa Inggris.'
-      },
-      {
-        question: 'The students are waiting _____ the classroom.',
-        options: ['in', 'on', 'at', 'off'],
-        answer: 'in',
-        explanation: 'Arti: "Para mahasiswa sedang menunggu di dalam ruang kelas."\n• Kenapa benar: Ruang kelas adalah ruang tertutup tiga dimensi -> posisi di dalamnya memakai "in".\n• Kenapa salah: "on" berarti di atas permukaan atap/lantai luar.'
-      },
-      {
-        question: 'We have a family dinner _____ Monday evening.',
-        options: ['on', 'in', 'at', 'for'],
-        answer: 'on',
-        explanation: 'Arti: "Kami makan malam keluarga pada Senin malam."\n• Kenapa benar: Begitu ada nama hari ("Monday"), preposisi selalu mengikuti hari yaitu "on", walau diikuti "morning/evening".\n• Kenapa salah: Jebakan klasik! Jangan terpengaruh kata "evening" lalu memilih "in".'
-      },
-      {
-        question: 'My birthday is _____ December 10.',
-        options: ['on', 'in', 'at', 'by'],
-        answer: 'on',
-        explanation: 'Arti: "Ulang tahun saya pada tanggal 10 Desember."\n• Kenapa benar: Tanggal lengkap (bulan + angka tanggal) selalu memakai "on".\n• Kenapa salah: "in" hanya untuk "in December" tanpa tanggal.'
-      },
-      {
-        question: 'She wrote her name _____ the top of the page.',
-        options: ['at', 'in', 'on', 'with'],
-        answer: 'at',
-        explanation: 'Arti: "Dia menulis namanya di bagian paling atas halaman."\n• Kenapa benar: Titik bagian tertentu ("the top/bottom/end of ...") memakai "at" ("at the top of the page").\n• Kenapa salah: "on the page" benar jika tanpa kata "the top of"; di sini fokus ke titik puncak halaman.'
-      },
-      {
-        question: 'I left my phone _____ my bag.',
-        options: ['in', 'on', 'at', 'above'],
-        answer: 'in',
-        explanation: 'Arti: "Saya meninggalkan ponsel saya di dalam tas."\n• Kenapa benar: Tas adalah wadah/tempat tertutup -> bagian dalamnya memakai "in".\n• Kenapa salah: "on" berarti di atas tas (bukan di dalamnya); "above" melayang di atasnya.'
-      },
-      {
-        question: 'The conference takes place _____ Jakarta Convention Center.',
-        options: ['at', 'on', 'from', 'of'],
-        answer: 'at',
-        explanation: 'Arti: "Konferensi itu berlangsung di Jakarta Convention Center."\n• Kenapa benar: Nama gedung/venue acara sebagai lokasi spesifik memakai "at".\n• Kenapa salah: "on" tidak dipakai untuk gedung acara.'
-      },
-      {
-        question: 'He wakes up _____ 5:30 every morning.',
-        options: ['at', 'on', 'in', 'for'],
-        answer: 'at',
-        explanation: 'Arti: "Dia bangun pukul 5:30 setiap pagi."\n• Kenapa benar: Waktu jam tertentu selalu memakai "at".\n• Kenapa salah: "on" untuk hari/tanggal; "in" untuk bulan/tahun.'
-      },
-      {
-        question: 'Choose the sentence with NO grammar mistake:',
-        options: ['Our exam is at 10 a.m. on Tuesday in June.', 'Our exam is on 10 a.m. in Tuesday at June.', 'Our exam is in 10 a.m. at Tuesday on June.', 'Our exam is at 10 a.m. in Tuesday on June.'],
+        type: 'error_check',
+        question: 'Choose the ONLY grammatically correct sentence:',
+        options: [
+          'Our exam is at 10 a.m. on Tuesday in June.',
+          'Our exam is on 10 a.m. in Tuesday at June.',
+          'Our exam is in 10 a.m. at Tuesday on June.',
+          'Our exam is at 10 a.m. in Tuesday on June.'
+        ],
         answer: 'Our exam is at 10 a.m. on Tuesday in June.',
-        explanation: 'Arti: "Ujian kami pukul 10 pagi pada hari Selasa di bulan Juni."\n• Kenapa benar: Jam -> "at 10 a.m.", Hari -> "on Tuesday", Bulan -> "in June".\n• Kenapa salah: Opsi lain menukar pasangan segitiga waktu IN–ON–AT.'
+        explanation: 'Arti: "Ujian kami pukul 10 pagi pada hari Selasa di bulan Juni."\n• Kenapa benar: Jam -> "at", Hari -> "on", Bulan -> "in".\n• Kenapa salah: Opsi lain menukar aturan segitiga waktu IN–ON–AT.'
+      },
+      {
+        type: 'synonym_antonym',
+        question: 'Choose the ANTONYM (opposite) of "inside" in: "I left my phone in my bag."',
+        options: ['Outside', 'Beneath', 'Within', 'Around'],
+        answer: 'Outside',
+        explanation: 'Arti: "Saya meninggalkan ponsel di dalam tas."\n• Kenapa benar: "inside" / "in" (di dalam) berlawanan arti dengan "Outside" (di luar).\n• Kenapa salah: "Within" justru sinonimnya; "Beneath" = di bawah; "Around" = di sekitar.'
+      },
+      {
+        type: 'fill_blank',
+        question: 'Before leaving the office, she always turns off the _____ to save energy.',
+        options: ['lights', 'ceiling', 'calendar', 'floor'],
+        answer: 'lights',
+        explanation: 'Arti: "Sebelum meninggalkan kantor, dia selalu mematikan lampu untuk menghemat energi."\n• Kenapa benar: Kata acak dalam kalimat ini menguji logika kosakata: "turns off" + "save energy" = "lights" (lampu).\n• Kenapa salah: Langit-langit, kalender, dan lantai tidak bisa dimatikan.'
+      },
+      {
+        type: 'definition_en',
+        question: 'Choose the word matching this English definition: "The place where passengers wait for a bus."',
+        options: ['Bus stop', 'Classroom', 'Kitchen', 'Library'],
+        answer: 'Bus stop',
+        explanation: 'Arti: "Bus stop" = halte bus.\n• Kenapa benar: Titik tunggu penumpang bus adalah "bus stop" (menggunakan "at the bus stop").\n• Kenapa salah: Ruang kelas, dapur, dan perpustakaan bukan tempat menunggu bus.'
+      },
+      {
+        type: 'en_to_id',
+        question: 'Translate into accurate Bahasa Indonesia: "I prefer to read quietly at night."',
+        options: [
+          'Saya lebih suka membaca dengan tenang pada malam hari.',
+          'Saya lebih suka tidur lebih cepat setiap siang.',
+          'Saya jarang membaca buku pada akhir pekan.',
+          'Saya sedang membaca buku keras-keras malam ini.'
+        ],
+        answer: 'Saya lebih suka membaca dengan tenang pada malam hari.',
+        explanation: 'Arti: "prefer" = lebih suka; "at night" = malam hari.\n• Kenapa benar: Menerjemahkan pilihan, cara ("quietly"), dan waktu ("at night") secara tepat.\n• Kenapa salah: Opsi lain mengubah aktivitas dan keterangan waktunya.'
+      },
+      {
+        type: 'fill_blank',
+        question: 'Indonesia gained independence _____ 1945.',
+        options: ['in', 'on', 'at', 'for'],
+        answer: 'in',
+        explanation: 'Arti: "Indonesia merdeka pada tahun 1945."\n• Kenapa benar: Tahun saja selalu memakai "in".\n• Kenapa salah: "on" hanya bila tanggal lengkap disebutkan; "at" untuk jam.'
+      },
+      {
+        type: 'id_to_en',
+        question: 'Translate into the best English sentence: "Apakah kamu sedang di rumah sekarang?"',
+        options: [
+          'Are you at home right now?',
+          'Are you in home right now?',
+          'Are you on home right now?',
+          'Do you at home right now?'
+        ],
+        answer: 'Are you at home right now?',
+        explanation: 'Arti: Lokasi rumah memakai ungkapan tetap.\n• Kenapa benar: Ungkapan baku adalah "at home" (tanpa "the") + "Are you".\n• Kenapa salah: "in home" dan "on home" tidak alami; "Do you at home" kehilangan kata kerja.'
+      },
+      {
+        type: 'error_check',
+        question: 'Choose the sentence with NO grammar mistake:',
+        options: [
+          'The conference takes place at Jakarta Convention Center.',
+          'The conference takes place on Jakarta Convention Center.',
+          'The conference take place at Jakarta Convention Center.',
+          'The conference takes place to Jakarta Convention Center.'
+        ],
+        answer: 'The conference takes place at Jakarta Convention Center.',
+        explanation: 'Arti: "Konferensi itu berlangsung di Jakarta Convention Center."\n• Kenapa benar: Gedung acara spesifik memakai "at", subjek tunggal memakai "takes".\n• Kenapa salah: "on/to" salah preposisi; "take" kurang -s.'
+      },
+      {
+        type: 'synonym_antonym',
+        question: 'Choose the closest SYNONYM of "wakes up" in: "He wakes up at 5:30 every morning."',
+        options: ['Gets up', 'Goes to bed', 'Sits down', 'Turns off'],
+        answer: 'Gets up',
+        explanation: 'Arti: "Dia bangun pukul 5:30 setiap pagi."\n• Kenapa benar: Frasa sehari-hari yang sangat dekat maknanya dengan "wakes up" adalah "Gets up" (bangun tidur/beranjak dari kasur).\n• Kenapa salah: "Goes to bed" adalah antonimnya (tidur); "Sits down" = duduk; "Turns off" = mematikan.'
+      },
+      {
+        type: 'definition_en',
+        question: 'Which English definition best explains "semester"?',
+        options: [
+          'One half of a school or university year',
+          'A single hour of morning class',
+          'A weekend trip with family',
+          'A small notebook used for shopping'
+        ],
+        answer: 'One half of a school or university year',
+        explanation: 'Arti: "semester" = satu periode enam bulan (separuh tahun akademik).\n• Kenapa benar: Definisi tepat untuk semester di sekolah atau kampus.\n• Kenapa salah: Opsi lain membahas jam, liburan akhir pekan, dan buku catatan belanja.'
+      },
+      {
+        type: 'en_to_id',
+        question: 'Translate into accurate Bahasa Indonesia: "She wrote her name at the top of the page."',
+        options: [
+          'Dia menulis namanya di bagian paling atas halaman.',
+          'Dia menghapus namanya dari sampul buku.',
+          'Dia menulis alamatnya di belakang kartu.',
+          'Dia menggambar peta di tengah papan tulis.'
+        ],
+        answer: 'Dia menulis namanya di bagian paling atas halaman.',
+        explanation: 'Arti: "at the top of the page" = titik bagian atas halaman.\n• Kenapa benar: Akurat menerjemahkan kata kerja ("wrote") dan frasa lokasi ("at the top of the page").\n• Kenapa salah: Opsi lain mengubah objek dan letaknya.'
+      },
+      {
+        type: 'fill_blank',
+        question: 'My sister lives _____ Bandung with her husband.',
+        options: ['in', 'on', 'at', 'from'],
+        answer: 'in',
+        explanation: 'Arti: "Saudara perempuan saya tinggal di Bandung bersama suaminya."\n• Kenapa benar: Nama kota selalu memakai "in".\n• Kenapa salah: "on" untuk permukaan/jalan; "at" untuk alamat titik spesifik.'
+      },
+      {
+        type: 'id_to_en',
+        question: 'Translate into the best English sentence: "Dia biasanya minum kopi pada pagi hari."',
+        options: [
+          'She usually drinks coffee in the morning.',
+          'She usually drinks coffee on the morning.',
+          'She usually drinks coffee at the morning.',
+          'She usually drink coffee in the morning.'
+        ],
+        answer: 'She usually drinks coffee in the morning.',
+        explanation: 'Arti: Bagian hari memakai "in the morning".\n• Kenapa benar: Subjek tunggal "She" -> "drinks", pagi hari -> "in the morning".\n• Kenapa salah: "on/at the morning" salah preposisi; "drink" kurang -s.'
+      },
+      {
+        type: 'error_check',
+        question: 'Spot the ONLY grammatically correct sentence:',
+        options: [
+          'The new semester starts on September 1st.',
+          'The new semester starts in September 1st.',
+          'The new semester starts at September 1st.',
+          'The new semester start on September 1st.'
+        ],
+        answer: 'The new semester starts on September 1st.',
+        explanation: 'Arti: "Semester baru dimulai pada 1 September."\n• Kenapa benar: Karena ada angka tanggal (1st), wajib memakai "on", dan subjek tunggal memakai "starts".\n• Kenapa salah: "in" hanya untuk bulan tanpa tanggal; "at" khusus jam; "start" kurang -s.'
       }
     ], `${todayKey}:grammar:dasar:4`),
     source: 'fallback'
