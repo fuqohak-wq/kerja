@@ -1,7 +1,7 @@
 import dailyHandler from '../server/handlers/daily.js';
 import evaluateHandler from '../server/handlers/evaluate.js';
 import grammarHandler, { normalizeGrammarLevel } from '../server/handlers/grammar.js';
-import listeningHandler from '../server/handlers/listening.js';
+import listeningHandler, { normalizeListeningLevel, resolveListeningTheme } from '../server/handlers/listening.js';
 import motivationHandler from '../server/handlers/motivation.js';
 import readingHandler, { normalizeReadingLevel } from '../server/handlers/reading.js';
 import speakingHandler from '../server/handlers/speaking.js';
@@ -183,16 +183,28 @@ export default async function handler(req, res) {
     const forceRefresh = Boolean(req.body?.forceRefresh || req.query?.forceRefresh === '1');
     const vocabSpecialAction = routeKey === 'vocab' && Boolean(req.body?.action);
     const grammarSpecialAction = routeKey === 'grammar' && Boolean(req.body?.action);
-    const isLeveledSkill = routeKey === 'grammar' || routeKey === 'reading' || routeKey === 'vocab';
+    const listeningSpecialAction = routeKey === 'listening' && Boolean(req.body?.action);
+    const isLeveledSkill = routeKey === 'grammar' || routeKey === 'reading' || routeKey === 'vocab' || routeKey === 'listening';
     const rawLevel = isLeveledSkill ? (req.body?.level || req.query?.level) : '';
     const rawCategory = routeKey === 'vocab' ? (req.body?.category || req.query?.category) : '';
-    const hasExplicitVariant = isLeveledSkill && (Boolean(String(rawLevel || '').trim()) || Boolean(String(rawCategory || '').trim()));
+    const rawTheme = routeKey === 'listening' ? (req.body?.themeId || req.body?.theme || req.query?.theme) : '';
+    const hasExplicitVariant = isLeveledSkill && (
+      Boolean(String(rawLevel || '').trim()) ||
+      Boolean(String(rawCategory || '').trim()) ||
+      Boolean(String(rawTheme || '').trim())
+    );
     const getVariantKeyFromPayload = (payload) => {
       if (routeKey === 'grammar') return payload?.level ? normalizeGrammarLevel(payload.level) : '';
       if (routeKey === 'reading') return payload?.level ? normalizeReadingLevel(payload.level) : '';
       if (routeKey === 'vocab') {
         if (!payload?.category && !payload?.level) return '';
         return `${normalizeVocabCategory(payload.category)}:${normalizeVocabLevel(payload.level)}`;
+      }
+      if (routeKey === 'listening') {
+        if (!payload?.level && !payload?.themeId && !payload?.theme) return '';
+        const lv = normalizeListeningLevel(payload.level);
+        const th = resolveListeningTheme(payload.themeId || payload.theme);
+        return `${lv}:${th.id}`;
       }
       return 'default';
     };
@@ -202,16 +214,31 @@ export default async function handler(req, res) {
         ? normalizeReadingLevel(rawLevel)
         : routeKey === 'vocab'
           ? `${normalizeVocabCategory(rawCategory)}:${normalizeVocabLevel(rawLevel)}`
-          : 'default';
+          : routeKey === 'listening'
+            ? `${normalizeListeningLevel(rawLevel)}:${resolveListeningTheme(rawTheme).id}`
+            : 'default';
     const isDailyLockedRoute =
       DAILY_LOCKED_SKILLS.has(routeKey) &&
       (method === 'POST' || method === 'GET') &&
       !forceRefresh &&
       !vocabSpecialAction &&
-      !grammarSpecialAction;
+      !grammarSpecialAction &&
+      !listeningSpecialAction;
 
     if (vocabSpecialAction && ['getBank', 'syncBank', 'weeklyReview'].includes(req.body?.action)) {
       await ensureDailyLessonLoadedFromCloud('vocab', getJakartaDateKey()).catch(() => null);
+    }
+
+    if (listeningSpecialAction && req.body?.action === 'recordHistory') {
+      await ensureDailyLessonLoadedFromCloud('listening', getJakartaDateKey()).catch(() => null);
+      const originalJson = res.json.bind(res);
+      res.json = (payload) => {
+        const statusCode = res.statusCode || 200;
+        if (statusCode >= 200 && statusCode < 300 && payload?.ok) {
+          persistDailyLessonToCloud('listening', { ok: true }, getJakartaDateKey()).catch(() => {});
+        }
+        return originalJson(payload);
+      };
     }
 
     if (grammarSpecialAction && ['markCompleted', 'toggleTopic', 'getRoadmap'].includes(req.body?.action)) {
@@ -228,16 +255,17 @@ export default async function handler(req, res) {
       }
     }
 
-    if (routeKey === 'grammar' && forceRefresh && !grammarSpecialAction) {
-      await ensureDailyLessonLoadedFromCloud('grammar', getJakartaDateKey()).catch(() => null);
+    if ((routeKey === 'grammar' || routeKey === 'listening') && forceRefresh && !grammarSpecialAction && !listeningSpecialAction) {
+      await ensureDailyLessonLoadedFromCloud(routeKey, getJakartaDateKey()).catch(() => null);
       const todayKey = getJakartaDateKey();
       const originalJson = res.json.bind(res);
       res.json = (payload) => {
         const statusCode = res.statusCode || 200;
-        if (statusCode >= 200 && statusCode < 300 && payload && typeof payload === 'object' && !payload.error && payload.topic) {
-          setCachedDailyLesson('grammar', payload, todayKey, levelVariant);
-          setCachedDailyLesson('grammar', payload, todayKey, 'default');
-          persistDailyLessonToCloud('grammar', payload, todayKey).catch(() => {});
+        const badListening = routeKey === 'listening' && hasIndonesianListeningLeak(payload);
+        if (statusCode >= 200 && statusCode < 300 && payload && typeof payload === 'object' && !payload.error && !badListening) {
+          setCachedDailyLesson(routeKey, payload, todayKey, levelVariant);
+          setCachedDailyLesson(routeKey, payload, todayKey, 'default');
+          persistDailyLessonToCloud(routeKey, payload, todayKey).catch(() => {});
         }
         return originalJson(payload);
       };

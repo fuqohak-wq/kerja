@@ -10,7 +10,12 @@ import vocabHandler, {
 } from './handlers/vocab.js';
 import readingHandler, { READING_LEVEL_META, normalizeReadingLevel } from './handlers/reading.js';
 import grammarHandler, { GRAMMAR_LEVEL_META, normalizeGrammarLevel } from './handlers/grammar.js';
-import listeningHandler from './handlers/listening.js';
+import listeningHandler, {
+  LISTENING_LEVEL_META,
+  LISTENING_THEMES,
+  normalizeListeningLevel,
+  resolveListeningTheme
+} from './handlers/listening.js';
 import writingHandler from './handlers/writing.js';
 import {
   generateTextWithGemini,
@@ -43,6 +48,14 @@ import {
   getLearnedTopicsForLevel,
   pickNextGrammarTopic
 } from './grammarHistory.js';
+import {
+  getListeningHistory,
+  getListeningHistoryCount,
+  mergeListeningHistory,
+  recordListeningItems,
+  exportCompactListeningHistory,
+  applyCompactListeningHistory
+} from './listeningHistory.js';
 
 // Persistent + in-memory store for Telegram pairing, active quizzes, synced progress, and event ledger
 // Keyed by normalized linkCode (e.g. "IG-AB12CD")
@@ -935,6 +948,12 @@ function buildCompactCloudPayload(chatId, record, todayKey = getJakartaNow().dat
     payload.gh = compactGh;
   }
 
+  // Permanently persist compact Listening anti-repeat memory (last 40 signatures ~440 chars)
+  const compactLh = exportCompactListeningHistory().slice(-40);
+  if (compactLh.length > 0) {
+    payload.lh = compactLh;
+  }
+
   // Strictly guarantee #SYNC JSON fits comfortably inside Telegram's 4096-char message limit
   let json = JSON.stringify(payload);
   while (json.length > 2600 && payload.ev.length > 0) {
@@ -1006,6 +1025,10 @@ function applyParsedCloudState(chatId, record, parsed, todayKey) {
   // ALWAYS restore permanent Grammar curriculum progress across deploys & day rollovers!
   if (parsed.gh && typeof parsed.gh === 'object') {
     applyCompactGrammarHistory(parsed.gh);
+  }
+  // ALWAYS restore permanent Listening anti-repeat memory across deploys & day rollovers!
+  if (Array.isArray(parsed.lh) && parsed.lh.length > 0) {
+    applyCompactListeningHistory(parsed.lh);
   }
 
   // Only merge scores/events/writing/quiz if the pinned scoreboard is for today
@@ -1223,7 +1246,9 @@ function computeLessonBundleHash(lessons) {
   const vocabSig = `vb:${vocabBankList.length}:${vocabBankList.slice(0, 10).map((w) => w.word).join(',')}`;
   const gh = getGrammarHistory();
   const ghSig = `gh:${gh.dasar.length}:${gh.menengah.length}:${gh.lanjut.length}:${gh.dasar.slice(-3).map((x) => x.topic).join(',')}`;
-  return crypto.createHash('sha1').update(`${summary}|${vocabSig}|${ghSig}`).digest('hex').slice(0, 12);
+  const lhCount = getListeningHistoryCount();
+  const lhSig = `lh:${lhCount}:${exportCompactListeningHistory().slice(-3).join(',')}`;
+  return crypto.createHash('sha1').update(`${summary}|${vocabSig}|${ghSig}|${lhSig}`).digest('hex').slice(0, 12);
 }
 
 async function uploadDailyLessonBundle(chatId, todayKey, lessons, meta) {
@@ -1237,7 +1262,8 @@ async function uploadDailyLessonBundle(chatId, todayKey, lessons, meta) {
 
   const vocabBank = getVocabBankList({ days: 0 });
   const grammarHistory = getGrammarHistory();
-  const bundleObj = { date: todayKey, lessons, vocabBank, grammarHistory };
+  const listeningHistory = getListeningHistory();
+  const bundleObj = { date: todayKey, lessons, vocabBank, grammarHistory, listeningHistory };
   const blob = new Blob([JSON.stringify(bundleObj)], { type: 'application/json' });
   const filename = `inggrisku-${todayKey}.json`;
   const caption = `🔒 Arsip sinkron materi harian, riwayat grammar & bank ${vocabBank.length} kosakata Inggrisku (${todayKey}). Jangan dihapus agar soal Web & Telegram sama dan materi tidak berulang.`;
@@ -1327,6 +1353,11 @@ async function downloadDailyLessonBundle(fileId, todayKey) {
         loadedCount++;
       }
     }
+    if (Array.isArray(parsed.listeningHistory) && parsed.listeningHistory.length > 0) {
+      if (mergeListeningHistory(parsed.listeningHistory)) {
+        loadedCount++;
+      }
+    }
 
     if (parsed.date === todayKey && parsed.lessons && typeof parsed.lessons === 'object') {
       for (const [sk, payload] of Object.entries(parsed.lessons)) {
@@ -1376,7 +1407,8 @@ async function syncDailyLessonBundleToCloud(chatId, todayKey = getJakartaDateKey
   }
   const gh = getGrammarHistory();
   const hasGrammarHist = gh.dasar.length > 0 || gh.menengah.length > 0 || gh.lanjut.length > 0;
-  if (Object.keys(filtered).length === 0 && getVocabBankCount() === 0 && !hasGrammarHist) return false;
+  const hasListeningHist = getListeningHistoryCount() > 0;
+  if (Object.keys(filtered).length === 0 && getVocabBankCount() === 0 && !hasGrammarHist && !hasListeningHist) return false;
   const prevHash = meta.archiveHash;
   const prevDate = meta.archiveDate;
   const uploaded = await uploadDailyLessonBundle(key, todayKey, filtered, meta);
@@ -1653,6 +1685,45 @@ function buildGrammarTopicMapView(level) {
     { text: '⬅️ Menu Grammar', callback_data: 'cmd:grammar' }
   ]);
   return { text, replyMarkup: { inline_keyboard: rows } };
+}
+
+export function listeningLevelKeyboard(currentLevel = '', currentTheme = '') {
+  const rows = [];
+  if (currentTheme) {
+    const lm = LISTENING_LEVEL_META[normalizeListeningLevel(currentLevel)] || LISTENING_LEVEL_META.sedang;
+    rows.push([
+      {
+        text: `▶️ Lanjut (${lm.icon} ${lm.shortLabel}): ${currentTheme}`.slice(0, 62),
+        callback_data: 'ltm:current'
+      }
+    ]);
+  }
+  rows.push([
+    { text: '🌱 Mudah (A1–A2)', callback_data: 'll:mudah' },
+    { text: '📘 Sedang (B1–B2)', callback_data: 'll:sedang' }
+  ]);
+  rows.push([
+    { text: '🔥 Sulit (C1)', callback_data: 'll:sulit' }
+  ]);
+  return { inline_keyboard: rows };
+}
+
+export function listeningThemeKeyboard(level = 'sedang') {
+  const lv = normalizeListeningLevel(level);
+  const rows = [];
+  for (let i = 0; i < LISTENING_THEMES.length; i += 2) {
+    const t1 = LISTENING_THEMES[i];
+    const row = [{ text: t1.label.slice(0, 30), callback_data: `ltm:${lv}:${t1.id}` }];
+    if (LISTENING_THEMES[i + 1]) {
+      const t2 = LISTENING_THEMES[i + 1];
+      row.push({ text: t2.label.slice(0, 30), callback_data: `ltm:${lv}:${t2.id}` });
+    }
+    rows.push(row);
+  }
+  rows.push([
+    { text: '⬅️ Ganti Level Listening', callback_data: 'cmd:listening' }
+  ]);
+  return { inline_keyboard: rows };
 }
 
 export function vocabCategoryKeyboard(currentCat = '', currentLevel = '', hasCurrent = false) {
@@ -2151,9 +2222,64 @@ async function generateGrammarPack(chatId = '', requestedLevel = '', options = {
   };
 }
 
-async function generateListeningPack(chatId = '') {
+async function generateListeningPack(chatId = '', options = {}) {
   const todayKey = getJakartaDateKey();
-  const webData = await getSharedWebLesson('listening', todayKey, chatId);
+  const targetKey = String(chatId || getDefaultChatId() || '');
+  // ALWAYS hydrate permanent Listening anti-repeat memory from pinned #SYNC + archive bundle!
+  if (targetKey) {
+    const metaInfo = await loadCloudState(targetKey, todayKey).catch(() => null);
+    if (metaInfo?.archiveDate === todayKey && metaInfo?.archiveFileId) {
+      await downloadDailyLessonBundle(metaInfo.archiveFileId, todayKey).catch(() => false);
+    } else if (metaInfo?.prevArchiveFileId) {
+      await downloadDailyLessonBundle(metaInfo.prevArchiveFileId, todayKey).catch(() => false);
+    }
+  }
+
+  const requestedLevel = options?.level ? normalizeListeningLevel(options.level) : '';
+  const requestedThemeId = String(options?.themeId || '').trim();
+  const forceFresh = Boolean(options?.forceFresh);
+
+  let webData = null;
+  if (requestedLevel && requestedThemeId && requestedThemeId !== 'current') {
+    const th = resolveListeningTheme(requestedThemeId);
+    const fresh = await invokeWebLessonHandler('listening', todayKey, {
+      level: requestedLevel,
+      themeId: th.id,
+      theme: th.en,
+      forceRefresh: true,
+      history: getListeningHistory()
+    });
+    webData = {
+      ...fresh,
+      level: requestedLevel,
+      levelLabel: fresh.levelLabel || LISTENING_LEVEL_META[requestedLevel]?.label || 'Sedang (B1–B2)',
+      themeId: fresh.themeId || th.id,
+      theme: fresh.theme || th.en,
+      themeLabel: fresh.themeLabel || th.label,
+      date: todayKey
+    };
+    const variantKey = `${requestedLevel}:${th.id}`;
+    setCachedDailyLesson('listening', webData, todayKey, variantKey);
+    setCachedDailyLesson('listening', webData, todayKey, 'default');
+    if (Array.isArray(webData.items)) {
+      recordListeningItems(webData.items, webData.theme, requestedLevel, todayKey);
+    }
+    if (targetKey) {
+      await saveCloudState(targetKey, todayKey).catch(() => {});
+      await syncDailyLessonBundleToCloud(targetKey, todayKey).catch(() => {});
+    }
+  } else if (forceFresh) {
+    const existing = getCachedDailyLesson('listening', todayKey, 'default');
+    const lv = requestedLevel || normalizeListeningLevel(existing?.level);
+    const th = resolveListeningTheme(requestedThemeId || existing?.themeId || existing?.theme || 'daily');
+    return generateListeningPack(chatId, { level: lv, themeId: th.id, forceFresh: false });
+  } else {
+    webData = await getSharedWebLesson('listening', todayKey, chatId);
+  }
+
+  const resolvedLevel = normalizeListeningLevel(webData?.level || requestedLevel || 'sedang');
+  const lm = LISTENING_LEVEL_META[resolvedLevel] || LISTENING_LEVEL_META.sedang;
+  const resolvedTheme = resolveListeningTheme(webData?.themeId || webData?.theme || requestedThemeId || 'daily');
   const items = Array.isArray(webData.items) ? webData.items : [];
   const quizzes = items.length > 0
     ? items
@@ -2165,7 +2291,12 @@ async function generateListeningPack(chatId = '') {
         .filter((q) => q && q.question && q.options.length >= 2)
         .slice(0, 5);
   return {
-    theme: String(webData.theme || 'Daily Listening'),
+    level: resolvedLevel,
+    levelLabel: String(webData.levelLabel || lm.label),
+    levelIcon: lm.icon,
+    themeId: resolvedTheme.id,
+    theme: String(webData.theme || resolvedTheme.en),
+    themeLabel: String(webData.themeLabel || resolvedTheme.label),
     transcript: String(webData.transcript || ''),
     quizzes
   };
@@ -2879,16 +3010,65 @@ export async function dispatchTelegramAction(chatId, linkCode, action, payload =
   }
 
   if (action === 'listening') {
-    const pack = await generateListeningPack(targetChatId);
+    const requestedLevel = String(payload.level || '').trim();
+    const requestedThemeId = String(payload.themeId || '').trim();
+    const forceFresh = Boolean(payload.forceFresh);
+
+    // Hydrate permanent Listening anti-repeat memory BEFORE showing menus or generating audio!
+    const cloudMeta = await loadCloudState(targetChatId, todayDateKey).catch(() => null);
+    if (cloudMeta?.archiveDate === todayDateKey && cloudMeta?.archiveFileId) {
+      await downloadDailyLessonBundle(cloudMeta.archiveFileId, todayDateKey).catch(() => false);
+    } else if (cloudMeta?.prevArchiveFileId) {
+      await downloadDailyLessonBundle(cloudMeta.prevArchiveFileId, todayDateKey).catch(() => false);
+    }
+
+    if (!requestedLevel && !requestedThemeId) {
+      const existing = getCachedDailyLesson('listening', todayDateKey, 'default');
+      const hasValid = existing && !hasIndonesianListeningLeak(existing) && hasEnoughQuizzes('listening', existing);
+      const memCount = getListeningHistoryCount();
+      await sendMessage(
+        targetChatId,
+        `🎧 Pilih Tingkat Kesulitan Listening:\n\n• 🌱 Mudah (A1–A2): Audio santai & situasi harian bervariasi.\n• 📘 Sedang (B1–B2): Percakapan kampus, perjalanan & kerja.\n• 🔥 Sulit (C1): Seminar, nuansa makna & inferensi.\n\n🧠 Memori anti-ulang aktif: ${memCount} skenario tersimpan agar tema yang sama selalu mendapat audio & soal baru!`,
+        listeningLevelKeyboard(hasValid ? existing.level : '', hasValid ? (existing.themeLabel || existing.theme) : '')
+      );
+      return { sent: true };
+    }
+
+    if (requestedLevel && !requestedThemeId) {
+      const lv = normalizeListeningLevel(requestedLevel);
+      const lm = LISTENING_LEVEL_META[lv] || LISTENING_LEVEL_META.sedang;
+      await sendMessage(
+        targetChatId,
+        `🎧 Listening ${lm.icon} ${lm.label}\nPilih tema di bawah ini (setiap pemilihan selalu menyajikan audio & soal BARU anti-ulang!):`,
+        listeningThemeKeyboard(lv)
+      );
+      return { sent: true };
+    }
+
+    const pack = await generateListeningPack(targetChatId, {
+      level: requestedLevel,
+      themeId: requestedThemeId,
+      forceFresh
+    });
     await sendMessage(
       targetChatId,
-      `🎧 Listening Hari Ini: ${pack.theme} (Sama Persis dengan Web)\n\nAda ${pack.quizzes.length} soal audio suara Bahasa Inggris asli (bisa diputar walau layar HP mati!). Teks transkrip disembunyikan agar telinga benar-benar terlatih — dan otomatis muncul setelah Anda menjawab! ✅`
+      `🎧 Listening ${pack.levelIcon} ${pack.levelLabel}\n📌 Tema: ${pack.themeLabel}\n\nAda ${pack.quizzes.length} soal audio Bahasa Inggris asli BARU (bisa diputar walau layar HP mati!). Teks transkrip otomatis muncul setelah Anda menjawab! ✅`,
+      {
+        inline_keyboard: [
+          [
+            { text: '🎲 Audio Baru (Tema Sama)', callback_data: `ln:${pack.level}:${pack.themeId}` },
+            { text: '⬅️ Ganti Level', callback_data: 'cmd:listening' }
+          ]
+        ]
+      }
     );
     if (pack.quizzes.length > 0) {
       const startedAt = Date.now();
       const tsMin = getQuizTimestampMinute(startedAt);
       activeQuizByChatId.set(targetChatId, {
         skill: 'listening',
+        level: pack.level,
+        themeId: pack.themeId,
         linkCode: record.linkCode,
         quizzes: pack.quizzes,
         index: 0,
@@ -3311,6 +3491,27 @@ async function handleQuizAnswer(chatId, callbackQueryId, skill, qIndex, choiceId
       };
     }
 
+    if (skill === 'listening') {
+      const cachedL = getCachedDailyLesson('listening', todayKey, 'default');
+      const doneLevel = normalizeListeningLevel(session.level || cachedL?.level || 'sedang');
+      const doneTheme = resolveListeningTheme(session.themeId || cachedL?.themeId || cachedL?.theme || 'daily');
+      recordListeningItems(session.quizzes || [], doneTheme.en, doneLevel, todayKey);
+      await saveCloudState(key, todayKey).catch(() => {});
+      await syncDailyLessonBundleToCloud(key, todayKey).catch(() => {});
+      extraMessage = `\n\n🧠 Skenario audio ini sudah disimpan di memori anti-ulang — lain kali tema "${doneTheme.label}" akan menyajikan cerita & soal baru!`;
+      replyKeyboard = {
+        inline_keyboard: [
+          [
+            { text: '🎲 Audio Baru (Tema Sama)', callback_data: `ln:${doneLevel}:${doneTheme.id}` }
+          ],
+          [
+            { text: '🎧 Ganti Level / Tema', callback_data: 'cmd:listening' },
+            { text: '🏠 Menu Utama', callback_data: 'cmd:menu' }
+          ]
+        ]
+      };
+    }
+
     await sendMessage(
       chatId,
       `🎉 Sesi ${skill.toUpperCase()} Selesai!\n⭐ +${score} Poin (Skor: ${score}/100 • Benar ${session.correct}/${session.quizzes.length})\n💬 Kerja bagus! Sedikit demi sedikit kefasihanmu makin terasa.\n✅ Tersimpan permanen & otomatis disinkronkan ke Web App!${extraMessage}`,
@@ -3663,6 +3864,42 @@ export async function processTelegramWebhookUpdate(update) {
       return;
     }
 
+    if (data.startsWith('ll:')) {
+      const level = data.slice(3).trim() || 'sedang';
+      await dispatchTelegramAction(chatId, linkedCode, 'listening', { level });
+      return;
+    }
+
+    if (data.startsWith('ltm:')) {
+      const raw = data.slice(4).trim();
+      if (raw === 'current') {
+        await dispatchTelegramAction(chatId, linkedCode, 'listening', { themeId: 'current' });
+        return;
+      }
+      const colonIdx = raw.indexOf(':');
+      if (colonIdx !== -1) {
+        const level = raw.slice(0, colonIdx).trim();
+        const themeId = raw.slice(colonIdx + 1).trim();
+        await dispatchTelegramAction(chatId, linkedCode, 'listening', { level, themeId });
+      } else {
+        await dispatchTelegramAction(chatId, linkedCode, 'listening', { level: 'sedang', themeId: raw });
+      }
+      return;
+    }
+
+    if (data.startsWith('ln:')) {
+      const raw = data.slice(3).trim();
+      const colonIdx = raw.indexOf(':');
+      if (colonIdx !== -1) {
+        const level = raw.slice(0, colonIdx).trim();
+        const themeId = raw.slice(colonIdx + 1).trim();
+        await dispatchTelegramAction(chatId, linkedCode, 'listening', { level, themeId, forceFresh: true });
+      } else {
+        await dispatchTelegramAction(chatId, linkedCode, 'listening', { forceFresh: true });
+      }
+      return;
+    }
+
     if (data.startsWith('lt:')) {
       const qIdx = Number(data.slice(3));
       const { dateKey: todayKey } = getJakartaNow();
@@ -3858,6 +4095,23 @@ export async function processTelegramWebhookUpdate(update) {
         await dispatchTelegramAction(chatId, linkedCode, 'vocab', { category: 'kampus', level: normalizeVocabLevel(arg1) });
         return;
       }
+    }
+    if (cmdMap[firstWord] === 'listening' && textParts[1]) {
+      const arg1 = textParts[1].toLowerCase();
+      const arg2 = textParts.slice(2).join(' ').trim();
+      const isLv = (s) => /(mudah|easy|dasar|beginner|pemula|a1|a2|sedang|medium|b1|b2|sulit|hard|lanjut|advanced|c1|c2)/.test(s);
+      if (isLv(arg1) && arg2) {
+        const th = resolveListeningTheme(arg2);
+        await dispatchTelegramAction(chatId, linkedCode, 'listening', { level: normalizeListeningLevel(arg1), themeId: th.id });
+        return;
+      }
+      if (isLv(arg1)) {
+        await dispatchTelegramAction(chatId, linkedCode, 'listening', { level: normalizeListeningLevel(arg1) });
+        return;
+      }
+      const th = resolveListeningTheme(textParts.slice(1).join(' '));
+      await dispatchTelegramAction(chatId, linkedCode, 'listening', { level: 'sedang', themeId: th.id });
+      return;
     }
     await dispatchTelegramAction(chatId, linkedCode, cmdMap[firstWord]);
     return;
