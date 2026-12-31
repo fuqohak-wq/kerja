@@ -179,9 +179,10 @@ export default async function handler(req, res) {
       return res.status(status).json({ error: status === 413 ? 'Ukuran data terlalu besar.' : 'Format JSON tidak valid.' });
     }
 
-    // Serve identical daily lesson across Tablet, HP, and Laptop unless forceRefresh or special vocab action is requested
+    // Serve identical daily lesson across Tablet, HP, and Laptop unless forceRefresh or special action is requested
     const forceRefresh = Boolean(req.body?.forceRefresh || req.query?.forceRefresh === '1');
     const vocabSpecialAction = routeKey === 'vocab' && Boolean(req.body?.action);
+    const grammarSpecialAction = routeKey === 'grammar' && Boolean(req.body?.action);
     const isLeveledSkill = routeKey === 'grammar' || routeKey === 'reading' || routeKey === 'vocab';
     const rawLevel = isLeveledSkill ? (req.body?.level || req.query?.level) : '';
     const rawCategory = routeKey === 'vocab' ? (req.body?.category || req.query?.category) : '';
@@ -206,10 +207,40 @@ export default async function handler(req, res) {
       DAILY_LOCKED_SKILLS.has(routeKey) &&
       (method === 'POST' || method === 'GET') &&
       !forceRefresh &&
-      !vocabSpecialAction;
+      !vocabSpecialAction &&
+      !grammarSpecialAction;
 
     if (vocabSpecialAction && ['getBank', 'syncBank', 'weeklyReview'].includes(req.body?.action)) {
       await ensureDailyLessonLoadedFromCloud('vocab', getJakartaDateKey()).catch(() => null);
+    }
+
+    if (grammarSpecialAction && ['markCompleted', 'getRoadmap'].includes(req.body?.action)) {
+      await ensureDailyLessonLoadedFromCloud('grammar', getJakartaDateKey()).catch(() => null);
+      if (req.body?.action === 'markCompleted') {
+        const originalJson = res.json.bind(res);
+        res.json = (payload) => {
+          const statusCode = res.statusCode || 200;
+          if (statusCode >= 200 && statusCode < 300 && payload?.ok) {
+            persistDailyLessonToCloud('grammar', { ok: true }, getJakartaDateKey()).catch(() => {});
+          }
+          return originalJson(payload);
+        };
+      }
+    }
+
+    if (routeKey === 'grammar' && forceRefresh && !grammarSpecialAction) {
+      await ensureDailyLessonLoadedFromCloud('grammar', getJakartaDateKey()).catch(() => null);
+      const todayKey = getJakartaDateKey();
+      const originalJson = res.json.bind(res);
+      res.json = (payload) => {
+        const statusCode = res.statusCode || 200;
+        if (statusCode >= 200 && statusCode < 300 && payload && typeof payload === 'object' && !payload.error && payload.topic) {
+          setCachedDailyLesson('grammar', payload, todayKey, levelVariant);
+          setCachedDailyLesson('grammar', payload, todayKey, 'default');
+          persistDailyLessonToCloud('grammar', payload, todayKey).catch(() => {});
+        }
+        return originalJson(payload);
+      };
     }
 
     if (isDailyLockedRoute) {

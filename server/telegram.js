@@ -32,6 +32,13 @@ import {
   recordVocabBatch,
   getVocabBankCount
 } from './vocabBank.js';
+import {
+  getGrammarHistory,
+  mergeGrammarHistory,
+  recordGrammarTopic,
+  getLearnedTopicsForLevel,
+  pickNextGrammarTopic
+} from './grammarHistory.js';
 
 // Persistent + in-memory store for Telegram pairing, active quizzes, synced progress, and event ledger
 // Keyed by normalized linkCode (e.g. "IG-AB12CD")
@@ -1199,7 +1206,9 @@ function computeLessonBundleHash(lessons) {
     .join('|');
   const vocabBankList = getVocabBankList({ days: 0 });
   const vocabSig = `vb:${vocabBankList.length}:${vocabBankList.slice(0, 10).map((w) => w.word).join(',')}`;
-  return crypto.createHash('sha1').update(`${summary}|${vocabSig}`).digest('hex').slice(0, 12);
+  const gh = getGrammarHistory();
+  const ghSig = `gh:${gh.dasar.length}:${gh.menengah.length}:${gh.lanjut.length}:${gh.dasar.slice(-3).map((x) => x.topic).join(',')}`;
+  return crypto.createHash('sha1').update(`${summary}|${vocabSig}|${ghSig}`).digest('hex').slice(0, 12);
 }
 
 async function uploadDailyLessonBundle(chatId, todayKey, lessons, meta) {
@@ -1212,10 +1221,11 @@ async function uploadDailyLessonBundle(chatId, todayKey, lessons, meta) {
   }
 
   const vocabBank = getVocabBankList({ days: 0 });
-  const bundleObj = { date: todayKey, lessons, vocabBank };
+  const grammarHistory = getGrammarHistory();
+  const bundleObj = { date: todayKey, lessons, vocabBank, grammarHistory };
   const blob = new Blob([JSON.stringify(bundleObj)], { type: 'application/json' });
   const filename = `inggrisku-${todayKey}.json`;
-  const caption = `🔒 Arsip sinkron materi harian & bank ${vocabBank.length} kosakata Inggrisku (${todayKey}). Jangan dihapus agar soal Web & Telegram sama dan kosakata tidak berulang.`;
+  const caption = `🔒 Arsip sinkron materi harian, riwayat grammar & bank ${vocabBank.length} kosakata Inggrisku (${todayKey}). Jangan dihapus agar soal Web & Telegram sama dan materi tidak berulang.`;
 
   // Reuse existing archive message via editMessageMedia so zero extra chat clutter is ever sent
   if (meta.archiveMsgId > 0) {
@@ -1291,9 +1301,14 @@ async function downloadDailyLessonBundle(fileId, todayKey) {
     }
 
     let loadedCount = 0;
-    // ALWAYS hydrate permanent vocabBank even if the archive file is from a previous day!
+    // ALWAYS hydrate permanent vocabBank & grammarHistory even if the archive file is from a previous day!
     if (Array.isArray(parsed.vocabBank) && parsed.vocabBank.length > 0) {
       if (mergeVocabEntries(parsed.vocabBank, parsed.date || todayKey)) {
+        loadedCount++;
+      }
+    }
+    if (parsed.grammarHistory && typeof parsed.grammarHistory === 'object') {
+      if (mergeGrammarHistory(parsed.grammarHistory)) {
         loadedCount++;
       }
     }
@@ -1344,7 +1359,9 @@ async function syncDailyLessonBundleToCloud(chatId, todayKey = getJakartaDateKey
       filtered[sk] = lessons[sk];
     }
   }
-  if (Object.keys(filtered).length === 0 && getVocabBankCount() === 0) return false;
+  const gh = getGrammarHistory();
+  const hasGrammarHist = gh.dasar.length > 0 || gh.menengah.length > 0 || gh.lanjut.length > 0;
+  if (Object.keys(filtered).length === 0 && getVocabBankCount() === 0 && !hasGrammarHist) return false;
   const prevHash = meta.archiveHash;
   const prevDate = meta.archiveDate;
   const uploaded = await uploadDailyLessonBundle(key, todayKey, filtered, meta);
@@ -1562,21 +1579,31 @@ export function readingThemeKeyboard(currentThemeTitle = '', level = 'sedang') {
 
 export function grammarLevelKeyboard(currentLevel = '', currentTopic = '') {
   const rows = [];
+  const normLv = normalizeGrammarLevel(currentLevel || 'menengah');
   if (currentTopic && currentLevel) {
-    const meta = GRAMMAR_LEVEL_META[normalizeGrammarLevel(currentLevel)] || GRAMMAR_LEVEL_META.menengah;
+    const meta = GRAMMAR_LEVEL_META[normLv] || GRAMMAR_LEVEL_META.menengah;
     rows.push([
       {
         text: `▶️ Lanjut (${meta.icon} ${meta.shortLabel}): ${currentTopic}`.slice(0, 62),
         callback_data: 'gl:current'
       }
     ]);
+    rows.push([
+      {
+        text: `🧭 Materi Berikutnya (${meta.shortLabel})`.slice(0, 62),
+        callback_data: `gn:${normLv}`
+      }
+    ]);
   }
+  const dDone = getLearnedTopicsForLevel('dasar').length;
+  const mDone = getLearnedTopicsForLevel('menengah').length;
+  const lDone = getLearnedTopicsForLevel('lanjut').length;
   rows.push([
-    { text: '🌱 Dasar (A1–A2)', callback_data: 'gl:dasar' },
-    { text: '📘 Menengah (B1–B2)', callback_data: 'gl:menengah' }
+    { text: `🌱 Dasar (${Math.min(dDone, 15)}/15)`, callback_data: 'gl:dasar' },
+    { text: `📘 Menengah (${Math.min(mDone, 15)}/15)`, callback_data: 'gl:menengah' }
   ]);
   rows.push([
-    { text: '🔥 Lanjut (C1)', callback_data: 'gl:lanjut' }
+    { text: `🔥 Lanjut C1 (${Math.min(lDone, 15)}/15)`, callback_data: 'gl:lanjut' }
   ]);
   return { inline_keyboard: rows };
 }
@@ -1971,8 +1998,9 @@ async function generateReadingPack(chatId = '', themeId = '', requestedLevel = '
   };
 }
 
-async function generateGrammarPack(chatId = '', requestedLevel = '') {
+async function generateGrammarPack(chatId = '', requestedLevel = '', options = {}) {
   const todayKey = getJakartaDateKey();
+  const nextTopic = Boolean(options?.nextTopic);
   let webData = null;
 
   if (requestedLevel && requestedLevel !== 'current') {
@@ -1984,11 +2012,29 @@ async function generateGrammarPack(chatId = '', requestedLevel = '') {
       hasEnoughQuizzes('grammar', existing) &&
       existing.level &&
       normalizeGrammarLevel(existing.level) === level;
-    if (sameLevel) {
+
+    // If user asked for next topic, mark current topic learned so it NEVER repeats again
+    if (nextTopic && sameLevel && existing.topic) {
+      recordGrammarTopic(level, existing.topic, todayKey, null);
+    }
+
+    const learnedTopics = getLearnedTopicsForLevel(level);
+    const normTopic = (s) => String(s || '').toLowerCase().replace(/\([^)]*\)/g, ' ').replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
+    const existingAlreadyLearned = sameLevel && existing.topic && learnedTopics.some((t) => {
+      const a = normTopic(t);
+      const b = normTopic(existing.topic);
+      return a && b && (a === b || (a.length >= 8 && (b.includes(a) || a.includes(b))));
+    });
+
+    if (sameLevel && !nextTopic && !existingAlreadyLearned) {
       webData = existing;
     } else {
+      const roadmapPlan = pickNextGrammarTopic(level, { excludeTopics: learnedTopics });
       const fresh = await invokeWebLessonHandler('grammar', todayKey, {
         level,
+        topic: roadmapPlan.topic,
+        excludeTopics: roadmapPlan.learnedTopics,
+        history: getGrammarHistory(),
         forceRefresh: true
       });
       webData = {
@@ -2011,6 +2057,10 @@ async function generateGrammarPack(chatId = '', requestedLevel = '') {
 
   const resolvedLevel = webData?.level ? normalizeGrammarLevel(webData.level) : 'menengah';
   const resolvedMeta = GRAMMAR_LEVEL_META[resolvedLevel] || GRAMMAR_LEVEL_META.menengah;
+  const rm = pickNextGrammarTopic(resolvedLevel, {
+    excludeTopics: getLearnedTopicsForLevel(resolvedLevel),
+    requestedTopic: String(webData?.topic || '')
+  });
   const examples = (Array.isArray(webData.examples) ? webData.examples : []).map((ex) => {
     if (typeof ex === 'string') return ex;
     if (ex && typeof ex === 'object') {
@@ -2028,11 +2078,18 @@ async function generateGrammarPack(chatId = '', requestedLevel = '') {
     level: resolvedLevel,
     levelLabel: String(webData.levelLabel || resolvedMeta.label),
     levelIcon: resolvedMeta.icon,
-    topic: String(webData.topic || 'Daily Grammar'),
+    topic: String(webData.topic || rm.topic || 'Daily Grammar'),
     explanation: String(webData.explanation || ''),
     formula: String(webData.formula || ''),
     examples,
     usageNotes: String(webData.usageNotes || ''),
+    topicIndex: Number(webData.topicIndex) || rm.topicIndex,
+    totalTopics: Number(webData.totalTopics) || rm.totalTopics,
+    completedCount: Math.max(Number(webData.completedCount) || 0, rm.completedCount),
+    nextRecommendedTopic: String(webData.nextRecommendedTopic || rm.nextRecommendedTopic || ''),
+    nextRecommendedLevel: String(webData.nextRecommendedLevel || rm.nextRecommendedLevel || resolvedLevel),
+    nextRecommendedLevelLabel: String(webData.nextRecommendedLevelLabel || rm.nextRecommendedLevelLabel || ''),
+    levelCompleted: Boolean(webData.levelCompleted || rm.levelCompleted),
     quizzes
   };
 }
@@ -2077,7 +2134,9 @@ async function sendQuizQuestion(chatId, skill) {
   session.tsMin = tsMin;
 
   const opts = (q.options || []).slice(0, 4);
-  const useInlineButtonOptions = skill === 'vocab' && opts.every((o) => String(o || '').trim().length <= 52);
+  // Only Reading keeps options below the question with compact [A][B][C][D] buttons.
+  // Grammar, Vocab, and Listening put answers directly inside stacked inline buttons when they fit Telegram's 62-char button limit.
+  const useInlineButtonOptions = skill !== 'reading' && opts.every((o) => String(o || '').trim().length <= 59);
   const optionsText = opts
     .map((opt, idx) => `${String.fromCharCode(65 + idx)}. ${String(opt || '').trim()}`)
     .join('\n');
@@ -2113,7 +2172,9 @@ async function sendQuizQuestion(chatId, skill) {
   // For Listening: send real spoken English audio (playable even with screen off!) and keep transcript hidden until answered
   if (skill === 'listening' && q.transcript) {
     const voice = session.index % 2 === 0 ? 'Kore' : 'Charon';
-    const audioCaption = `🎧 Soal ${session.index + 1}/${session.quizzes.length}${scoreHint}\nDengarkan audio di atas, lalu ketuk A/B/C/D:\n\n❓ ${q.question}\n\n${optionsText}`.slice(0, 1000);
+    const audioCaption = useInlineButtonOptions
+      ? `🎧 Soal ${session.index + 1}/${session.quizzes.length}${scoreHint}\nDengarkan audio di atas, lalu pilih jawaban:\n\n❓ ${q.question}`.slice(0, 1000)
+      : `🎧 Soal ${session.index + 1}/${session.quizzes.length}${scoreHint}\nDengarkan audio di atas, lalu ketuk A/B/C/D:\n\n❓ ${q.question}\n\n${optionsText}`.slice(0, 1000);
     try {
       const { buffer } = await synthesizeSpeechWithGemini({
         text: q.transcript,
@@ -2131,11 +2192,10 @@ async function sendQuizQuestion(chatId, skill) {
       return;
     } catch (err) {
       console.warn('[Telegram Listening TTS fallback to text]:', err?.message || err);
-      await sendMessage(
-        chatId,
-        `⚠️ Audio sementara belum tersedia, berikut teks dialognya:\n"${q.transcript}"\n\n❓ Soal ${session.index + 1}/${session.quizzes.length}${scoreHint}:\n${q.question}\n\n${optionsText}\n\nPilih jawaban:`,
-        keyboard
-      );
+      const fallbackText = useInlineButtonOptions
+        ? `⚠️ Audio sementara belum tersedia, berikut teks dialognya:\n"${q.transcript}"\n\n❓ Soal ${session.index + 1}/${session.quizzes.length}${scoreHint}:\n${q.question}`
+        : `⚠️ Audio sementara belum tersedia, berikut teks dialognya:\n"${q.transcript}"\n\n❓ Soal ${session.index + 1}/${session.quizzes.length}${scoreHint}:\n${q.question}\n\n${optionsText}\n\nPilih jawaban:`;
+      await sendMessage(chatId, fallbackText, keyboard);
       return;
     }
   }
@@ -2696,6 +2756,7 @@ export async function dispatchTelegramAction(chatId, linkCode, action, payload =
 
   if (action === 'grammar') {
     const requestedLevel = String(payload.level || '').trim();
+    const isNextTopic = Boolean(payload.next);
     if (!requestedLevel) {
       const existing = getCachedDailyLesson('grammar', todayDateKey, 'default');
       const currentTopic = existing && hasEnoughQuizzes('grammar', existing)
@@ -2706,24 +2767,29 @@ export async function dispatchTelegramAction(chatId, linkCode, action, payload =
         : '';
       await sendMessage(
         targetChatId,
-        '⚙️ Pilih Tingkat Kesulitan Grammar:\n\n• 🌱 Dasar (A1–A2): Pondasi kalimat harian yang mudah.\n• 📘 Menengah (B1–B2): Komunikasi praktis kampus & kerja.\n• 🔥 Lanjut (C1): Struktur akademik, seminar & jurnal.\n\nAtau ketik langsung: /grammar dasar, /grammar menengah, atau /grammar lanjut.',
+        '⚙️ Pilih Tingkat Kesulitan Grammar:\n\n• 🌱 Dasar (A1–A2): Pondasi kalimat harian.\n• 📘 Menengah (B1–B2): Kampus, diskusi & kerja.\n• 🔥 Lanjut (C1): Akademik, seminar & jurnal.\n\nMateri otomatis lanjut ke topik berikutnya & tidak mengulang topik yang sudah selesai!\nAtau ketik: /grammar dasar, /grammar menengah, /grammar lanjut.',
         grammarLevelKeyboard(currentLevel, currentTopic)
       );
       return { sent: true };
     }
 
-    const pack = await generateGrammarPack(targetChatId, requestedLevel);
+    const pack = await generateGrammarPack(targetChatId, requestedLevel, { nextTopic: isNextTopic });
     const examples = (pack.examples || []).map((e) => `• ${e}`).join('\n');
     const noteBlock = pack.usageNotes ? `\n\n💡 Catatan: ${pack.usageNotes}` : '';
+    const recLine = pack.nextRecommendedTopic
+      ? `\n\n🧭 Rekomendasi Lanjutan: ${pack.levelCompleted && pack.nextRecommendedLevelLabel ? `Naik ke ${pack.nextRecommendedLevelLabel} — ` : ''}${pack.nextRecommendedTopic}`
+      : '';
     await sendMessage(
       targetChatId,
-      `⚙️ Grammar ${pack.levelIcon} ${pack.levelLabel}: ${pack.topic}\n\n${pack.explanation}\n\nRumus: ${pack.formula}\n${examples}${noteBlock}\n\nJawab ${pack.quizzes.length} soal latihan di bawah! (Ketik /grammar kapan saja untuk ganti level) ✅`
+      `⚙️ Grammar ${pack.levelIcon} ${pack.levelLabel} (Topik ${pack.topicIndex}/${pack.totalTopics} • Selesai ${Math.min(pack.completedCount, pack.totalTopics)}/${pack.totalTopics})\n📖 ${pack.topic}\n\n${pack.explanation}\n\nRumus: ${pack.formula}\n${examples}${noteBlock}${recLine}\n\nJawab ${pack.quizzes.length} soal latihan langsung di tombol di bawah! ✅`
     );
     if (pack.quizzes.length > 0) {
       const startedAt = Date.now();
       const tsMin = getQuizTimestampMinute(startedAt);
       activeQuizByChatId.set(targetChatId, {
         skill: 'grammar',
+        level: pack.level,
+        topic: pack.topic,
         linkCode: record.linkCode,
         quizzes: pack.quizzes,
         index: 0,
@@ -3138,10 +3204,42 @@ async function handleQuizAnswer(chatId, callbackQueryId, skill, qIndex, choiceId
     saveTelegramState();
     await saveCloudState(key, todayKey);
 
+    let extraMessage = '';
+    let replyKeyboard = mainMenuKeyboard();
+
+    if (skill === 'grammar') {
+      const cachedG = getCachedDailyLesson('grammar', todayKey, 'default');
+      const doneLevel = normalizeGrammarLevel(session.level || cachedG?.level || 'menengah');
+      const doneTopic = String(session.topic || cachedG?.topic || '').trim();
+      if (doneTopic) {
+        recordGrammarTopic(doneLevel, doneTopic, todayKey, score);
+      }
+      await syncDailyLessonBundleToCloud(key, todayKey).catch(() => {});
+      const nextRm = pickNextGrammarTopic(doneLevel, { excludeTopics: getLearnedTopicsForLevel(doneLevel) });
+      const upgradeText = nextRm.levelCompleted && nextRm.nextRecommendedLevelLabel
+        ? `Naik level ke ${nextRm.nextRecommendedLevelLabel}: `
+        : '';
+      extraMessage = `\n\n🧭 Topik "${doneTopic || 'ini'}" ditandai selesai (tidak akan diulang lagi).\n➡️ Rekomendasi Lanjutan: ${upgradeText}${nextRm.nextRecommendedTopic}`;
+      replyKeyboard = {
+        inline_keyboard: [
+          [
+            {
+              text: `▶️ Lanjut Materi Berikutnya`.slice(0, 62),
+              callback_data: `gn:${nextRm.nextRecommendedLevel}`
+            }
+          ],
+          [
+            { text: '⚙️ Pilih Level Grammar', callback_data: 'cmd:grammar' },
+            { text: '🏠 Menu Utama', callback_data: 'cmd:menu' }
+          ]
+        ]
+      };
+    }
+
     await sendMessage(
       chatId,
-      `🎉 Sesi ${skill.toUpperCase()} Selesai!\n⭐ +${score} Poin (Skor: ${score}/100 • Benar ${session.correct}/${session.quizzes.length})\n💬 Kerja bagus! Sedikit demi sedikit kefasihanmu makin terasa.\n✅ Tersimpan permanen & otomatis disinkronkan ke Web App!`,
-      mainMenuKeyboard()
+      `🎉 Sesi ${skill.toUpperCase()} Selesai!\n⭐ +${score} Poin (Skor: ${score}/100 • Benar ${session.correct}/${session.quizzes.length})\n💬 Kerja bagus! Sedikit demi sedikit kefasihanmu makin terasa.\n✅ Tersimpan permanen & otomatis disinkronkan ke Web App!${extraMessage}`,
+      replyKeyboard
     );
   }
 }
@@ -3152,7 +3250,7 @@ async function sendWeeklyVocabQuestion(chatId) {
   const q = session.quizzes[session.index];
   if (!q) return;
   const opts = (q.options || []).slice(0, 4);
-  const useInlineButtonOptions = opts.every((o) => String(o || '').trim().length <= 52);
+  const useInlineButtonOptions = opts.every((o) => String(o || '').trim().length <= 59);
   if (useInlineButtonOptions) {
     const rows = opts.map((opt, idx) => [
       {
@@ -3415,6 +3513,12 @@ export async function processTelegramWebhookUpdate(update) {
     if (data.startsWith('gl:')) {
       const level = data.slice(3).trim();
       await dispatchTelegramAction(chatId, linkedCode, 'grammar', { level });
+      return;
+    }
+
+    if (data.startsWith('gn:')) {
+      const level = data.slice(3).trim() || 'menengah';
+      await dispatchTelegramAction(chatId, linkedCode, 'grammar', { level, next: true });
       return;
     }
 

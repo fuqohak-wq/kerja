@@ -460,12 +460,12 @@ function makeDasarPresentContinuous(todayKey) {
         type: 'en_to_id',
         question: 'Translate into accurate Bahasa Indonesia: "Be quiet! The students are taking their exam."',
         options: [
-          'Harap tenang! Para mahasiswa sedang mengerjakan ujian mereka.',
-          'Harap tenang! Para mahasiswa sudah selesai ujian.',
-          'Harap tenang! Para mahasiswa akan ujian besok.',
-          'Harap tenang! Para mahasiswa tidak suka ujian.'
+          'Harap tenang! Mahasiswa sedang mengerjakan ujian.',
+          'Harap tenang! Mahasiswa sudah selesai ujian.',
+          'Harap tenang! Mahasiswa akan ujian besok.',
+          'Harap tenang! Mahasiswa tidak suka ujian.'
         ],
-        answer: 'Harap tenang! Para mahasiswa sedang mengerjakan ujian mereka.',
+        answer: 'Harap tenang! Mahasiswa sedang mengerjakan ujian.',
         explanation: 'Arti: "are taking" = sedang berlangsung.\n• Kenapa benar: Tepat menggambarkan aktivitas yang sedang terjadi saat diucapkan.\n• Kenapa salah: Opsi lain menggeser menjadi selesai, besok, atau tidak suka.'
       },
       {
@@ -1073,12 +1073,39 @@ const DASAR_BUILDERS = [
   makeDasarPrepositions
 ];
 
-export function getDasarFallbackLesson(todayKey, topicHint = '') {
+export function getDasarFallbackLesson(todayKey, topicHint = '', excludeTopics = []) {
+  const norm = (s) => String(s || '').toLowerCase().replace(/\([^)]*\)/g, ' ').replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
+  const excluded = (Array.isArray(excludeTopics) ? excludeTopics : []).map(norm).filter(Boolean);
+  const isBlocked = (title) => {
+    const t = norm(title);
+    return excluded.some((ex) => ex && (ex === t || (ex.length >= 8 && (t.includes(ex) || ex.includes(t)))));
+  };
+
+  const candidates = [
+    { key: 'present continuous', altKey: 'continuous', build: makeDasarPresentContinuous, title: 'Present Continuous Tense' },
+    { key: 'simple past', altKey: 'past', build: makeDasarSimplePast, title: 'Simple Past Tense' },
+    { key: 'article', altKey: 'a, an, the', build: makeDasarArticles, title: 'Articles Dasar' },
+    { key: 'preposition', altKey: 'in, on, at', build: makeDasarPrepositions, title: 'Prepositions of Time & Place' },
+    { key: 'simple present', altKey: 'kebiasaan', build: makeDasarSimplePresent, title: 'Simple Present Tense' }
+  ];
+
   const cleanHint = String(topicHint || '').toLowerCase();
-  if (cleanHint.includes('past')) return makeDasarSimplePast(todayKey);
-  if (cleanHint.includes('continuous')) return makeDasarPresentContinuous(todayKey);
-  if (cleanHint.includes('article')) return makeDasarArticles(todayKey);
-  if (cleanHint.includes('preposition')) return makeDasarPrepositions(todayKey);
+  const hintMatch = candidates.find((c) => cleanHint.includes(c.key) || cleanHint.includes(c.altKey));
+  if (hintMatch && !isBlocked(hintMatch.title)) {
+    return hintMatch.build(todayKey);
+  }
+
+  // Strictly pick a topic NOT in excludeTopics!
+  const unlearned = candidates.filter((c) => !isBlocked(c.title));
+  if (unlearned.length > 0) {
+    // Prefer moving forward (past -> continuous -> articles -> prepositions) before simple present
+    const preferredOrder = ['simple past', 'present continuous', 'article', 'preposition', 'simple present'];
+    for (const pk of preferredOrder) {
+      const found = unlearned.find((c) => c.key === pk);
+      if (found) return found.build(todayKey);
+    }
+    return unlearned[0].build(todayKey);
+  }
 
   const parts = String(todayKey || '').split('-').map(Number);
   const daySeed = (parts[0] || 0) * 372 + (parts[1] || 0) * 31 + (parts[2] || 1);

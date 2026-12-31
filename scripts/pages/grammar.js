@@ -1,6 +1,7 @@
 import { getTodayKey, loadDailyLesson, saveDailyLesson, balanceQuizOptions, getSnapshot } from '../services/progressStore.js';
 
 const GRAMMAR_LEVEL_PREF_KEY = 'inggrisku_grammar_level_v1';
+const GRAMMAR_HISTORY_KEY = 'inggrisku_grammar_history_v1';
 const GRAMMAR_LEVEL_CACHE_PREFIX = 'inggrisku_daily_lesson_v1_';
 
 const GRAMMAR_LEVELS = [
@@ -53,8 +54,92 @@ function normalizeLevel(raw) {
     return '';
 }
 
+function normalizeTopicKey(topic) {
+    return String(topic || '')
+        .toLowerCase()
+        .replace(/\([^)]*\)/g, ' ')
+        .replace(/[^a-z0-9\s]/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+}
+
 function getLevelMeta(levelId) {
     return GRAMMAR_LEVELS.find((l) => l.id === levelId) || GRAMMAR_LEVELS[1];
+}
+
+function loadGrammarHistory() {
+    try {
+        const raw = localStorage.getItem(GRAMMAR_HISTORY_KEY);
+        if (!raw) return { dasar: [], menengah: [], lanjut: [] };
+        const parsed = JSON.parse(raw);
+        return {
+            dasar: Array.isArray(parsed?.dasar) ? parsed.dasar : [],
+            menengah: Array.isArray(parsed?.menengah) ? parsed.menengah : [],
+            lanjut: Array.isArray(parsed?.lanjut) ? parsed.lanjut : []
+        };
+    } catch {
+        return { dasar: [], menengah: [], lanjut: [] };
+    }
+}
+
+function saveGrammarHistory(hist) {
+    try {
+        localStorage.setItem(GRAMMAR_HISTORY_KEY, JSON.stringify(hist));
+    } catch {
+        // Ignore storage errors
+    }
+}
+
+function mergeServerGrammarHistory(serverHist) {
+    if (!serverHist || typeof serverHist !== 'object') return loadGrammarHistory();
+    const local = loadGrammarHistory();
+    let changed = false;
+    for (const lv of ['dasar', 'menengah', 'lanjut']) {
+        const incoming = Array.isArray(serverHist[lv]) ? serverHist[lv] : [];
+        const seen = new Set(local[lv].map((it) => normalizeTopicKey(it?.topic || it)));
+        for (const it of incoming) {
+            const topic = typeof it === 'string' ? it.trim() : String(it?.topic || '').trim();
+            const key = normalizeTopicKey(topic);
+            if (!key || seen.has(key)) continue;
+            seen.add(key);
+            local[lv].push({
+                topic,
+                date: typeof it === 'object' && it?.date ? it.date : getTodayKey(),
+                score: typeof it === 'object' && Number.isFinite(Number(it?.score)) ? Number(it.score) : null
+            });
+            changed = true;
+        }
+    }
+    if (changed) saveGrammarHistory(local);
+    return local;
+}
+
+function recordLocalGrammarTopic(levelId, topic, score = null) {
+    const lv = normalizeLevel(levelId) || 'menengah';
+    const cleanTopic = String(topic || '').trim();
+    const key = normalizeTopicKey(cleanTopic);
+    if (!key) return loadGrammarHistory();
+    const hist = loadGrammarHistory();
+    const existing = hist[lv].find((it) => normalizeTopicKey(it?.topic || it) === key);
+    if (existing && typeof existing === 'object') {
+        if (Number.isFinite(Number(score))) {
+            existing.score = Math.max(Number(existing.score || 0), Number(score));
+        }
+    } else if (!existing) {
+        hist[lv].push({
+            topic: cleanTopic,
+            date: getTodayKey(),
+            score: Number.isFinite(Number(score)) ? Number(score) : null
+        });
+    }
+    saveGrammarHistory(hist);
+    return hist;
+}
+
+function getLearnedTopicNames(levelId) {
+    const lv = normalizeLevel(levelId) || 'menengah';
+    const hist = loadGrammarHistory();
+    return (hist[lv] || []).map((it) => (typeof it === 'string' ? it : it?.topic)).filter(Boolean);
 }
 
 function getInitialGrammarLevel() {
@@ -116,7 +201,7 @@ export function renderGrammar(container) {
     container.innerHTML = `
         <div class="welcome-section">
             <h2>⚙️ Intensive Grammar Academy</h2>
-            <p>Pilih level sesuai kebutuhan: Dasar (A1–A2), Menengah (B1–B2), atau Lanjut (C1)</p>
+            <p>Materi berjenjang anti-mengulang dengan rekomendasi lanjutan otomatis</p>
         </div>
 
         <div class="reading-container" style="background:#fff; padding:25px; border-radius:12px; border:1px solid #dadce0; max-width:850px; margin:0 auto; box-shadow:0 2px 6px rgba(0,0,0,0.04);">
@@ -134,9 +219,23 @@ export function renderGrammar(container) {
     const grammarContent = container.querySelector('#grammar-content');
     let activeRequestId = 0;
 
+    function switchAndLoad(nextLevel, opts = {}) {
+        const chosen = normalizeLevel(nextLevel) || activeLevel;
+        activeLevel = chosen;
+        persistGrammarLevelPref(activeLevel);
+        renderLevelButtons();
+        activeRequestId += 1;
+        loadGrammarBatch(grammarContent, activeLevel, activeRequestId, () => activeRequestId, {
+            ...opts,
+            onNavigateNext: (lv, nextTopic) => switchAndLoad(lv, { forceRefresh: true, requestedTopic: nextTopic }),
+            onProgressUpdated: () => renderLevelButtons()
+        });
+    }
+
     function renderLevelButtons() {
         pickerEl.innerHTML = GRAMMAR_LEVELS.map((lvl) => {
             const isActive = lvl.id === activeLevel;
+            const doneCount = getLearnedTopicNames(lvl.id).length;
             return `
                 <button
                     type="button"
@@ -149,6 +248,7 @@ export function renderGrammar(container) {
                         <span style="font-size:0.74rem; font-weight:700; padding:2px 7px; border-radius:999px; background:${isActive ? '#fff' : '#f1f3f4'}; color:${isActive ? lvl.color : '#5f6368'};">${lvl.cefr}</span>
                     </div>
                     <div style="font-size:0.78rem; line-height:1.35; color:${isActive ? lvl.color : '#5f6368'};">${lvl.desc}</div>
+                    <div style="font-size:0.72rem; font-weight:600; margin-top:6px; color:${isActive ? lvl.color : '#5f6368'};">✅ ${Math.min(doneCount, 15)}/15 materi selesai</div>
                 </button>
             `;
         }).join('');
@@ -157,29 +257,32 @@ export function renderGrammar(container) {
             btn.onclick = () => {
                 const chosen = normalizeLevel(btn.getAttribute('data-level'));
                 if (!chosen || chosen === activeLevel) return;
-                activeLevel = chosen;
-                persistGrammarLevelPref(activeLevel);
-                renderLevelButtons();
-                activeRequestId += 1;
-                loadGrammarBatch(grammarContent, activeLevel, activeRequestId, () => activeRequestId);
+                switchAndLoad(chosen);
             };
         });
     }
 
     renderLevelButtons();
     activeRequestId += 1;
-    loadGrammarBatch(grammarContent, activeLevel, activeRequestId, () => activeRequestId);
+    loadGrammarBatch(grammarContent, activeLevel, activeRequestId, () => activeRequestId, {
+        onNavigateNext: (lv, nextTopic) => switchAndLoad(lv, { forceRefresh: true, requestedTopic: nextTopic }),
+        onProgressUpdated: () => renderLevelButtons()
+    });
 }
 
-async function loadGrammarBatch(grammarContent, levelId, requestId, getCurrentRequestId) {
+async function loadGrammarBatch(grammarContent, levelId, requestId, getCurrentRequestId, opts = {}) {
     const today = getTodayKey();
     const meta = getLevelMeta(levelId);
+    const forceRefresh = Boolean(opts.forceRefresh);
+    const requestedTopic = String(opts.requestedTopic || '').trim();
+    const onNavigateNext = typeof opts.onNavigateNext === 'function' ? opts.onNavigateNext : () => {};
+    const onProgressUpdated = typeof opts.onProgressUpdated === 'function' ? opts.onProgressUpdated : () => {};
 
-    // 1. Try level-specific local cache first
-    let localData = loadLevelCachedLesson(today, levelId);
+    // 1. Try level-specific local cache first (skip when advancing to next topic)
+    let localData = forceRefresh ? null : loadLevelCachedLesson(today, levelId);
 
     // 2. Fall back to shared daily slot ONLY if its stored level matches
-    if (!localData) {
+    if (!localData && !forceRefresh) {
         const sharedData = await loadDailyLesson('grammar');
         if (requestId !== getCurrentRequestId()) return;
         const sharedLevel = sharedData ? normalizeLevel(sharedData.level) : '';
@@ -190,8 +293,13 @@ async function loadGrammarBatch(grammarContent, levelId, requestId, getCurrentRe
     }
 
     if (!localData) {
-        grammarContent.innerHTML = `<p style="color:${meta.color}; font-weight:bold;" id="grammar-status-text">🤖 Menyiapkan modul Grammar ${escapeHtml(meta.icon)} ${escapeHtml(meta.title)} (${escapeHtml(meta.cefr)})...</p>`;
+        const loadingMsg = forceRefresh
+            ? `🎲 Menyiapkan materi Grammar BARU ${escapeHtml(meta.icon)} ${escapeHtml(meta.title)} (${escapeHtml(meta.cefr)})...`
+            : `🤖 Menyiapkan modul Grammar ${escapeHtml(meta.icon)} ${escapeHtml(meta.title)} (${escapeHtml(meta.cefr)})...`;
+        grammarContent.innerHTML = `<p style="color:${meta.color}; font-weight:bold;" id="grammar-status-text">${loadingMsg}</p>`;
 
+        const excludeTopics = getLearnedTopicNames(levelId);
+        const historyPayload = loadGrammarHistory();
         const maxRetries = 2;
         let attempt = 0;
         let success = false;
@@ -207,7 +315,14 @@ async function loadGrammarBatch(grammarContent, levelId, requestId, getCurrentRe
                 const res = await fetch('/api/grammar', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ date: today, level: levelId })
+                    body: JSON.stringify({
+                        date: today,
+                        level: levelId,
+                        topic: requestedTopic || undefined,
+                        excludeTopics,
+                        history: historyPayload,
+                        forceRefresh
+                    })
                 });
 
                 const data = await res.json();
@@ -238,7 +353,7 @@ async function loadGrammarBatch(grammarContent, levelId, requestId, getCurrentRe
                     `;
                     const btnReload = grammarContent.querySelector('#btn-reload-grammar');
                     if (btnReload) {
-                        btnReload.onclick = () => loadGrammarBatch(grammarContent, levelId, requestId, getCurrentRequestId);
+                        btnReload.onclick = () => loadGrammarBatch(grammarContent, levelId, requestId, getCurrentRequestId, opts);
                     }
                     return;
                 }
@@ -255,6 +370,13 @@ async function loadGrammarBatch(grammarContent, levelId, requestId, getCurrentRe
 
     const activeMeta = getLevelMeta(normalizeLevel(localData.level) || levelId);
     const levelLabel = localData.levelLabel || `${activeMeta.title} (${activeMeta.cefr})`;
+    const totalTopics = Number(localData.totalTopics) || 15;
+    const completedCount = Math.max(Number(localData.completedCount) || 0, getLearnedTopicNames(activeMeta.id).length);
+    const topicIndex = Number(localData.topicIndex) || Math.min(completedCount + 1, totalTopics);
+    const nextRecTopic = String(localData.nextRecommendedTopic || '').trim();
+    const nextRecLevel = normalizeLevel(localData.nextRecommendedLevel) || activeMeta.id;
+    const nextRecLevelLabel = String(localData.nextRecommendedLevelLabel || '').trim();
+    const isLevelUpgrade = Boolean(localData.levelCompleted && nextRecLevel !== activeMeta.id);
 
     const examplesHtml = (localData.examples || []).map((ex) => {
         const en = typeof ex === 'string' ? ex : (ex?.en || '');
@@ -269,12 +391,15 @@ async function loadGrammarBatch(grammarContent, levelId, requestId, getCurrentRe
 
     const html = `
         <div style="text-align:left; margin-bottom:25px;">
-            <div style="background:${activeMeta.bg}; color:${activeMeta.color}; font-size:0.8rem; font-weight:600; padding:7px 12px; border-radius:8px; margin-bottom:12px; border:1px solid ${activeMeta.border}; display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:6px;">
-                <span>${activeMeta.icon} Level Aktif: <strong>${escapeHtml(levelLabel)}</strong></span>
-                <span style="font-weight:500;">📅 ${escapeHtml(today)} · Tersinkron ke Telegram</span>
+            <div style="background:${activeMeta.bg}; color:${activeMeta.color}; font-size:0.8rem; font-weight:600; padding:8px 12px; border-radius:8px; margin-bottom:12px; border:1px solid ${activeMeta.border}; display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px;">
+                <span>${activeMeta.icon} Level Aktif: <strong>${escapeHtml(levelLabel)}</strong> · Topik ${topicIndex}/${totalTopics}</span>
+                <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                    <span style="font-weight:500;">✅ ${Math.min(completedCount, totalTopics)}/${totalTopics} selesai</span>
+                    <button type="button" id="btn-next-grammar-topic" style="background:#fff; color:${activeMeta.color}; border:1px solid ${activeMeta.border}; border-radius:6px; padding:4px 10px; font-size:0.76rem; font-weight:700; cursor:pointer;">🎲 Materi Lain</button>
+                </div>
             </div>
             <div style="background:#e6f4ea; padding:15px 20px; border-radius:10px; border-left:5px solid ${activeMeta.border}; margin-bottom:20px;">
-                <span style="font-weight:bold; color:${activeMeta.color}; font-size:0.82rem; text-transform:uppercase; letter-spacing:0.5px;">Fokus Utama Hari Ini · ${escapeHtml(activeMeta.title)} (${escapeHtml(activeMeta.cefr)})</span>
+                <span style="font-weight:bold; color:${activeMeta.color}; font-size:0.82rem; text-transform:uppercase; letter-spacing:0.5px;">Materi #${topicIndex} · ${escapeHtml(activeMeta.title)} (${escapeHtml(activeMeta.cefr)})</span>
                 <h3 style="margin:5px 0 0 0; color:#137333; font-size:1.3rem;">📖 ${escapeHtml(localData.topic)}</h3>
             </div>
 
@@ -298,8 +423,18 @@ async function loadGrammarBatch(grammarContent, levelId, requestId, getCurrentRe
             </div>
 
             ${localData.usageNotes ? `
-                <div style="background:#fff8e1; border:1px solid #ffe082; padding:12px 15px; border-radius:8px; color:#8c6d00; font-size:0.9rem;">
+                <div style="background:#fff8e1; border:1px solid #ffe082; padding:12px 15px; border-radius:8px; color:#8c6d00; font-size:0.9rem; margin-bottom:16px;">
                     <strong>⚠️ Catatan Penting:</strong> ${escapeHtml(localData.usageNotes)}
+                </div>
+            ` : ''}
+
+            ${nextRecTopic ? `
+                <div style="background:#f8f9fa; border:1px solid #dadce0; padding:12px 15px; border-radius:10px; display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px;">
+                    <div style="font-size:0.86rem; color:#3c4043;">
+                        <div style="font-weight:700; color:#185abc;">🧭 ${isLevelUpgrade ? `Rekomendasi Naik Level (${escapeHtml(nextRecLevelLabel)})` : 'Rekomendasi Materi Berikutnya'}:</div>
+                        <div style="margin-top:2px;">${escapeHtml(nextRecTopic)}</div>
+                    </div>
+                    <button type="button" id="btn-jump-next-rec" style="background:${activeMeta.border}; color:#fff; border:none; border-radius:8px; padding:8px 14px; font-size:0.82rem; font-weight:700; cursor:pointer;">▶️ Lanjut ke Materi Berikutnya</button>
                 </div>
             ` : ''}
         </div>
@@ -308,15 +443,40 @@ async function loadGrammarBatch(grammarContent, levelId, requestId, getCurrentRe
     `;
 
     grammarContent.innerHTML = html;
+
+    const btnOther = grammarContent.querySelector('#btn-next-grammar-topic');
+    if (btnOther) {
+        btnOther.onclick = () => {
+            // Mark current skipped topic as seen so clicking "Materi Lain" moves forward immediately
+            recordLocalGrammarTopic(activeMeta.id, localData.topic, null);
+            onProgressUpdated();
+            onNavigateNext(nextRecLevel, nextRecTopic);
+        };
+    }
+
+    const btnJumpNext = grammarContent.querySelector('#btn-jump-next-rec');
+    if (btnJumpNext) {
+        btnJumpNext.onclick = () => {
+            recordLocalGrammarTopic(activeMeta.id, localData.topic, null);
+            onProgressUpdated();
+            onNavigateNext(nextRecLevel, nextRecTopic);
+        };
+    }
+
     renderQuizSystem(
-        balanceQuizOptions(localData.quizzes || [], `${today}:grammar:${activeMeta.id}`),
+        balanceQuizOptions(localData.quizzes || [], `${today}:grammar:${activeMeta.id}:${localData.topic}`),
         'grammar',
         activeMeta,
-        grammarContent.querySelector('#quiz-area')
+        localData,
+        grammarContent.querySelector('#quiz-area'),
+        {
+            onNavigateNext,
+            onProgressUpdated
+        }
     );
 }
 
-function renderQuizSystem(quizzes, scoreKey, levelMeta, container) {
+function renderQuizSystem(quizzes, scoreKey, levelMeta, lessonData, container, callbacks = {}) {
     if (!quizzes || quizzes.length === 0) {
         container.innerHTML = `<p style="color:gray;">Soal kuis tidak tersedia.</p>`;
         return;
@@ -324,6 +484,8 @@ function renderQuizSystem(quizzes, scoreKey, levelMeta, container) {
 
     let currentIndex = 0;
     let correctCount = 0;
+    const onNavigateNext = typeof callbacks.onNavigateNext === 'function' ? callbacks.onNavigateNext : () => {};
+    const onProgressUpdated = typeof callbacks.onProgressUpdated === 'function' ? callbacks.onProgressUpdated : () => {};
 
     const QUESTION_TYPE_LABELS = {
         fill_blank: '✏️ Lengkapi Kalimat',
@@ -400,13 +562,66 @@ function renderQuizSystem(quizzes, scoreKey, levelMeta, container) {
                 if (window.updateGlobalScore) {
                     window.updateGlobalScore(scoreKey, score);
                 }
+                const today = getTodayKey();
+                const hist = recordLocalGrammarTopic(levelMeta.id, lessonData.topic, score);
+                onProgressUpdated();
+
+                let nextTopic = String(lessonData.nextRecommendedTopic || '').trim();
+                let nextLevel = normalizeLevel(lessonData.nextRecommendedLevel) || levelMeta.id;
+                let nextLevelLabel = String(lessonData.nextRecommendedLevelLabel || '').trim();
+                let isUpgrade = Boolean(lessonData.levelCompleted && nextLevel !== levelMeta.id);
+
+                // Sync completion to server & cloud archive so Telegram never repeats this topic
+                fetch('/api/grammar', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        action: 'markCompleted',
+                        level: levelMeta.id,
+                        topic: lessonData.topic,
+                        score,
+                        date: today,
+                        history: hist
+                    })
+                })
+                    .then((r) => r.json())
+                    .then((resData) => {
+                        if (resData?.history) mergeServerGrammarHistory(resData.history);
+                        if (resData?.roadmap?.nextRecommendedTopic) {
+                            nextTopic = resData.roadmap.nextRecommendedTopic;
+                            nextLevel = normalizeLevel(resData.roadmap.nextRecommendedLevel) || levelMeta.id;
+                            nextLevelLabel = resData.roadmap.nextRecommendedLevelLabel || '';
+                            isUpgrade = Boolean(resData.roadmap.levelCompleted && nextLevel !== levelMeta.id);
+                            const recEl = container.querySelector('#grammar-done-rec-topic');
+                            if (recEl) {
+                                recEl.textContent = isUpgrade && nextLevelLabel
+                                    ? `Naik level ke ${nextLevelLabel}: ${nextTopic}`
+                                    : nextTopic;
+                            }
+                        }
+                        onProgressUpdated();
+                    })
+                    .catch(() => {});
+
                 container.innerHTML = `
-                    <div style="text-align:center; padding:25px; background:#e6f4ea; border-radius:12px; color:#137333;">
+                    <div style="text-align:center; padding:25px; background:#e6f4ea; border-radius:12px; color:#137333; border:1px solid #a8dab5;">
                         <h3 style="margin:0 0 10px 0;">🎉 Evaluasi Grammar ${escapeHtml(levelMeta.title)} Selesai!</h3>
                         <p style="font-size:1.3rem; font-weight:bold; margin:5px 0;">Nilai Pemahaman: ${score} / 100</p>
-                        <p style="font-size:0.85rem; color:#5f6368; margin:0;">Nilai ini telah otomatis diperbarui di Dashboard.</p>
+                        <p style="font-size:0.86rem; color:#3c4043; margin:6px 0 16px 0;">Topik <strong>${escapeHtml(lessonData.topic)}</strong> sudah ditandai selesai & tidak akan diulang lagi.</p>
+                        ${nextTopic ? `
+                            <div style="background:#fff; border:1px solid #dadce0; border-radius:10px; padding:12px 15px; margin:0 auto 16px auto; max-width:520px; text-align:left;">
+                                <div style="font-size:0.8rem; font-weight:700; color:#185abc;">🧭 Rekomendasi Lanjutan:</div>
+                                <div id="grammar-done-rec-topic" style="font-size:0.95rem; font-weight:600; color:#202124; margin-top:3px;">${escapeHtml(isUpgrade && nextLevelLabel ? `Naik level ke ${nextLevelLabel}: ${nextTopic}` : nextTopic)}</div>
+                            </div>
+                            <button type="button" id="btn-finish-next-topic" style="background:${levelMeta.border}; color:#fff; border:none; padding:11px 22px; border-radius:8px; cursor:pointer; font-weight:700; font-size:0.94rem;">▶️ Lanjut ke Materi Berikutnya</button>
+                        ` : ''}
                     </div>
                 `;
+
+                const btnFinishNext = container.querySelector('#btn-finish-next-topic');
+                if (btnFinishNext) {
+                    btnFinishNext.onclick = () => onNavigateNext(nextLevel, nextTopic);
+                }
             }
         };
     }

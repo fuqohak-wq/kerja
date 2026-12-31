@@ -1,6 +1,13 @@
 import { getJakartaDateKey, balanceQuizItems } from '../dailyLessonLock.js';
 import { generateTextWithGemini, extractJsonFromText } from '../gemini.js';
 import { getDasarFallbackLesson } from './grammarDasarFallbacks.js';
+import {
+  GRAMMAR_THEMES_BY_LEVEL,
+  pickNextGrammarTopic,
+  recordGrammarTopic,
+  mergeGrammarHistory,
+  getGrammarHistory
+} from '../grammarHistory.js';
 
 export const GRAMMAR_LEVEL_META = {
   dasar: {
@@ -40,59 +47,7 @@ export function normalizeGrammarLevel(raw) {
   return 'menengah';
 }
 
-const GRAMMAR_THEMES_BY_LEVEL = {
-  dasar: [
-    'Simple Present Tense (Kebiasaan & Fakta Sehari-hari)',
-    'Simple Past Tense (Kegiatan Lampau: V2 & did)',
-    'Present Continuous Tense (Sedang Berlangsung: am/is/are + V-ing)',
-    'Simple Future (will vs be going to)',
-    'Articles Dasar (a, an, the, dan tanpa artikel)',
-    'Pronouns & Possessives (I/me/my/mine)',
-    'There Is / There Are & Kata Benda Jamak',
-    'Prepositions of Time & Place (in, on, at)',
-    'Basic Modal Verbs (can, could, must, should)',
-    'Comparative & Superlative Dasar (bigger, more useful)',
-    'Yes/No Questions & Wh- Questions (do/does/did)',
-    'Countable vs Uncountable (much, many, some, any)',
-    'Adverbs of Frequency (always, usually, sometimes, never)',
-    'Basic Conjunctions (and, but, because, so)',
-    'Basic Subject-Verb Agreement (is/are, has/have)'
-  ],
-  menengah: [
-    'Present Perfect vs Simple Past',
-    'Passive Voice (Kalimat Aktif ke Pasif)',
-    'First & Second Conditionals (If Clauses)',
-    'Past Continuous vs Past Simple (when / while)',
-    'Gerunds vs Infinitives (V-ing vs to + V1)',
-    'Relative Clauses (who, which, that, where)',
-    'Modal Verbs of Advice, Obligation & Possibility',
-    'Reported Speech Basics (Indirect Statements)',
-    'Past Perfect Tense (had + V3)',
-    'Used To vs Be Used To vs Get Used To',
-    'Linking Words of Contrast & Reason (although, despite, because of)',
-    'Indirect Questions & Polite Requests',
-    'Tag Questions in Everyday English',
-    'Quantifiers (few, a few, little, a little, enough, too)',
-    'Present Perfect Continuous (has/have been + V-ing)'
-  ],
-  lanjut: [
-    'Inversion after Negative Adverbials',
-    'Mixed Conditionals & Alternatives to "If"',
-    'The Subjunctive Mood & Unreal Past',
-    'Cleft Sentences for Emphasis (It is... / What...)',
-    'Participle Clauses for Concession and Time',
-    'Causative Passive & Impersonal Passive',
-    'Gerunds vs Infinitives with Meaning Change',
-    'Relative Clauses with Prepositions',
-    'Modal Verbs of Deduction & Speculation in the Past',
-    'Reported Speech with Advanced Reporting Verbs',
-    'Dependent Prepositions & Complex Academic Phrases',
-    'Subject-Verb Agreement Exceptions',
-    'Emphatic Structures & Fronting',
-    'Grammatical Ellipsis & Substitution',
-    'Advanced Article Usage & Abstract Nouns'
-  ]
-};
+export { GRAMMAR_THEMES_BY_LEVEL };
 
 const GRAMMAR_SCHEMA = {
   type: 'object',
@@ -130,9 +85,9 @@ const GRAMMAR_SCHEMA = {
   required: ['topic', 'explanation', 'formula', 'examples', 'usageNotes', 'quizzes']
 };
 
-function getFallbackForLevel(level, todayKey, topicHint = '') {
+function getFallbackForLevel(level, todayKey, topicHint = '', excludeTopics = []) {
   if (level === 'dasar') {
-    return getDasarFallbackLesson(todayKey, topicHint);
+    return getDasarFallbackLesson(todayKey, topicHint, excludeTopics);
   }
 
   if (level === 'menengah') {
@@ -189,23 +144,23 @@ function getFallbackForLevel(level, todayKey, topicHint = '') {
     quizzes: balanceQuizItems([
       { type: 'fill_blank', question: 'Hardly _____ the house when it started to rain heavily.', options: ['had I left', 'I had left', 'did I left', 'I left'], answer: 'had I left', explanation: 'Arti: "Baru saja saya meninggalkan rumah ketika hujan mulai turun deras."\n• Kenapa benar: Inversi past perfect "Hardly ... when" wajib memakai "had + S + V3" -> "had I left".\n• Kenapa salah: "I had left" tidak diinversi; "did I left" salah karena setelah "did" harus V1; "I left" salah pola dan tense.' },
       { type: 'synonym_antonym', question: 'Choose the closest SYNONYM of "seldom" in: "Seldom do we hear such a compelling argument."', options: ['Rarely', 'Frequently', 'Always', 'Continuously'], answer: 'Rarely', explanation: 'Arti: "Jarang sekali kita mendengar argumen sekuat itu."\n• Kenapa benar: "seldom" bermakna jarang sekali, bersinonim langsung dengan "Rarely".\n• Kenapa salah: "Frequently", "Always", dan "Continuously" semuanya bermakna sering/selalu (antonim!).' },
-      { type: 'en_to_id', question: 'Translate into accurate Bahasa Indonesia: "Under no circumstances should students share their exam passwords."', options: ['Dalam keadaan apa pun mahasiswa tidak boleh membagikan kata sandi ujian mereka.', 'Jika mendesak mahasiswa boleh membagikan kata sandi ujian kepada teman.', 'Mahasiswa sebaiknya membagikan kata sandi ujian sebelum kelas dimulai.', 'Hanya mahasiswa tingkat akhir yang boleh menyimpan kata sandi ujian.'], answer: 'Dalam keadaan apa pun mahasiswa tidak boleh membagikan kata sandi ujian mereka.', explanation: 'Arti: "Under no circumstances" = dalam kondisi/keadaan apa pun tidak boleh.\n• Kenapa benar: Mengungkapkan larangan mutlak yang tegas dalam gaya formal.\n• Kenapa salah: Opsi lain justru membolehkan atau menyempitkan makna larangan.' },
-      { type: 'definition_en', question: 'Which English definition best explains the word "contradiction"?', options: ['A clear disagreement between two statements or facts that cannot both be true', 'A polite request made to a colleague before a seminar', 'A summary placed at the end of a research chapter', 'A steady increase in student attendance'], answer: 'A clear disagreement between two statements or facts that cannot both be true', explanation: 'Arti: "contradiction" = pertentangan / kontradiksi.\n• Kenapa benar: Dua pernyataan atau fakta yang saling bertentangan dan tidak mungkin keduanya benar sekaligus disebut "contradiction".\n• Kenapa salah: Opsi lain menjelaskan permintaan sopan, ringkasan, dan kenaikan kehadiran.' },
+      { type: 'en_to_id', question: 'Translate into accurate Bahasa Indonesia: "Under no circumstances should students share their exam passwords."', options: ['Mahasiswa dilarang keras membagi kata sandi ujian.', 'Mahasiswa boleh membagi kata sandi jika mendesak.', 'Mahasiswa sebaiknya membagi kata sandi sebelum tes.', 'Hanya tingkat akhir yang boleh pegang kata sandi.'], answer: 'Mahasiswa dilarang keras membagi kata sandi ujian.', explanation: 'Arti: "Under no circumstances" = dalam kondisi/keadaan apa pun tidak boleh.\n• Kenapa benar: Mengungkapkan larangan mutlak yang tegas dalam gaya formal.\n• Kenapa salah: Opsi lain justru membolehkan atau menyempitkan makna larangan.' },
+      { type: 'definition_en', question: 'Which English definition best explains the word "contradiction"?', options: ['Conflict between two statements that cannot be true', 'A polite request made to a colleague before class', 'A summary at the end of a research chapter', 'A steady increase in student attendance'], answer: 'Conflict between two statements that cannot be true', explanation: 'Arti: "contradiction" = pertentangan / kontradiksi.\n• Kenapa benar: Dua pernyataan atau fakta yang saling bertentangan dan tidak mungkin keduanya benar sekaligus disebut "contradiction".\n• Kenapa salah: Opsi lain menjelaskan permintaan sopan, ringkasan, dan kenaikan kehadiran.' },
       { type: 'fill_blank', question: 'Not only _____ late, but he also forgot the presentation slides.', options: ['did he arrive', 'he arrived', 'did he arrived', 'he did arrive'], answer: 'did he arrive', explanation: 'Arti: "Ia tidak hanya datang terlambat, tetapi juga melupakan slide presentasinya."\n• Kenapa benar: Setelah "Not only" di awal kalimat, gunakan inversi: did + subjek + V1 ("arrive").\n• Kenapa salah: "he arrived" tidak diinversi; "did he arrived" dobel lampau; "he did arrive" bukan urutan inversi.' },
-      { type: 'id_to_en', question: 'Translate into the best formal English sentence: "Belum pernah sebelumnya saya menemui metodologi yang begitu membingungkan."', options: ['Never before have I encountered such a confusing methodology.', 'Never before I have encountered such a confusing methodology.', 'Never before did I encountered such a confusing methodology.', 'Never before have encountered I such a confusing methodology.'], answer: 'Never before have I encountered such a confusing methodology.', explanation: 'Arti: Inversi Present Perfect dengan "Never before".\n• Kenapa benar: Pola formal: Never before + have + S (I) + V3 (encountered).\n• Kenapa salah: Opsi kedua tidak diinversi; ketiga mencampur "did + V2"; keempat salah posisi subjek.' },
+      { type: 'id_to_en', question: 'Translate into the best formal English sentence: "Belum pernah sebelumnya saya menemui metode yang membingungkan itu."', options: ['Never before have I seen such a confusing method.', 'Never before I have seen such a confusing method.', 'Never before did I seen such a confusing method.', 'Never before have seen I such a confusing method.'], answer: 'Never before have I seen such a confusing method.', explanation: 'Arti: Inversi Present Perfect dengan "Never before".\n• Kenapa benar: Pola formal: Never before + have + S (I) + V3 (seen).\n• Kenapa salah: Opsi kedua tidak diinversi; ketiga mencampur "did + V3"; keempat salah posisi subjek.' },
       { type: 'error_check', question: 'Choose the ONLY grammatically correct sentence:', options: ['Never has she missed an international seminar.', 'Never she has missed an international seminar.', 'Never has missed she an international seminar.', 'Never did she missed an international seminar.'], answer: 'Never has she missed an international seminar.', explanation: 'Arti: "Tidak pernah ia melewatkan seminar internasional."\n• Kenapa benar: Struktur inversi benar: Negative Adverb + Auxiliary (has) + Subject (she) + V3 (missed).\n• Kenapa salah: Opsi lain tidak menginversi, menaruh verb sebelum subjek, atau mencampur "did + V2".' },
       { type: 'synonym_antonym', question: 'Choose the ANTONYM (opposite) of "confidential" in: "Do not record the confidential meeting."', options: ['Public', 'Private', 'Restricted', 'Classified'], answer: 'Public', explanation: 'Arti: "Jangan merekam rapat rahasia tersebut."\n• Kenapa benar: "confidential" (rahasia/terbatas) berlawanan arti dengan "Public" (terbuka untuk umum).\n• Kenapa salah: "Private", "Restricted", dan "Classified" semuanya sinonim dari rahasia/terbatas.' },
       { type: 'fill_blank', question: 'No sooner _____ the lecture than the microphone stopped working.', options: ['had she begun', 'she had begun', 'did she begun', 'had she began'], answer: 'had she begun', explanation: 'Arti: "Baru saja ia memulai kuliah, mikrofon langsung berhenti berfungsi."\n• Kenapa benar: Pola baku "No sooner ... than" menggunakan past perfect inversion "had + S + V3 (begun)".\n• Kenapa salah: "she had begun" tidak diinversi; "did she begun" salah pasangan auxiliary; "began" adalah V2 (bukan V3).' },
       { type: 'definition_en', question: 'Choose the word matching this English definition: "To fail to give attention or fail to notice something important."', options: ['Overlook', 'Verify', 'Substantiate', 'Articulate'], answer: 'Overlook', explanation: 'Arti: "Overlook" = melewatkan / kurang memperhatikan.\n• Kenapa benar: Melewatkan detail penting tanpa sengaja disebut "overlook".\n• Kenapa salah: "Verify" = memverifikasi; "Substantiate" = membuktikan dengan data; "Articulate" = menyampaikan dengan jelas.' },
-      { type: 'en_to_id', question: 'Translate into accurate Bahasa Indonesia: "Little did he realize that his short paper would reshape the field."', options: ['Ia sama sekali tidak menyangka bahwa makalah singkatnya akan mengubah bidang tersebut.', 'Ia sedikit menyadari bahwa makalah singkatnya akan ditolak.', 'Ia baru sadar setelah menulis buku panjang tentang bidang itu.', 'Ia dengan bangga meramalkan perubahan besar dari makalahnya.'], answer: 'Ia sama sekali tidak menyangka bahwa makalah singkatnya akan mengubah bidang tersebut.', explanation: 'Arti: "Little did he realize" = idiom negatif inversi yang berarti sama sekali tidak menyadari/menyangka.\n• Kenapa benar: "Little" di sini bermakna negatif (bukan "sedikit"), dan "reshape" berarti mengubah bentuk/arah bidang keilmuan.\n• Kenapa salah: Mengartikan "little" sebagai "sedikit" adalah jebakan penerjemahan paling umum!' },
+      { type: 'en_to_id', question: 'Translate into accurate Bahasa Indonesia: "Little did he realize that his short paper would reshape the field."', options: ['Ia tak menyangka makalahnya akan mengubah bidang itu.', 'Ia sedikit sadar makalahnya akan ditolak.', 'Ia baru sadar setelah menulis buku panjang.', 'Ia bangga meramalkan perubahan besar makalahnya.'], answer: 'Ia tak menyangka makalahnya akan mengubah bidang itu.', explanation: 'Arti: "Little did he realize" = idiom negatif inversi yang berarti sama sekali tidak menyadari/menyangka.\n• Kenapa benar: "Little" di sini bermakna negatif (bukan "sedikit"), dan "reshape" berarti mengubah bentuk/arah bidang keilmuan.\n• Kenapa salah: Mengartikan "little" sebagai "sedikit" adalah jebakan penerjemahan paling umum!' },
       { type: 'fill_blank', question: 'Only by practicing _____ can you build genuine speaking fluency.', options: ['consistently', 'consistent', 'consistency', 'consist'], answer: 'consistently', explanation: 'Arti: "Hanya dengan berlatih secara konsisten kamu bisa membangun kefasihan bicara sejati."\n• Kenapa benar: Kata acak dalam kalimat ini menguji kelas kata (word form): yang menerangkan kata kerja "practicing" adalah adverb "consistently".\n• Kenapa salah: "consistent" = kata sifat; "consistency" = kata benda; "consist" = kata kerja (berbeda arti).' },
-      { type: 'id_to_en', question: 'Translate into the best formal English sentence: "Jarang sekali mahasiswa mempertanyakan asumsi di buku teks mereka."', options: ['Rarely do students question the assumptions in their textbook.', 'Rarely students question the assumptions in their textbook.', 'Rarely are students question the assumptions in their textbook.', 'Rarely does students question the assumptions in their textbook.'], answer: 'Rarely do students question the assumptions in their textbook.', explanation: 'Arti: Inversi Present Simple dengan subjek jamak "students".\n• Kenapa benar: Rarely + do + students (jamak) + V1 ("question").\n• Kenapa salah: Opsi kedua tidak diinversi; ketiga memakai "are" dengan V1; keempat memakai "does" untuk jamak.' },
+      { type: 'id_to_en', question: 'Translate into the best formal English sentence: "Jarang sekali mahasiswa mempertanyakan asumsi di buku teks."', options: ['Rarely do students question textbook assumptions.', 'Rarely students question textbook assumptions.', 'Rarely are students question textbook assumptions.', 'Rarely does students question textbook assumptions.'], answer: 'Rarely do students question textbook assumptions.', explanation: 'Arti: Inversi Present Simple dengan subjek jamak "students".\n• Kenapa benar: Rarely + do + students (jamak) + V1 ("question").\n• Kenapa salah: Opsi kedua tidak diinversi; ketiga memakai "are" dengan V1; keempat memakai "does" untuk jamak.' },
       { type: 'error_check', question: 'Choose the sentence that contains NO grammar error:', options: ['Seldom does he speak without solid evidence.', 'Seldom he speaks without solid evidence.', 'Seldom does he speaks without solid evidence.', 'Seldom did he spoke without solid evidence.'], answer: 'Seldom does he speak without solid evidence.', explanation: 'Arti: "Jarang sekali ia berbicara tanpa bukti yang kuat."\n• Kenapa benar: Setelah "does", kata kerja kembali ke V1 dasar "speak" (tanpa -s).\n• Kenapa salah: Opsi lain tidak diinversi, dobel -s ("does he speaks"), atau mencampur "did + V2".' },
       { type: 'synonym_antonym', question: 'Choose the closest SYNONYM of "outage" in: "In no way is our department responsible for the software outage."', options: ['Disruption', 'Upgrade', 'Launch', 'Subscription'], answer: 'Disruption', explanation: 'Arti: "Jurusan kami sama sekali tidak bertanggung jawab atas gangguan/padamnya perangkat lunak tersebut."\n• Kenapa benar: "outage" (pemadaman/gangguan layanan) bersinonim erat dengan "Disruption".\n• Kenapa salah: "Upgrade", "Launch", dan "Subscription" tidak berarti gangguan layanan.' },
       { type: 'definition_en', question: 'Which English definition best describes "on no account"?', options: ['Not for any reason; never under any condition', 'Based on a recent financial report', 'Only after getting written approval', 'Once every academic semester'], answer: 'Not for any reason; never under any condition', explanation: 'Arti: "on no account" = dengan alasan apa pun tidak boleh.\n• Kenapa benar: Frasa negatif kuat ini berarti larangan mutlak tanpa pengecualian.\n• Kenapa salah: "Account" di sini bukan berarti rekening/laporan keuangan!' },
-      { type: 'en_to_id', question: 'Translate into accurate Bahasa Indonesia: "On no account must this draft be distributed before peer review."', options: ['Draf ini sama sekali tidak boleh disebarkan sebelum ditinjau sejawat.', 'Draf ini wajib disebarkan terlebih dahulu sebelum tinjauan sejawat.', 'Draf ini hanya boleh dicetak bila tidak ada tinjauan sejawat.', 'Draf ini sebaiknya disimpan di perpustakaan sesudah disebarkan.'], answer: 'Draf ini sama sekali tidak boleh disebarkan sebelum ditinjau sejawat.', explanation: 'Arti: "On no account" sudah mengandung makna negatif mutlak.\n• Kenapa benar: Bentuk pasif "be distributed" + "before peer review" = dilarang disebarkan sebelum tinjauan sejawat.\n• Kenapa salah: Opsi lain justru membalik perintah atau salah membaca "before".' },
+      { type: 'en_to_id', question: 'Translate into accurate Bahasa Indonesia: "On no account must this draft be distributed before peer review."', options: ['Draf ini dilarang disebar sebelum tinjauan sejawat.', 'Draf ini wajib disebar sebelum tinjauan sejawat.', 'Draf ini dicetak bila tanpa tinjauan sejawat.', 'Draf ini disimpan sesudah disebarkan.'], answer: 'Draf ini dilarang disebar sebelum tinjauan sejawat.', explanation: 'Arti: "On no account" sudah mengandung makna negatif mutlak.\n• Kenapa benar: Bentuk pasif "be distributed" + "before peer review" = dilarang disebarkan sebelum tinjauan sejawat.\n• Kenapa salah: Opsi lain justru membalik perintah atau salah membaca "before".' },
       { type: 'fill_blank', question: 'Neither the dean nor the lecturers _____ informed of the sudden schedule shift.', options: ['were', 'was', 'have', 'had been'], answer: 'were', explanation: 'Arti: "Baik dekan maupun para dosen tidak diberitahu mengenai perubahan jadwal mendadak itu."\n• Kenapa benar: Pada "neither ... nor", kata kerja mengikuti subjek terdekat ("the lecturers" = jamak) dan kalimat ini pasif lampau -> "were".\n• Kenapa salah: "was" untuk tunggal; "have" tidak membentuk pasif tanpa "been"; "had been" mengubah makna ke past perfect tanpa penanda waktu lampau kedua.' },
-      { type: 'id_to_en', question: 'Translate into the best formal English sentence: "Begitu rumitnya teori itu sehingga para pakar berpengalaman pun memperdebatkannya."', options: ['So complex was the theorem that even experienced scholars debated it.', 'So complex the theorem was that even experienced scholars debated it.', 'So complex did the theorem that even experienced scholars debated it.', 'So complex were the theorem that even experienced scholars debated it.'], answer: 'So complex was the theorem that even experienced scholars debated it.', explanation: 'Arti: Inversi "So + adjective" untuk penekanan.\n• Kenapa benar: "So complex" + to be tunggal "was" + subjek "the theorem" + that...\n• Kenapa salah: Opsi kedua tidak diinversi; ketiga memakai "did" tanpa verb dasar; keempat memakai "were" untuk subjek tunggal.' },
+      { type: 'id_to_en', question: 'Translate into the best formal English sentence: "Begitu rumitnya teori itu hingga para pakar pun memperdebatkannya."', options: ['So complex was the theory that experts debated it.', 'So complex the theory was that experts debated it.', 'So complex did the theory that experts debated it.', 'So complex were the theory that experts debated it.'], answer: 'So complex was the theory that experts debated it.', explanation: 'Arti: Inversi "So + adjective" untuk penekanan.\n• Kenapa benar: "So complex" + to be tunggal "was" + subjek "the theory" + that...\n• Kenapa salah: Opsi kedua tidak diinversi; ketiga memakai "did" tanpa verb dasar; keempat memakai "were" untuk subjek tunggal.' },
       { type: 'error_check', question: 'Spot the ONLY grammatically correct sentence:', options: ['Not once did he offer an apology for arriving late.', 'Not once he offered an apology for arriving late.', 'Not once did he offered an apology for arriving late.', 'Not once offered he an apology for arriving late.'], answer: 'Not once did he offer an apology for arriving late.', explanation: 'Arti: "Tidak sekali pun ia menyampaikan permintaan maaf karena datang terlambat."\n• Kenapa benar: "Not once" di awal kalimat memicu inversi past simple: did + he + V1 ("offer").\n• Kenapa salah: Opsi lain tidak diinversi, dobel lampau ("did he offered"), atau membalik main verb tanpa auxiliary.' }
     ], `${todayKey}:grammar:lanjut`),
     source: 'fallback'
@@ -222,16 +177,70 @@ export default async function handler(req, res) {
 
   const body = typeof req.body === 'string' ? (() => { try { return JSON.parse(req.body); } catch { return {}; } })() : (req.body || {});
   const todayKey = /^\d{4}-\d{2}-\d{2}$/.test(body.date || '') ? body.date : getJakartaDateKey();
+
+  // Merge client-supplied history if provided
+  if (body.history && typeof body.history === 'object') {
+    mergeGrammarHistory(body.history);
+  }
+
+  // Handle special grammar roadmap actions
+  if (body.action === 'markCompleted') {
+    const targetLevel = normalizeGrammarLevel(body.level);
+    const topic = String(body.topic || '').trim();
+    const score = Number.isFinite(Number(body.score)) ? Number(body.score) : null;
+    if (topic) {
+      recordGrammarTopic(targetLevel, topic, todayKey, score);
+    }
+    const roadmap = pickNextGrammarTopic(targetLevel, {
+      excludeTopics: Array.isArray(body.excludeTopics) ? body.excludeTopics : []
+    });
+    return res.status(200).json({
+      ok: true,
+      history: getGrammarHistory(),
+      roadmap
+    });
+  }
+
+  if (body.action === 'getRoadmap') {
+    const roadmaps = {
+      dasar: pickNextGrammarTopic('dasar'),
+      menengah: pickNextGrammarTopic('menengah'),
+      lanjut: pickNextGrammarTopic('lanjut')
+    };
+    return res.status(200).json({
+      ok: true,
+      history: getGrammarHistory(),
+      roadmaps
+    });
+  }
+
   const level = normalizeGrammarLevel(body.level || req.query?.level);
   const meta = GRAMMAR_LEVEL_META[level];
-  const dayOfMonth = Number(todayKey.split('-')[2]) || 1;
-  const themes = GRAMMAR_THEMES_BY_LEVEL[level] || GRAMMAR_THEMES_BY_LEVEL.menengah;
-  const activeTheme = String(body.topic || '').trim() || themes[(dayOfMonth - 1) % themes.length];
+  const excludeTopics = Array.isArray(body.excludeTopics) ? body.excludeTopics.filter(Boolean) : [];
+  const requestedTopic = String(body.topic || '').trim();
+
+  const roadmap = pickNextGrammarTopic(level, { excludeTopics, requestedTopic });
+  const activeTheme = roadmap.topic;
+
+  const avoidBlock = roadmap.learnedTopics.length > 0
+    ? `\nSTRICTLY FORBIDDEN — DO NOT REPEAT (the learner has ALREADY studied these topics):\n${roadmap.learnedTopics.map((t) => `- ${t}`).join('\n')}\nYou MUST teach "${activeTheme}" and NEVER repeat or recycle any of the forbidden topics above.\n`
+    : '';
+
+  const roadmapMeta = {
+    topicIndex: roadmap.topicIndex,
+    totalTopics: roadmap.totalTopics,
+    completedCount: roadmap.completedCount,
+    learnedTopics: roadmap.learnedTopics,
+    nextRecommendedTopic: roadmap.nextRecommendedTopic,
+    nextRecommendedLevel: roadmap.nextRecommendedLevel,
+    nextRecommendedLevelLabel: roadmap.nextRecommendedLevelLabel,
+    levelCompleted: roadmap.levelCompleted
+  };
 
   const prompt = `You are a Master English Grammar Educator coaching ${meta.audience}.
 Selected Difficulty Level: ${meta.label} (${meta.cefr}).
 Target Focus Topic: "${activeTheme}".
-
+${avoidBlock}
 Teaching Style Requirement:
 ${meta.styleGuide}
 
@@ -250,13 +259,14 @@ CRITICAL RULES:
    - 3 questions type "definition_en": Either ask which English definition best describes a word/phrase from the lesson, OR give an English definition and ask which word matches it.
    - 3 questions type "error_check": Spot the ONLY grammatically correct sentence among 4 close options.
    Set each quiz item's "type" field to exactly one of: "fill_blank", "synonym_antonym", "en_to_id", "id_to_en", "definition_en", "error_check".
-3. Make all 4 options (A, B, C, D) plausible for that level — avoid silly/unrelated options.
-4. Every "answer" MUST exactly match one string inside "options".
-5. Write every quiz "explanation" in RICH, DETAILED, EASY-TO-UNDERSTAND Bahasa Indonesia using these 3 concise lines separated by "\\n":
+3. KEEP EVERY QUIZ OPTION CONCISE (ideally 2–9 words, strictly UNDER 54 characters per option) so every option displays cleanly inside Telegram inline buttons without getting cut off.
+4. Make all 4 options (A, B, C, D) plausible for that level — avoid silly/unrelated options.
+5. Every "answer" MUST exactly match one string inside "options".
+6. Write every quiz "explanation" in RICH, DETAILED, EASY-TO-UNDERSTAND Bahasa Indonesia using these 3 concise lines separated by "\\n":
    - Arti: "<terjemahan singkat kalimat soal lengkap dengan jawaban benar>"
    - • Kenapa benar: jelaskan aturan/pola grammar spesifik yang berlaku.
    - • Kenapa salah: jelaskan singkat mengapa opsi pengecoh lain keliru (sebutkan kata/frasa opsinya, JANGAN sebut huruf "Opsi A/B/C/D" karena urutan opsi diacak).
-6. Balance the correct answer evenly across positions A, B, C, and D.`;
+7. Balance the correct answer evenly across positions A, B, C, and D.`;
 
   try {
     const raw = await generateTextWithGemini({
@@ -271,11 +281,13 @@ CRITICAL RULES:
     });
     const parsed = extractJsonFromText(raw);
     if (parsed?.topic && Array.isArray(parsed.quizzes) && parsed.quizzes.length >= 15) {
-      const quizzes = balanceQuizItems(parsed.quizzes.slice(0, 25), `${todayKey}:grammar:${level}`);
+      const quizzes = balanceQuizItems(parsed.quizzes.slice(0, 25), `${todayKey}:grammar:${level}:${activeTheme}`);
       return res.status(200).json({
         ...parsed,
+        topic: parsed.topic || activeTheme,
         level,
         levelLabel: meta.label,
+        ...roadmapMeta,
         quizzes,
         source: 'ai'
       });
@@ -284,5 +296,20 @@ CRITICAL RULES:
     console.warn(`[Grammar ${level} AI Fallback]:`, err?.message || err);
   }
 
-  return res.status(200).json(getFallbackForLevel(level, todayKey, activeTheme));
+  const fb = getFallbackForLevel(level, todayKey, activeTheme, roadmap.learnedTopics);
+  const fbRoadmap = pickNextGrammarTopic(level, {
+    excludeTopics: roadmap.learnedTopics,
+    requestedTopic: fb.topic || activeTheme
+  });
+  return res.status(200).json({
+    ...fb,
+    topicIndex: fbRoadmap.topicIndex,
+    totalTopics: fbRoadmap.totalTopics,
+    completedCount: fbRoadmap.completedCount,
+    learnedTopics: fbRoadmap.learnedTopics,
+    nextRecommendedTopic: fbRoadmap.nextRecommendedTopic,
+    nextRecommendedLevel: fbRoadmap.nextRecommendedLevel,
+    nextRecommendedLevelLabel: fbRoadmap.nextRecommendedLevelLabel,
+    levelCompleted: fbRoadmap.levelCompleted
+  });
 }
