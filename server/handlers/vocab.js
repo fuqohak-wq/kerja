@@ -1,6 +1,10 @@
 import { getJakartaDateKey, balanceQuizItems } from '../dailyLessonLock.js';
 import { generateTextWithGemini, extractJsonFromText } from '../gemini.js';
 import {
+  VOCAB_CATEGORY_META,
+  VOCAB_LEVEL_META,
+  normalizeVocabCategory,
+  normalizeVocabLevel,
   normalizeVocabKey,
   isWordDuplicate,
   getVocabBankList,
@@ -10,6 +14,13 @@ import {
   buildFallbackVocabBatch,
   buildLocalWeeklyReviewQuizzes
 } from '../vocabBank.js';
+
+export {
+  VOCAB_CATEGORY_META,
+  VOCAB_LEVEL_META,
+  normalizeVocabCategory,
+  normalizeVocabLevel
+};
 
 const VOCAB_BATCH_SCHEMA = {
   type: 'object',
@@ -22,9 +33,11 @@ const VOCAB_BATCH_SCHEMA = {
           word: { type: 'string' },
           pronunciation: { type: 'string' },
           meaning: { type: 'string' },
+          synonym: { type: 'string' },
+          antonym: { type: 'string' },
           example: { type: 'string' }
         },
-        required: ['word', 'pronunciation', 'meaning', 'example']
+        required: ['word', 'pronunciation', 'meaning', 'synonym', 'antonym', 'example']
       }
     },
     quizzes: {
@@ -75,52 +88,55 @@ function sanitizeWordItem(w, fallbackDate) {
     word: word.charAt(0).toUpperCase() + word.slice(1),
     pronunciation: String(w.pronunciation || '').trim().slice(0, 80),
     meaning,
+    synonym: String(w.synonym || '').trim().slice(0, 60),
+    antonym: String(w.antonym || '').trim().slice(0, 60),
     example: String(w.example || '').trim().slice(0, 260),
     date: /^\d{4}-\d{2}-\d{2}$/.test(w.date || '') ? w.date : fallbackDate
   };
 }
 
-function buildDailyVocabPrompt(excludeList, rejectedDuplicates = []) {
-  // Keep prompt compact while still covering hundreds of previously taught words
+function buildDailyVocabPrompt(excludeList, rejectedDuplicates = [], category = 'kampus', level = 'sedang') {
+  const catMeta = VOCAB_CATEGORY_META[category] || VOCAB_CATEGORY_META.kampus;
+  const lvMeta = VOCAB_LEVEL_META[level] || VOCAB_LEVEL_META.sedang;
   const recentExcluded = excludeList.slice(-220);
   const extraRejectLine = rejectedDuplicates.length > 0
     ? `\nURGENT REJECTED DUPLICATES (YOU MUST NOT USE THESE OR ANY WORD FORM OF THEM): ${JSON.stringify(rejectedDuplicates)}`
     : '';
-  // Pick a rotating thematic lens by day-of-year so AI naturally explores diverse vocabulary domains!
-  const dayNum = Math.floor(Date.now() / 86400000);
-  const themes = [
-    'academic debate, reasoning, and defending a thesis',
-    'research methods, data analysis, and journal reviewing',
-    'classroom facilitation, mentoring students, and giving feedback',
-    'policy, ethics, leadership, and campus administration',
-    'nuanced communication, diplomacy, and intercultural seminars',
-    'problem solving, innovation, project planning, and collaboration',
-    'critical reading, rhetoric, comparing theories, and writing clarity'
-  ];
-  const themeFocus = themes[dayNum % themes.length];
+  const randomSeed = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
 
-  return `You are an expert English Pedagogy AI coaching an Indonesian university lecturer (dosen).
-Generate a completely FRESH high-frequency vocabulary batch containing EXACTLY 5 practical English words (CEFR B1–B2+) useful for SPEAKING (teaching, advising students, seminars, campus discussions, conferences) and READING (academic journals, books, essays, reports), plus EXACTLY 20 VERY TRICKY, brain-teasing quiz questions based ONLY on those 5 words.
+  return `You are an expert English Vocabulary Educator for Indonesian learners.
+Selected Category: **${catMeta.label}** (focus: ${catMeta.promptFocus}).
+Selected Difficulty Level: **${lvMeta.label}** (${lvMeta.guide}).
+Variety Seed: ${randomSeed}
 
-TODAY'S THEMATIC FOCUS: ${themeFocus}.
+Generate EXACTLY 5 completely FRESH English words strictly matching **${catMeta.label}** and **${lvMeta.label}**, plus EXACTLY 20 TRULY DIVERSE, RANDOMIZED quiz questions testing those 5 words.
 
 CRITICAL NON-REPETITION RULES:
-1. STRICTLY FORBIDDEN — DO NOT generate any word, synonym inflection, or root form already in this learned-words exclusion list:
+1. STRICTLY FORBIDDEN — DO NOT generate any word, inflection, or root form already in this learned-words exclusion list:
 ${JSON.stringify(recentExcluded)}${extraRejectLine}
-2. Every single one of today's 5 words MUST be brand-new and distinct from the forbidden list above AND distinct from each other.
-3. Choose versatile, high-utility words lecturers genuinely say and read — NOT obscure archaic words.
-4. Provide an Indonesian-friendly phonetic pronunciation guide and clear Bahasa Indonesia meaning.
-5. Example sentences MUST reflect realistic lecturer life (classroom, seminar, reading papers, student discussion).
-6. **EXACTLY 20 QUIZ QUESTIONS — SUPER TRICKY DISTRACTOR RULE (WAJIB!)**:
-   - Mix fill-in-the-blank (context sentence), definition matching (English definition -> target word), meaning matching (word -> Bahasa Indonesia meaning), reverse meaning (Bahasa Indonesia meaning -> target word), and subtle academic nuance/error-check questions.
-   - **ALL 4 OPTIONS (A, B, C, D) MUST BE DRAWN EXCLUSIVELY FROM TODAY'S 5 TARGET WORDS** (or exclusively from their 5 Bahasa Indonesia meanings / short English definitions)!
-   - NEVER invent unrelated random words outside today's 5 target words.
-   - Write quiz "explanation" in RICH, DETAILED Bahasa Indonesia formatted with "\\n":
-     - Arti konteks: terjemahan singkat kalimat/pertanyaan.
-     - • Kenapa benar: jelaskan makna & penggunaan kata yang tepat.
-     - • Kenapa salah: jelaskan singkat perbedaan kata pengecoh terdekat agar tidak tertukar.
-7. "answer" must exactly match one string inside "options".
-8. Randomize and balance the correct answer evenly across positions A, B, C, and D.`;
+2. Every word must be brand-new, high-utility for ${catMeta.shortLabel.toLowerCase()}, and distinct from the others.
+3. For each word include:
+   - "pronunciation": Indonesian-friendly phonetic spelling
+   - "meaning": concise Bahasa Indonesia meaning (**max 3–4 words**, e.g. "Menyederhanakan proses", NOT long sentences!)
+   - "synonym": one concise English synonym (1–2 words)
+   - "antonym": one concise English antonym (1–2 words)
+   - "example": natural example sentence matching **${catMeta.label}**
+
+CRITICAL ANTI-MEMORIZATION & 6-TYPE DIVERSE QUIZ RULE (EXACTLY 20 QUESTIONS):
+- **STRICTLY FORBIDDEN** to reuse or copy-paste ANY word's "example" sentence inside the quiz! Every "fill_blank", "synonym", and "antonym" question MUST use a **brand-new, DIFFERENT sentence/situation** so the learner cannot memorize answers!
+- **INTERLEAVE & RANDOMIZE** the 20 questions across ALL 6 types (do NOT group identical types together):
+  1. **4 questions type "fill_blank"**: Brand-new sentence with "_____" blank slot → choose the fitting English word.
+  2. **4 questions type "synonym"**: Ask for the closest SYNONYM of one target word (e.g., in a fresh short sentence) → short English options (1–2 words).
+  3. **3 questions type "antonym"**: Ask for the opposite ANTONYM of one target word (warn against confusing with synonyms in explanation!) → short English options (1–2 words).
+  4. **3 questions type "en_to_id"**: Translate/interpret the English word or a fresh short phrase → concise Bahasa Indonesia options (max 4 words).
+  5. **3 questions type "id_to_en"**: Indonesian clue/meaning → choose the matching English target word.
+  6. **3 questions type "definition_en"**: Give a short English definition → choose the matching English target word.
+- Keep EVERY option in "options" **VERY CONCISE (1–4 words, under ~34 characters)** so it fits cleanly inside a single Telegram button without truncation!
+- "answer" must exactly match one string inside "options".
+- Write every "explanation" in clear, detailed Bahasa Indonesia formatted with "\\n":
+  - • Kenapa benar: jelaskan makna tepat / aturan sinonim-antonim / konteks kalimat baru.
+  - • Kenapa salah: jelaskan singkat perbedaan kata pengecoh terdekat (JANGAN sebut huruf A/B/C/D karena urutan diacak).
+- Randomize correct answers evenly across A, B, C, and D.`;
 }
 
 async function generateWeeklyReviewPayload({ incomingWords = [], days = 0, maxQuestions = 20, todayKey }) {
@@ -142,10 +158,9 @@ async function generateWeeklyReviewPayload({ incomingWords = [], days = 0, maxQu
   }
 
   const targetCount = Math.min(Math.max(5, Number(maxQuestions) || 20), Math.max(5, pool.length * 2));
-  // If pool is large, cap AI prompt list to 45 most recent/varied words while keeping allBank count accurate
   const reviewWords = pool.slice(0, 45);
   const wordSummary = reviewWords
-    .map((w) => `- ${w.word} (${w.meaning})${w.date ? ` [${w.date}]` : ''}`)
+    .map((w) => `- ${w.word} (${w.meaning})${w.synonym ? ` [syn:${w.synonym}]` : ''}${w.antonym ? ` [ant:${w.antonym}]` : ''}${w.date ? ` [${w.date}]` : ''}`)
     .join('\n');
 
   let quizzes = [];
@@ -153,25 +168,24 @@ async function generateWeeklyReviewPayload({ incomingWords = [], days = 0, maxQu
   if (reviewWords.length >= 4) {
     try {
       const raw = await generateTextWithGemini({
-        systemInstruction: 'You are an expert English Pedagogy AI creating a challenging weekly spaced-repetition vocabulary review quiz strictly in JSON.',
-        input: `Create EXACTLY ${targetCount} VERY TRICKY multiple-choice refresher quiz questions testing ONLY the vocabulary words this Indonesian university lecturer has previously studied:
+        systemInstruction: 'You are an expert English Pedagogy AI creating a diverse weekly spaced-repetition vocabulary review quiz strictly in JSON.',
+        input: `Create EXACTLY ${targetCount} TRULY DIVERSE, randomized refresher quiz questions testing the vocabulary words this Indonesian learner has previously studied:
 ${wordSummary}
 
 RULES:
-1. Spread questions evenly across as many of the studied words above as possible (do not test only 2-3 words).
-2. Mix fill-in-the-blank context sentences (realistic academic/campus life), English definition -> word, word -> Bahasa Indonesia meaning, and Bahasa Indonesia meaning -> word.
-3. ALL 4 OPTIONS (A, B, C, D) MUST come EXCLUSIVELY from the studied vocabulary list above (or their Bahasa Indonesia meanings). Every distractor must be another studied word so the learner genuinely refreshes their memory!
-4. Write "explanation" in RICH, DETAILED Bahasa Indonesia formatted with "\\n":
-   - • Kenapa benar: arti tepat kata kunci & kecocokannya dengan konteks kalimat.
-   - • Kenapa salah: perbedaan makna dengan kata pengecoh terdekat.
-5. "answer" must exactly match one string inside "options".
-6. Balance answer positions evenly across A, B, C, and D.`,
+1. Spread questions evenly across as many studied words above as possible.
+2. Mix ALL 6 types randomly (use exact "type" strings): "fill_blank" (BRAND-NEW context sentence!), "synonym", "antonym", "en_to_id", "id_to_en", and "definition_en".
+3. Keep ALL 4 options VERY SHORT (1–4 words, under ~34 chars) so they fit neatly inside mobile Telegram buttons.
+4. Write "explanation" in clear, detailed Bahasa Indonesia formatted with "\\n":
+   - • Kenapa benar: makna tepat kata kunci & kecocokannya.
+   - • Kenapa salah: perbedaan dengan pengecoh (jangan sebut huruf A/B/C/D).
+5. "answer" must exactly match one string inside "options".`,
         model: 'gemini-helium',
         expectJson: true,
         jsonSchema: WEEKLY_REVIEW_SCHEMA,
         thinkingLevel: 'minimal',
-        timeoutMs: 26000,
-        totalTimeoutMs: 30000
+        timeoutMs: 22000,
+        totalTimeoutMs: 25000
       });
       const parsed = extractJsonFromText(raw);
       if (Array.isArray(parsed?.quizzes) && parsed.quizzes.length >= Math.min(5, targetCount)) {
@@ -186,7 +200,7 @@ RULES:
 
   if (quizzes.length < Math.min(5, targetCount)) {
     source = 'local';
-    quizzes = buildLocalWeeklyReviewQuizzes(reviewWords, `${todayKey}:weekly:${days || 'all'}`, targetCount);
+    quizzes = buildLocalWeeklyReviewQuizzes(reviewWords, `${todayKey}:weekly:${days || 'all'}:${Date.now()}`, targetCount);
   } else {
     quizzes = balanceQuizItems(quizzes, `${todayKey}:weekly:${days || 'all'}`);
   }
@@ -210,34 +224,28 @@ export default async function handler(req, res) {
   if (req.method === 'OPTIONS') return res.status(200).end();
   if (req.method !== 'POST') return res.status(405).json({ error: 'Metode tidak diizinkan.' });
 
-  const body = req.body || {};
+  const body = typeof req.body === 'string'
+    ? (() => { try { return JSON.parse(req.body); } catch { return {}; } })()
+    : (req.body || {});
   const todayKey = /^\d{4}-\d{2}-\d{2}$/.test(body.date || '') ? body.date : getJakartaDateKey();
   const action = String(body.action || '').trim();
+  const category = normalizeVocabCategory(body.category || req.query?.category);
+  const level = normalizeVocabLevel(body.level || req.query?.level);
+  const catMeta = VOCAB_CATEGORY_META[category];
+  const lvMeta = VOCAB_LEVEL_META[level];
 
-  // 1. Return permanent learned vocab bank so Web & Telegram stay aligned
   if (action === 'getBank') {
     const bank = getVocabBankList({ days: 0 });
-    return res.status(200).json({
-      ok: true,
-      count: bank.length,
-      vocabBank: bank
-    });
+    return res.status(200).json({ ok: true, count: bank.length, vocabBank: bank });
   }
 
-  // 2. Merge words synced from Web Firestore / localStorage into server bank
   if (action === 'syncBank') {
     const entries = Array.isArray(body.words) ? body.words : Array.isArray(body.exclude) ? body.exclude : [];
     const changed = mergeVocabEntries(entries, todayKey);
     const bank = getVocabBankList({ days: 0 });
-    return res.status(200).json({
-      ok: true,
-      changed,
-      count: bank.length,
-      vocabBank: bank
-    });
+    return res.status(200).json({ ok: true, changed, count: bank.length, vocabBank: bank });
   }
 
-  // 3. Dedicated Weekly Vocab Review (intentionally asks ALL previously learned words!)
   if (action === 'weeklyReview') {
     const result = await generateWeeklyReviewPayload({
       incomingWords: body.words || [],
@@ -248,7 +256,7 @@ export default async function handler(req, res) {
     return res.status(200).json(result);
   }
 
-  // 4. Daily Vocab Generation (STRICT ANTI-REPEAT against entire permanent vocab bank + client history!)
+  // Daily Vocab Generation (strict anti-repeat + chosen category & level + diverse 6-type quiz!)
   const clientExclude = Array.isArray(body.exclude) ? body.exclude : [];
   if (Array.isArray(body.knownWords) && body.knownWords.length > 0) {
     mergeVocabEntries(body.knownWords, todayKey);
@@ -256,19 +264,20 @@ export default async function handler(req, res) {
   const mergedExcludeNames = getExcludedWordNames(clientExclude);
   const excludeSet = new Set(mergedExcludeNames.map((w) => normalizeVocabKey(w)).filter(Boolean));
   const rejectedDuplicates = [];
+  const randomSeedSuffix = body.forceRefresh ? `:${Date.now()}` : '';
 
   for (let attempt = 1; attempt <= 2; attempt++) {
     try {
-      const prompt = buildDailyVocabPrompt(mergedExcludeNames, rejectedDuplicates);
+      const prompt = buildDailyVocabPrompt(mergedExcludeNames, rejectedDuplicates, category, level);
       const raw = await generateTextWithGemini({
-        systemInstruction: 'You are an expert English Pedagogy AI for Indonesian university lecturers. Return strictly valid JSON matching the schema.',
+        systemInstruction: 'You are an expert English Vocabulary educator for Indonesian learners. Return strictly valid JSON matching the schema.',
         input: prompt,
         model: 'gemini-helium',
         expectJson: true,
         jsonSchema: VOCAB_BATCH_SCHEMA,
         thinkingLevel: 'minimal',
-        timeoutMs: 26000,
-        totalTimeoutMs: 30000
+        timeoutMs: 20000,
+        totalTimeoutMs: 24000
       });
 
       const parsed = extractJsonFromText(raw);
@@ -293,10 +302,14 @@ export default async function handler(req, res) {
 
       if (uniqueFresh.length >= 5 && rawQuizzes.length >= 15) {
         const finalWords = uniqueFresh.slice(0, 5);
-        const finalQuizzes = balanceQuizItems(rawQuizzes.slice(0, 25), `${todayKey}:vocab`);
+        const finalQuizzes = balanceQuizItems(rawQuizzes.slice(0, 25), `${todayKey}:vocab:${category}:${level}${randomSeedSuffix}`);
         recordVocabBatch(finalWords, todayKey);
         const bank = getVocabBankList({ days: 0 });
         return res.status(200).json({
+          category,
+          categoryLabel: catMeta.label,
+          level,
+          levelLabel: lvMeta.label,
           words: finalWords,
           quizzes: finalQuizzes,
           vocabBankCount: bank.length,
@@ -304,7 +317,6 @@ export default async function handler(req, res) {
         });
       }
 
-      // Track rejected duplicates so retry #2 explicitly avoids them
       if (dupesFound.length > 0) {
         for (const d of dupesFound) {
           if (!rejectedDuplicates.includes(d)) rejectedDuplicates.push(d);
@@ -312,15 +324,19 @@ export default async function handler(req, res) {
         console.warn(`[Vocab Anti-Repeat Retry ${attempt}] AI repeated:`, dupesFound.join(', '));
       }
     } catch (err) {
-      console.warn(`[Vocab AI Attempt ${attempt} Warning]:`, err?.message || err);
+      console.warn(`[Vocab ${category}/${level} AI Attempt ${attempt} Warning]:`, err?.message || err);
     }
   }
 
-  // Non-repeating curated fallback pool (60 academic words — NEVER repeats yesterday's words!)
-  const fallback = buildFallbackVocabBatch(mergedExcludeNames, todayKey);
+  // Non-repeating curated category × level fallback with synonyms, antonyms & fresh sentences!
+  const fallback = buildFallbackVocabBatch(mergedExcludeNames, `${todayKey}${randomSeedSuffix}`, { category, level });
   recordVocabBatch(fallback.words, todayKey);
   const bank = getVocabBankList({ days: 0 });
   return res.status(200).json({
+    category: fallback.category,
+    categoryLabel: fallback.categoryLabel,
+    level: fallback.level,
+    levelLabel: fallback.levelLabel,
     words: fallback.words,
     quizzes: fallback.quizzes,
     vocabBankCount: bank.length,

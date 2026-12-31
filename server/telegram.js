@@ -2,7 +2,12 @@ import crypto from 'crypto';
 import fs from 'fs';
 import { getDailyMotivation } from './handlers/motivation.js';
 import { submitScoreToGoogleSheet } from './handlers/submit-score.js';
-import vocabHandler from './handlers/vocab.js';
+import vocabHandler, {
+  VOCAB_CATEGORY_META,
+  VOCAB_LEVEL_META,
+  normalizeVocabCategory,
+  normalizeVocabLevel
+} from './handlers/vocab.js';
 import readingHandler, { READING_LEVEL_META, normalizeReadingLevel } from './handlers/reading.js';
 import grammarHandler, { GRAMMAR_LEVEL_META, normalizeGrammarLevel } from './handlers/grammar.js';
 import listeningHandler from './handlers/listening.js';
@@ -1576,6 +1581,47 @@ export function grammarLevelKeyboard(currentLevel = '', currentTopic = '') {
   return { inline_keyboard: rows };
 }
 
+export function vocabCategoryKeyboard(currentCat = '', currentLevel = '', hasCurrent = false) {
+  const rows = [];
+  if (hasCurrent) {
+    const cm = VOCAB_CATEGORY_META[normalizeVocabCategory(currentCat)] || VOCAB_CATEGORY_META.kampus;
+    const lm = VOCAB_LEVEL_META[normalizeVocabLevel(currentLevel)] || VOCAB_LEVEL_META.sedang;
+    rows.push([
+      {
+        text: `▶️ Lanjut Hari Ini (${cm.icon} ${cm.shortLabel} • ${lm.icon} ${lm.shortLabel})`.slice(0, 62),
+        callback_data: 'v:current'
+      }
+    ]);
+  }
+  rows.push([
+    { text: '🎓 Vocab Kampus', callback_data: 'vc:kampus' },
+    { text: '☕ Vocab Harian', callback_data: 'vc:harian' }
+  ]);
+  rows.push([
+    { text: '💼 Vocab Kerja', callback_data: 'vc:kerja' },
+    { text: '🗓️ Evaluasi Mingguan', callback_data: 'cmd:weekly_vocab' }
+  ]);
+  return { inline_keyboard: rows };
+}
+
+export function vocabLevelKeyboard(category = 'kampus') {
+  const cat = normalizeVocabCategory(category);
+  return {
+    inline_keyboard: [
+      [
+        { text: '🌱 Mudah (A1–A2)', callback_data: `vl:${cat}:mudah` },
+        { text: '📘 Sedang (B1–B2)', callback_data: `vl:${cat}:sedang` }
+      ],
+      [
+        { text: '🔥 Sulit (C1)', callback_data: `vl:${cat}:sulit` }
+      ],
+      [
+        { text: '⬅️ Ganti Kategori Vocab', callback_data: 'cmd:vocab' }
+      ]
+    ]
+  };
+}
+
 async function getWebhookInfoCached(force = false) {
   if (!getBotToken()) return null;
   if (!force && cachedWebhookInfo && Date.now() - cachedWebhookInfoAt < 15000) {
@@ -1759,10 +1805,14 @@ function convertWebQuizItemToTelegram(item, transcript = '') {
 
   const TYPE_LABELS = {
     fill_blank: '✏️ Lengkapi Kalimat',
+    'fill-in-blank': '✏️ Lengkapi Kalimat',
+    synonym: '🔁 Sinonim',
+    antonym: '⚖️ Antonim',
     synonym_antonym: '🔁 Sinonim / Antonim',
-    en_to_id: '🇬🇧→🇮🇩 Terjemahan ke Indonesia',
-    id_to_en: '🇮🇩→🇬🇧 Terjemahan ke Inggris',
+    en_to_id: '🇬🇧→🇮🇩 Arti / Terjemahan',
+    id_to_en: '🇮🇩→🇬🇧 Terjemahan Inggris',
     definition_en: '📘 Definisi (English)',
+    definition: '📘 Definisi (English)',
     error_check: '🔍 Koreksi Kalimat'
   };
   const rawQuestion = String(item.question || '').trim();
@@ -1780,15 +1830,66 @@ function convertWebQuizItemToTelegram(item, transcript = '') {
   };
 }
 
-async function generateVocabPack(chatId = '') {
+async function generateVocabPack(chatId = '', requestedCategory = '', requestedLevel = '', forceRefresh = false) {
   const todayKey = getJakartaDateKey();
-  const webData = await getSharedWebLesson('vocab', todayKey, chatId);
+  const hasExplicit = Boolean(requestedCategory && requestedCategory !== 'current') || Boolean(requestedLevel && requestedLevel !== 'current');
+  let webData = null;
+
+  if (hasExplicit) {
+    const category = normalizeVocabCategory(requestedCategory);
+    const level = normalizeVocabLevel(requestedLevel);
+    const variantKey = `${category}:${level}`;
+    const existing = forceRefresh ? null : getCachedDailyLesson('vocab', todayKey, variantKey);
+    const sameChoice = existing &&
+      Array.isArray(existing.words) && existing.words.length >= 5 &&
+      hasEnoughQuizzes('vocab', existing) &&
+      normalizeVocabCategory(existing.category) === category &&
+      normalizeVocabLevel(existing.level) === level;
+    if (sameChoice) {
+      webData = existing;
+    } else {
+      const fresh = await invokeWebLessonHandler('vocab', todayKey, {
+        category,
+        level,
+        forceRefresh: true,
+        exclude: getExcludedWordNames()
+      });
+      webData = {
+        ...fresh,
+        category: fresh.category || category,
+        level: fresh.level || level,
+        date: todayKey
+      };
+      if (Array.isArray(webData.words)) {
+        recordVocabBatch(webData.words, todayKey);
+      }
+      setCachedDailyLesson('vocab', webData, todayKey, variantKey);
+      setCachedDailyLesson('vocab', webData, todayKey, 'default');
+      await syncDailyLessonBundleToCloud(chatId || getDefaultChatId(), todayKey);
+    }
+  } else {
+    webData = await getSharedWebLesson('vocab', todayKey, chatId);
+  }
+
+  const resolvedCat = normalizeVocabCategory(webData?.category);
+  const resolvedLv = normalizeVocabLevel(webData?.level);
+  const catMeta = VOCAB_CATEGORY_META[resolvedCat] || VOCAB_CATEGORY_META.kampus;
+  const lvMeta = VOCAB_LEVEL_META[resolvedLv] || VOCAB_LEVEL_META.sedang;
   const words = Array.isArray(webData.words) ? webData.words : [];
   const quizzes = (Array.isArray(webData.quizzes) ? webData.quizzes : [])
     .map((q) => convertWebQuizItemToTelegram(q))
     .filter((q) => q && q.question && q.options.length >= 2)
     .slice(0, 25);
-  return { words, quizzes };
+  return {
+    category: resolvedCat,
+    categoryLabel: webData.categoryLabel || catMeta.label,
+    categoryIcon: catMeta.icon,
+    level: resolvedLv,
+    levelLabel: webData.levelLabel || lvMeta.label,
+    levelIcon: lvMeta.icon,
+    words,
+    quizzes
+  };
 }
 
 async function generateReadingPack(chatId = '', themeId = '', requestedLevel = '') {
@@ -1976,14 +2077,23 @@ async function sendQuizQuestion(chatId, skill) {
   session.tsMin = tsMin;
 
   const opts = (q.options || []).slice(0, 4);
+  const useInlineButtonOptions = skill === 'vocab' && opts.every((o) => String(o || '').trim().length <= 52);
   const optionsText = opts
     .map((opt, idx) => `${String.fromCharCode(65 + idx)}. ${String(opt || '').trim()}`)
     .join('\n');
-  const answerRow = opts.map((_, idx) => ({
-    text: String.fromCharCode(65 + idx),
-    callback_data: buildStatelessQuizCallback(skill, session.index, idx, session.correct, tsMin)
-  }));
-  const rows = [answerRow];
+  const rows = useInlineButtonOptions
+    ? opts.map((opt, idx) => [
+        {
+          text: `${String.fromCharCode(65 + idx)}. ${String(opt || '').trim()}`.slice(0, 62),
+          callback_data: buildStatelessQuizCallback(skill, session.index, idx, session.correct, tsMin)
+        }
+      ])
+    : [
+        opts.map((_, idx) => ({
+          text: String.fromCharCode(65 + idx),
+          callback_data: buildStatelessQuizCallback(skill, session.index, idx, session.correct, tsMin)
+        }))
+      ];
   if (skill === 'listening' && q.transcript) {
     rows.push([
       { text: '📝 Lihat Teks Transkrip Audio', callback_data: `lt:${session.index}` }
@@ -2031,11 +2141,10 @@ async function sendQuizQuestion(chatId, skill) {
   }
 
   const dialoguePrefix = q.transcript ? `🎧 Dialogue:\n"${q.transcript}"\n\n` : '';
-  await sendMessage(
-    chatId,
-    `${dialoguePrefix}❓ Soal ${session.index + 1}/${session.quizzes.length}${scoreHint}:\n${q.question}\n\n${optionsText}\n\nPilih jawaban:`,
-    keyboard
-  );
+  const bodyText = useInlineButtonOptions
+    ? `${dialoguePrefix}❓ Soal ${session.index + 1}/${session.quizzes.length}${scoreHint}:\n${q.question}`
+    : `${dialoguePrefix}❓ Soal ${session.index + 1}/${session.quizzes.length}${scoreHint}:\n${q.question}\n\n${optionsText}\n\nPilih jawaban:`;
+  await sendMessage(chatId, bodyText, keyboard);
 }
 
 async function invokeWritingHandler(body) {
@@ -2413,13 +2522,50 @@ export async function dispatchTelegramAction(chatId, linkCode, action, payload =
   }
 
   if (action === 'vocab') {
-    const pack = await generateVocabPack(targetChatId);
+    const requestedCategory = String(payload.category || '').trim();
+    const requestedLevel = String(payload.level || '').trim();
+    const isResume = requestedCategory === 'current' || requestedLevel === 'current';
+
+    if (!requestedCategory && !requestedLevel) {
+      const existing = getCachedDailyLesson('vocab', todayDateKey, 'default');
+      const hasCurrent = Boolean(existing && Array.isArray(existing.words) && existing.words.length >= 5 && hasEnoughQuizzes('vocab', existing));
+      await sendMessage(
+        targetChatId,
+        '📚 Pilih Kategori Kosakata Dulu:\n\n• 🎓 Vocab Kampus: kuliah, riset, jurnal & seminar.\n• ☕ Vocab Harian: obrolan santai, rumah & travel.\n• 💼 Vocab Kerja: rapat, email & proyek kantor.\n\nAtau ketik langsung: /vocab kampus mudah, /vocab harian sedang, /vocab kerja sulit.',
+        vocabCategoryKeyboard(existing?.category || '', existing?.level || '', hasCurrent)
+      );
+      return { sent: true };
+    }
+
+    if (requestedCategory && !requestedLevel && !isResume) {
+      const cat = normalizeVocabCategory(requestedCategory);
+      const cm = VOCAB_CATEGORY_META[cat] || VOCAB_CATEGORY_META.kampus;
+      await sendMessage(
+        targetChatId,
+        `📚 Kategori ${cm.icon} ${cm.label} dipilih!\nSekarang pilih tingkat kesulitannya:`,
+        vocabLevelKeyboard(cat)
+      );
+      return { sent: true };
+    }
+
+    const pack = await generateVocabPack(
+      targetChatId,
+      isResume ? 'current' : requestedCategory,
+      isResume ? 'current' : requestedLevel,
+      Boolean(payload.forceRefresh)
+    );
     const totalBank = getVocabBankCount();
     const wordLines = pack.words.map((w, i) => {
       const pron = w.pronunciation ? ` /${w.pronunciation}/` : '';
-      return `${i + 1}. ${w.word}${pron} — ${w.meaning}\n   Contoh: "${w.example}"`;
+      const synAnt = (w.synonym || w.antonym)
+        ? `\n   ${w.synonym ? `Sin: ${w.synonym}` : ''}${w.synonym && w.antonym ? ' • ' : ''}${w.antonym ? `Ant: ${w.antonym}` : ''}`
+        : '';
+      return `${i + 1}. ${w.word}${pron} — ${w.meaning}${synAnt}\n   Contoh: "${w.example}"`;
     }).join('\n');
-    await sendMessage(targetChatId, `📚 Daily Vocab Hari Ini (Anti-Ulang • ${totalBank} kata tersimpan)\n\n${wordLines}\n\nSekarang jawab ${pack.quizzes.length} soal menjebak di bawah (semua opsi A–D murni dari 5 kosakata baru hari ini)!\nKetik /review kapan saja untuk Evaluasi Mingguan seluruh kosakata. ✅`);
+    await sendMessage(
+      targetChatId,
+      `📚 ${pack.categoryIcon} ${pack.categoryLabel} • ${pack.levelIcon} ${pack.levelLabel}\n(Anti-Ulang • ${totalBank} kata tersimpan)\n\n${wordLines}\n\nSekarang jawab ${pack.quizzes.length} soal acak di bawah (Sinonim, Antonim, Kalimat Baru, Arti, Terjemahan & Definisi)!\nKetik /vocab kapan saja untuk ganti kategori/level atau /review untuk Evaluasi Mingguan. ✅`
+    );
     if (pack.quizzes.length > 0) {
       const startedAt = Date.now();
       const tsMin = getQuizTimestampMinute(startedAt);
@@ -3006,6 +3152,21 @@ async function sendWeeklyVocabQuestion(chatId) {
   const q = session.quizzes[session.index];
   if (!q) return;
   const opts = (q.options || []).slice(0, 4);
+  const useInlineButtonOptions = opts.every((o) => String(o || '').trim().length <= 52);
+  if (useInlineButtonOptions) {
+    const rows = opts.map((opt, idx) => [
+      {
+        text: `${String.fromCharCode(65 + idx)}. ${String(opt || '').trim()}`.slice(0, 62),
+        callback_data: `wr:${session.index}:${idx}:${session.correct}`
+      }
+    ]);
+    await sendMessage(
+      chatId,
+      `🗓️ Evaluasi Mingguan • Soal ${session.index + 1}/${session.quizzes.length}\n\n${q.question}`,
+      { inline_keyboard: rows }
+    );
+    return;
+  }
   const optionsText = opts
     .map((opt, idx) => `${String.fromCharCode(65 + idx)}. ${String(opt || '').trim()}`)
     .join('\n');
@@ -3257,6 +3418,25 @@ export async function processTelegramWebhookUpdate(update) {
       return;
     }
 
+    if (data === 'v:current') {
+      await dispatchTelegramAction(chatId, linkedCode, 'vocab', { category: 'current', level: 'current' });
+      return;
+    }
+
+    if (data.startsWith('vc:')) {
+      const category = data.slice(3).trim();
+      await dispatchTelegramAction(chatId, linkedCode, 'vocab', { category });
+      return;
+    }
+
+    if (data.startsWith('vl:')) {
+      const parts = data.slice(3).split(':');
+      const category = (parts[0] || 'kampus').trim();
+      const level = (parts[1] || 'sedang').trim();
+      await dispatchTelegramAction(chatId, linkedCode, 'vocab', { category, level });
+      return;
+    }
+
     if (data.startsWith('lt:')) {
       const qIdx = Number(data.slice(3));
       const { dateKey: todayKey } = getJakartaNow();
@@ -3432,6 +3612,24 @@ export async function processTelegramWebhookUpdate(update) {
       const arg = textParts[1].toLowerCase();
       if (/(mudah|easy|dasar|beginner|pemula|a1|a2|sedang|medium|b1|b2|sulit|hard|lanjut|advanced|c1|c2)/.test(arg)) {
         await dispatchTelegramAction(chatId, linkedCode, 'reading', { level: normalizeReadingLevel(arg) });
+        return;
+      }
+    }
+    if (cmdMap[firstWord] === 'vocab' && textParts[1]) {
+      const arg1 = textParts[1].toLowerCase();
+      const arg2 = (textParts[2] || '').toLowerCase();
+      const isCat = (s) => /(kampus|campus|akademik|harian|daily|sehari|kerja|work|kantor|bisnis)/.test(s);
+      const isLv = (s) => /(mudah|easy|dasar|beginner|pemula|a1|a2|sedang|medium|b1|b2|sulit|hard|lanjut|advanced|c1|c2)/.test(s);
+      if (isCat(arg1) && isLv(arg2)) {
+        await dispatchTelegramAction(chatId, linkedCode, 'vocab', { category: normalizeVocabCategory(arg1), level: normalizeVocabLevel(arg2) });
+        return;
+      }
+      if (isCat(arg1)) {
+        await dispatchTelegramAction(chatId, linkedCode, 'vocab', { category: normalizeVocabCategory(arg1) });
+        return;
+      }
+      if (isLv(arg1)) {
+        await dispatchTelegramAction(chatId, linkedCode, 'vocab', { category: 'kampus', level: normalizeVocabLevel(arg1) });
         return;
       }
     }

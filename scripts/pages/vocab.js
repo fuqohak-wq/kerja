@@ -8,6 +8,56 @@ import {
 
 const SEEN_WORDS_KEY = 'inggrisku_seen_vocab';
 const VOCAB_BANK_KEY = 'inggrisku_vocab_bank_v1';
+const VOCAB_PREF_KEY = 'inggrisku_vocab_pref_v1';
+
+const VOCAB_CATEGORIES = [
+    { id: 'kampus', icon: '🎓', label: 'Vocab Kampus', short: 'Kampus', desc: 'Kuliah, riset, jurnal & seminar' },
+    { id: 'harian', icon: '☕', label: 'Vocab Harian', short: 'Harian', desc: 'Obrolan santai, rumah & travel' },
+    { id: 'kerja', icon: '💼', label: 'Vocab Kerja', short: 'Kerja', desc: 'Rapat, email & proyek kantor' }
+];
+
+const VOCAB_LEVELS = [
+    { id: 'mudah', icon: '🌱', label: 'Mudah', cefr: 'A1–A2', full: 'Mudah (A1–A2)' },
+    { id: 'sedang', icon: '📘', label: 'Sedang', cefr: 'B1–B2', full: 'Sedang (B1–B2)' },
+    { id: 'sulit', icon: '🔥', label: 'Sulit', cefr: 'C1', full: 'Sulit (C1)' }
+];
+
+const VOCAB_TYPE_BADGES = {
+    fill_blank: { label: '✏️ Lengkapi Kalimat', bg: '#e37400' },
+    'fill-in-blank': { label: '✏️ Lengkapi Kalimat', bg: '#e37400' },
+    synonym: { label: '🔁 Sinonim', bg: '#7b1fa2' },
+    antonym: { label: '⚖️ Antonim', bg: '#c5221f' },
+    en_to_id: { label: '🇬🇧→🇮🇩 Arti Kata', bg: '#1a73e8' },
+    meaning: { label: '🇬🇧→🇮🇩 Arti Kata', bg: '#1a73e8' },
+    id_to_en: { label: '🇮🇩→🇬🇧 Kata Inggris', bg: '#0f766e' },
+    definition_en: { label: '📘 Definisi (English)', bg: '#137333' },
+    definition: { label: '📘 Definisi (English)', bg: '#137333' }
+};
+
+function getCatMeta(id) {
+    return VOCAB_CATEGORIES.find((c) => c.id === id) || VOCAB_CATEGORIES[0];
+}
+
+function getLvMeta(id) {
+    return VOCAB_LEVELS.find((l) => l.id === id) || VOCAB_LEVELS[1];
+}
+
+function readVocabPref() {
+    try {
+        const parsed = JSON.parse(localStorage.getItem(VOCAB_PREF_KEY) || 'null');
+        const category = parsed?.category && VOCAB_CATEGORIES.some((c) => c.id === parsed.category) ? parsed.category : 'kampus';
+        const level = parsed?.level && VOCAB_LEVELS.some((l) => l.id === parsed.level) ? parsed.level : 'sedang';
+        return { category, level };
+    } catch {
+        return { category: 'kampus', level: 'sedang' };
+    }
+}
+
+function saveVocabPref(category, level) {
+    try {
+        localStorage.setItem(VOCAB_PREF_KEY, JSON.stringify({ category, level }));
+    } catch {}
+}
 
 function escapeHtml(str) {
     return String(str ?? '')
@@ -31,7 +81,7 @@ function readLocalVocabBank() {
     const upsert = (raw, fallbackDate = '') => {
         if (!raw) return;
         const obj = typeof raw === 'string'
-            ? { word: raw.trim(), pronunciation: '', meaning: '', example: '', date: fallbackDate }
+            ? { word: raw.trim(), pronunciation: '', meaning: '', example: '', synonym: '', antonym: '', date: fallbackDate }
             : raw;
         const key = normWord(obj?.word);
         if (!key) return;
@@ -42,12 +92,16 @@ function readLocalVocabBank() {
                 word: String(obj.word).trim(),
                 pronunciation: String(obj.pronunciation || '').trim(),
                 meaning: String(obj.meaning || '').trim(),
+                synonym: String(obj.synonym || '').trim(),
+                antonym: String(obj.antonym || '').trim(),
                 example: String(obj.example || '').trim(),
                 date: entryDate
             });
         } else {
             if (!prev.meaning && obj.meaning) prev.meaning = String(obj.meaning).trim();
             if (!prev.pronunciation && obj.pronunciation) prev.pronunciation = String(obj.pronunciation).trim();
+            if (!prev.synonym && obj.synonym) prev.synonym = String(obj.synonym).trim();
+            if (!prev.antonym && obj.antonym) prev.antonym = String(obj.antonym).trim();
             if (!prev.example && obj.example) prev.example = String(obj.example).trim();
             if (entryDate && (!prev.date || entryDate < prev.date)) prev.date = entryDate;
         }
@@ -63,7 +117,6 @@ function readLocalVocabBank() {
         if (Array.isArray(rawSeen)) rawSeen.forEach((w) => upsert(w, ''));
     } catch {}
 
-    // Also pull all historical vocab lessons cached in localStorage on this device
     try {
         for (let i = 0; i < localStorage.length; i++) {
             const k = localStorage.key(i);
@@ -87,7 +140,7 @@ function saveLocalVocabBank(entries) {
     for (const raw of entries || []) {
         if (!raw) continue;
         const obj = typeof raw === 'string'
-            ? { word: raw.trim(), pronunciation: '', meaning: '', example: '', date: '' }
+            ? { word: raw.trim(), pronunciation: '', meaning: '', synonym: '', antonym: '', example: '', date: '' }
             : raw;
         const key = normWord(obj?.word);
         if (!key) continue;
@@ -97,12 +150,16 @@ function saveLocalVocabBank(entries) {
                 word: String(obj.word).trim(),
                 pronunciation: String(obj.pronunciation || '').trim(),
                 meaning: String(obj.meaning || '').trim(),
+                synonym: String(obj.synonym || '').trim(),
+                antonym: String(obj.antonym || '').trim(),
                 example: String(obj.example || '').trim(),
                 date: String(obj.date || '')
             });
         } else {
             if (!prev.meaning && obj.meaning) prev.meaning = String(obj.meaning).trim();
             if (!prev.pronunciation && obj.pronunciation) prev.pronunciation = String(obj.pronunciation).trim();
+            if (!prev.synonym && obj.synonym) prev.synonym = String(obj.synonym).trim();
+            if (!prev.antonym && obj.antonym) prev.antonym = String(obj.antonym).trim();
             if (!prev.example && obj.example) prev.example = String(obj.example).trim();
             if (obj.date && (!prev.date || obj.date < prev.date)) prev.date = String(obj.date);
         }
@@ -122,7 +179,6 @@ function saveLocalVocabBank(entries) {
 
 async function syncFullVocabBank(today) {
     let merged = readLocalVocabBank();
-    // 1. Merge ALL past vocab batches saved in Firestore across HP, Tablet, Laptop
     try {
         const fsWords = await loadAllLearnedVocabFromFirestore();
         if (fsWords.length > 0) {
@@ -130,7 +186,6 @@ async function syncFullVocabBank(today) {
         }
     } catch {}
 
-    // 2. Sync bidirectionally with server/Telegram permanent vocab archive
     try {
         const res = await fetch('/api/vocab', {
             method: 'POST',
@@ -156,7 +211,7 @@ export function renderVocab(container) {
     container.innerHTML = `
         <div class="welcome-section">
             <h2>📚 Daily Vocabulary Challenge</h2>
-            <p>5 Kosakata Baru Setiap Hari (Anti-Ulang) &amp; Evaluasi Mingguan</p>
+            <p>Pilih kategori &amp; level dulu, lalu taklukkan 20 soal acak (Sinonim, Antonim, Definisi &amp; Kalimat Baru)!</p>
         </div>
 
         <div style="max-width:800px; margin:0 auto 14px auto; display:flex; gap:8px; justify-content:center; flex-wrap:wrap;">
@@ -165,9 +220,7 @@ export function renderVocab(container) {
         </div>
 
         <div class="reading-container" style="background:#fff; padding:20px; border-radius:12px; border:1px solid #dadce0; max-width:800px; margin:0 auto;">
-            <div id="vocab-content" style="text-align:center; padding:20px;">
-                <p>⏳ Memuat materi kosakata...</p>
-            </div>
+            <div id="vocab-content" style="text-align:center; padding:10px 4px;"></div>
         </div>
     `;
 
@@ -187,29 +240,126 @@ export function renderVocab(container) {
 
     dailyBtn.onclick = () => {
         setActiveTab('daily');
-        loadVocabBatch(vocabContent);
+        renderVocabPicker(vocabContent);
     };
     weeklyBtn.onclick = () => {
         setActiveTab('weekly');
         loadWeeklyReviewPanel(vocabContent);
     };
 
-    loadVocabBatch(vocabContent);
+    // Always show category + difficulty picker first so user has full control!
+    renderVocabPicker(vocabContent);
 }
 
-async function loadVocabBatch(vocabContent) {
+async function renderVocabPicker(vocabContent) {
+    const pref = readVocabPref();
+    let selectedCategory = pref.category;
+    let selectedLevel = pref.level;
+    const locked = await loadDailyLesson('vocab').catch(() => null);
+    const hasLockedToday = Boolean(locked && Array.isArray(locked.words) && locked.words.length >= 5);
+    const lockedCatMeta = hasLockedToday ? getCatMeta(locked.category || 'kampus') : null;
+    const lockedLvMeta = hasLockedToday ? getLvMeta(locked.level || 'sedang') : null;
+
+    const paint = () => {
+        vocabContent.innerHTML = `
+            <div style="text-align:left; max-width:680px; margin:0 auto;">
+                ${hasLockedToday ? `
+                    <button id="btn-resume-vocab" type="button" style="width:100%; margin-bottom:18px; padding:12px 16px; border-radius:10px; border:1px solid #ceead6; background:#e6f4ea; color:#137333; font-weight:700; font-size:0.93rem; cursor:pointer; text-align:left; display:flex; justify-content:space-between; align-items:center; gap:8px;">
+                        <span>▶️ Lanjut Sesi Hari Ini: ${lockedCatMeta.icon} ${escapeHtml(lockedCatMeta.label)} • ${lockedLvMeta.icon} ${escapeHtml(lockedLvMeta.label)}</span>
+                        <span>→</span>
+                    </button>
+                ` : ''}
+
+                <div style="font-size:0.86rem; font-weight:700; color:#202124; margin:0 0 8px 0;">1. Pilih Kategori Kosakata:</div>
+                <div style="display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); gap:8px; margin-bottom:18px;">
+                    ${VOCAB_CATEGORIES.map((c) => {
+                        const active = c.id === selectedCategory;
+                        return `<button type="button" class="vocab-cat-btn" data-cat="${c.id}" style="padding:12px 8px; border-radius:12px; border:2px solid ${active ? '#1a73e8' : '#dadce0'}; background:${active ? '#e8f0fe' : '#fff'}; color:${active ? '#1557b0' : '#202124'}; cursor:pointer; text-align:center; transition:all 0.16s ease;">
+                            <div style="font-size:1.35rem; margin-bottom:3px;">${c.icon}</div>
+                            <div style="font-size:0.85rem; font-weight:700; line-height:1.25;">${escapeHtml(c.label)}</div>
+                            <div style="font-size:0.7rem; opacity:0.78; margin-top:2px; line-height:1.25;">${escapeHtml(c.desc)}</div>
+                        </button>`;
+                    }).join('')}
+                </div>
+
+                <div style="font-size:0.86rem; font-weight:700; color:#202124; margin:0 0 8px 0;">2. Pilih Tingkat Kesulitan:</div>
+                <div style="display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); gap:8px; margin-bottom:20px;">
+                    ${VOCAB_LEVELS.map((l) => {
+                        const active = l.id === selectedLevel;
+                        return `<button type="button" class="vocab-lv-btn" data-lv="${l.id}" style="padding:11px 8px; border-radius:12px; border:2px solid ${active ? '#137333' : '#dadce0'}; background:${active ? '#e6f4ea' : '#fff'}; color:${active ? '#137333' : '#202124'}; cursor:pointer; text-align:center; transition:all 0.16s ease;">
+                            <div style="font-size:0.9rem; font-weight:700;">${l.icon} ${escapeHtml(l.label)}</div>
+                            <div style="font-size:0.73rem; opacity:0.82; margin-top:2px;">${escapeHtml(l.cefr)}</div>
+                        </button>`;
+                    }).join('')}
+                </div>
+
+                <button id="btn-start-vocab" type="button" style="width:100%; padding:14px 18px; border:none; border-radius:12px; background:#1a73e8; color:#fff; font-size:0.98rem; font-weight:700; cursor:pointer; box-shadow:0 3px 8px rgba(26,115,232,0.22);">
+                    🚀 Mulai ${getCatMeta(selectedCategory).icon} ${escapeHtml(getCatMeta(selectedCategory).label)} • ${getLvMeta(selectedLevel).icon} ${escapeHtml(getLvMeta(selectedLevel).label)}
+                </button>
+                <p style="margin:10px 0 0 0; font-size:0.78rem; color:#5f6368; text-align:center;">
+                    Setiap sesi memuat 5 kata BARU (anti-ulang) + 20 soal acak: Lengkapi Kalimat Baru, Sinonim, Antonim, Arti, Terjemahan &amp; Definisi.
+                </p>
+            </div>
+        `;
+
+        const resumeBtn = vocabContent.querySelector('#btn-resume-vocab');
+        if (resumeBtn) {
+            resumeBtn.onclick = () => loadVocabBatch(vocabContent, {
+                category: locked.category || 'kampus',
+                level: locked.level || 'sedang',
+                forceRefresh: false
+            });
+        }
+
+        vocabContent.querySelectorAll('.vocab-cat-btn').forEach((btn) => {
+            btn.onclick = (e) => {
+                selectedCategory = e.currentTarget.getAttribute('data-cat') || 'kampus';
+                saveVocabPref(selectedCategory, selectedLevel);
+                paint();
+            };
+        });
+
+        vocabContent.querySelectorAll('.vocab-lv-btn').forEach((btn) => {
+            btn.onclick = (e) => {
+                selectedLevel = e.currentTarget.getAttribute('data-lv') || 'sedang';
+                saveVocabPref(selectedCategory, selectedLevel);
+                paint();
+            };
+        });
+
+        vocabContent.querySelector('#btn-start-vocab').onclick = () => {
+            saveVocabPref(selectedCategory, selectedLevel);
+            loadVocabBatch(vocabContent, {
+                category: selectedCategory,
+                level: selectedLevel,
+                forceRefresh: false
+            });
+        };
+    };
+
+    paint();
+}
+
+async function loadVocabBatch(vocabContent, { category = 'kampus', level = 'sedang', forceRefresh = false } = {}) {
     const today = getTodayKey();
+    const catMeta = getCatMeta(category);
+    const lvMeta = getLvMeta(level);
     vocabContent.innerHTML = `<p style="color:#1a73e8; font-weight:bold;">⏳ Menyinkronkan bank kosakata anti-ulang...</p>`;
 
-    // Sync historical words FIRST so AI & fallback strictly avoid every past word
     let bank = await syncFullVocabBank(today);
-    let localBatch = await loadDailyLesson('vocab');
-    if (localBatch && (!localBatch.words || localBatch.words.length < 5)) {
+    let localBatch = forceRefresh ? null : await loadDailyLesson('vocab');
+    const matchesChoice = localBatch &&
+        Array.isArray(localBatch.words) &&
+        localBatch.words.length >= 5 &&
+        (localBatch.category || 'kampus') === category &&
+        (localBatch.level || 'sedang') === level;
+
+    if (!matchesChoice) {
         localBatch = null;
     }
 
     if (!localBatch) {
-        vocabContent.innerHTML = `<p style="color:#1a73e8; font-weight:bold;" id="vocab-status-text">🤖 Mengunduh 5 kosakata BARU (belum pernah diajarkan) dari AI...</p>`;
+        vocabContent.innerHTML = `<p style="color:#1a73e8; font-weight:bold;" id="vocab-status-text">🤖 Meracik 5 kosakata ${catMeta.icon} ${escapeHtml(catMeta.label)} (${escapeHtml(lvMeta.label)}) + 20 soal acak...</p>`;
 
         const excludeNames = bank.map((w) => w.word.toLowerCase());
         const maxRetries = 2;
@@ -228,6 +378,9 @@ async function loadVocabBatch(vocabContent) {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({
+                        category,
+                        level,
+                        forceRefresh: true,
                         exclude: excludeNames,
                         knownWords: bank,
                         date: today
@@ -235,13 +388,16 @@ async function loadVocabBatch(vocabContent) {
                 });
 
                 const data = await res.json();
-
                 if (!res.ok || !data.words || data.words.length === 0) {
                     throw new Error(data.error || 'Gagal mendapatkan data dari AI');
                 }
 
                 localBatch = {
                     date: today,
+                    category: data.category || category,
+                    categoryLabel: data.categoryLabel || catMeta.label,
+                    level: data.level || level,
+                    levelLabel: data.levelLabel || lvMeta.full,
                     words: data.words.slice(0, 5),
                     quizzes: Array.isArray(data.quizzes) ? data.quizzes : []
                 };
@@ -262,14 +418,13 @@ async function loadVocabBatch(vocabContent) {
                         </div>
                     `;
                     const btnReload = vocabContent.querySelector('#btn-reload-vocab');
-                    if (btnReload) btnReload.onclick = () => loadVocabBatch(vocabContent);
+                    if (btnReload) btnReload.onclick = () => loadVocabBatch(vocabContent, { category, level, forceRefresh: true });
                     return;
                 }
                 await new Promise((r) => setTimeout(r, 1000));
             }
         }
     } else {
-        // Ensure today's cached words are also stored in the permanent bank
         bank = saveLocalVocabBank([
             ...bank,
             ...localBatch.words.map((w) => ({ ...w, date: w.date || today }))
@@ -277,19 +432,32 @@ async function loadVocabBatch(vocabContent) {
     }
 
     const displayWords = localBatch.words;
-    const displayQuizzes = balanceQuizOptions(localBatch.quizzes || [], `${today}:vocab`);
+    const activeCatMeta = getCatMeta(localBatch.category || category);
+    const activeLvMeta = getLvMeta(localBatch.level || level);
+    const displayQuizzes = balanceQuizOptions(localBatch.quizzes || [], `${today}:vocab:${activeCatMeta.id}:${activeLvMeta.id}`);
 
     let html = `<div style="text-align:left; margin-bottom:20px;">`;
-    html += `<div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center; justify-content:space-between; background:#e8f0fe; color:#185abc; font-size:0.8rem; font-weight:600; padding:8px 12px; border-radius:8px; margin-bottom:12px;">
-        <span>🔒 Materi hari ini (${escapeHtml(today)}) terkunci sama di semua perangkat &amp; Telegram.</span>
-        <span style="background:#fff; color:#137333; padding:3px 9px; border-radius:999px; border:1px solid #ceead6;">🧠 Anti-Ulang: ${bank.length} kata tersimpan</span>
+    html += `<div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center; justify-content:space-between; margin-bottom:12px;">
+        <div style="display:flex; flex-wrap:wrap; gap:6px; align-items:center;">
+            <span style="background:#e8f0fe; color:#185abc; font-size:0.8rem; font-weight:700; padding:5px 10px; border-radius:8px;">${activeCatMeta.icon} ${escapeHtml(activeCatMeta.label)} • ${activeLvMeta.icon} ${escapeHtml(activeLvMeta.label)}</span>
+            <span style="background:#e6f4ea; color:#137333; font-size:0.78rem; font-weight:600; padding:5px 10px; border-radius:999px; border:1px solid #ceead6;">🧠 Anti-Ulang: ${bank.length} kata</span>
+        </div>
+        <div style="display:flex; gap:6px; flex-wrap:wrap;">
+            <button id="btn-change-vocab-cfg" type="button" style="background:#fff; color:#3c4043; border:1px solid #dadce0; padding:6px 10px; border-radius:8px; font-size:0.78rem; font-weight:600; cursor:pointer;">⬅️ Ganti Kategori / Level</button>
+            <button id="btn-new-vocab-set" type="button" style="background:#fff; color:#1a73e8; border:1px solid #1a73e8; padding:6px 10px; border-radius:8px; font-size:0.78rem; font-weight:600; cursor:pointer;">🎲 5 Kata Baru</button>
+        </div>
     </div>`;
-    html += `<h3 style="color:#1a73e8; margin-top:0;">🌟 5 Kosakata Baru Hari Ini</h3><ol style="padding-left:20px; line-height:1.8;">`;
+
+    html += `<h3 style="color:#1a73e8; margin:0 0 10px 0;">🌟 5 Kosakata Baru (${escapeHtml(activeCatMeta.label)})</h3><ol style="padding-left:20px; line-height:1.75; margin:0;">`;
 
     displayWords.forEach((w) => {
-        const pronText = w.pronunciation ? ` <span style="color:#5f6368; font-style:italic; font-weight:normal; font-size:0.9rem;">(${escapeHtml(w.pronunciation)})</span>` : '';
+        const pronText = w.pronunciation ? ` <span style="color:#5f6368; font-style:italic; font-weight:normal; font-size:0.88rem;">(${escapeHtml(w.pronunciation)})</span>` : '';
+        const synAnt = (w.synonym || w.antonym)
+            ? `<br><small style="color:#5f6368;">${w.synonym ? `🔁 Sin: <strong>${escapeHtml(w.synonym)}</strong>` : ''}${w.synonym && w.antonym ? ' &nbsp;•&nbsp; ' : ''}${w.antonym ? `⚖️ Ant: <strong>${escapeHtml(w.antonym)}</strong>` : ''}</small>`
+            : '';
         html += `<li style="margin-bottom:12px;">
             <strong style="color:#1a73e8; font-size:1.05rem;">${escapeHtml(w.word)}</strong>${pronText}: ${escapeHtml(w.meaning)}
+            ${synAnt}
             <br><small style="color:#5f6368;">Contoh: <em>"${escapeHtml(w.example)}"</em></small>
         </li>`;
     });
@@ -297,6 +465,8 @@ async function loadVocabBatch(vocabContent) {
     html += `</ol></div><hr style="margin:20px 0; border:0; border-top:1px solid #eee;"><div id="quiz-area"></div>`;
 
     vocabContent.innerHTML = html;
+    vocabContent.querySelector('#btn-change-vocab-cfg').onclick = () => renderVocabPicker(vocabContent);
+    vocabContent.querySelector('#btn-new-vocab-set').onclick = () => loadVocabBatch(vocabContent, { category: activeCatMeta.id, level: activeLvMeta.id, forceRefresh: true });
     renderQuizSystem(displayQuizzes, 'vocab', vocabContent.querySelector('#quiz-area'), { isWeeklyReview: false });
 }
 
@@ -339,7 +509,7 @@ async function loadWeeklyReviewPanel(vocabContent) {
             <div style="background:#e6f4ea; color:#137333; padding:12px 14px; border-radius:10px; margin-bottom:14px; border:1px solid #ceead6;">
                 <h3 style="margin:0 0 4px 0;">🗓️ Evaluasi Mingguan Kosakata</h3>
                 <p style="margin:0; font-size:0.88rem; line-height:1.5;">
-                    Khusus di menu ini, AI akan <strong>menguji kembali kosakata yang pernah diberikan</strong> untuk menyegarkan ingatan Anda tanpa mengganggu materi harian baru.
+                    Khusus di menu ini, AI menguji kembali kosakata lama Anda dengan soal acak (sinonim, antonim, kalimat baru, definisi) untuk menyegarkan ingatan.
                 </p>
             </div>
 
@@ -364,7 +534,7 @@ async function loadWeeklyReviewPanel(vocabContent) {
     const runReview = async (days) => {
         const area = vocabContent.querySelector('#weekly-quiz-area');
         if (!area) return;
-        area.innerHTML = `<p style="text-align:center; color:#137333; font-weight:bold; padding:16px;">🤖 AI sedang menyusun 20 soal evaluasi penyegaran dari kosakata yang pernah dipelajari...</p>`;
+        area.innerHTML = `<p style="text-align:center; color:#137333; font-weight:bold; padding:16px;">🤖 AI sedang menyusun 20 soal evaluasi acak (sinonim, antonim, kalimat baru)...</p>`;
         try {
             const res = await fetch('/api/vocab', {
                 method: 'POST',
@@ -417,34 +587,23 @@ function renderQuizSystem(quizzes, scoreKey, container, opts = {}) {
 
     function showQuestion() {
         const q = quizzes[currentIndex];
-
-        let badgeColor = '#1a73e8';
-        let badgeLabel = '💡 Latihan Soal';
-        if (q.type === 'fill-in-blank') {
-            badgeColor = '#e37400';
-            badgeLabel = '✍️ Bagian Rumpang';
-        } else if (q.type === 'definition') {
-            badgeColor = '#137333';
-            badgeLabel = '🧩 Cocokkan Definisi';
-        }
-        if (isWeeklyReview) {
-            badgeLabel = `🗓️ ${badgeLabel}`;
-        }
+        const metaBadge = VOCAB_TYPE_BADGES[String(q.type || '').trim()] || { label: '💡 Latihan Soal', bg: '#1a73e8' };
+        const badgeLabel = isWeeklyReview ? `🗓️ ${metaBadge.label}` : metaBadge.label;
 
         container.innerHTML = `
             <div style="text-align:left; background:#f8f9fa; padding:18px; border-radius:12px; border:1px solid #e0e0e0;">
-                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px; gap:8px;">
+                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px; gap:8px; flex-wrap:wrap;">
                     <span style="font-size:0.85rem; color:${isWeeklyReview ? '#137333' : '#1a73e8'}; font-weight:bold;">🎯 Soal ${currentIndex + 1} dari ${quizzes.length}</span>
-                    <span style="background:${badgeColor}; color:#fff; font-size:0.75rem; padding:3px 8px; border-radius:12px; font-weight:bold;">${badgeLabel}</span>
+                    <span style="background:${metaBadge.bg}; color:#fff; font-size:0.74rem; padding:3px 9px; border-radius:999px; font-weight:bold;">${badgeLabel}</span>
                 </div>
-                <p style="margin:0 0 15px 0; font-weight:bold; font-size:1.05rem; color:#202124; line-height:1.5;">${escapeHtml(q.question)}</p>
+                <p style="margin:0 0 15px 0; font-weight:bold; font-size:1.02rem; color:#202124; line-height:1.5; white-space:pre-line; overflow-wrap:anywhere;">${escapeHtml(q.question)}</p>
 
                 <div style="display:flex; flex-direction:column; gap:8px;">
-                    ${q.options.map((o, oIdx) => `<button class="opt-btn" data-val="${escapeHtml(o)}" style="text-align:left; padding:11px 14px; background:#fff; border:1px solid #ccc; border-radius:8px; cursor:pointer; font-size:0.95rem; font-weight:500;"><strong style="color:#1a73e8; margin-right:6px;">${String.fromCharCode(65 + oIdx)}.</strong>${escapeHtml(o)}</button>`).join('')}
+                    ${q.options.map((o, oIdx) => `<button type="button" class="opt-btn" data-val="${escapeHtml(o)}" style="text-align:left; padding:11px 14px; background:#fff; border:1px solid #ccc; border-radius:8px; cursor:pointer; font-size:0.95rem; font-weight:500; overflow-wrap:anywhere;"><strong style="color:#1a73e8; margin-right:6px;">${String.fromCharCode(65 + oIdx)}.</strong>${escapeHtml(o)}</button>`).join('')}
                 </div>
 
                 <div id="expl-box" style="margin-top:12px;"></div>
-                <button id="btn-next-q" style="display:none; margin-top:15px; background:${isWeeklyReview ? '#137333' : '#1a73e8'}; color:white; border:none; padding:10px 22px; border-radius:6px; cursor:pointer; float:right; font-weight:bold;">Soal Berikutnya ➡️</button>
+                <button id="btn-next-q" type="button" style="display:none; margin-top:15px; background:${isWeeklyReview ? '#137333' : '#1a73e8'}; color:white; border:none; padding:10px 22px; border-radius:6px; cursor:pointer; float:right; font-weight:bold;">Soal Berikutnya ➡️</button>
                 <div style="clear:both;"></div>
             </div>
         `;
@@ -490,11 +649,9 @@ function renderQuizSystem(quizzes, scoreKey, container, opts = {}) {
                 showQuestion();
             } else {
                 const finalScore = Math.round((correctCount / quizzes.length) * 100);
-
                 if (!isWeeklyReview && window.updateGlobalScore) {
                     window.updateGlobalScore(scoreKey, finalScore);
                 }
-
                 container.innerHTML = `
                     <div style="text-align:center; padding:25px; background:${isWeeklyReview ? '#e6f4ea' : '#e8f0fe'}; border-radius:12px; color:${isWeeklyReview ? '#137333' : '#1a73e8'};">
                         <h3 style="margin:0 0 10px 0;">${isWeeklyReview ? '🏆 Evaluasi Mingguan Selesai!' : '🏆 Latihan Vocabulary Selesai!'}</h3>
@@ -502,7 +659,7 @@ function renderQuizSystem(quizzes, scoreKey, container, opts = {}) {
                         <p style="font-size:1.8rem; font-weight:bold; margin:10px 0;">NILAI AKHIR: ${finalScore}</p>
                         <p style="font-size:0.85rem; color:#5f6368; margin:0;">
                             ${isWeeklyReview
-                                ? 'Sesi penyegaran selesai! Nilai Daily Vocab hari ini tetap aman, dan besok Anda tetap mendapat 5 kosakata BARU.'
+                                ? 'Sesi penyegaran selesai! Nilai Daily Vocab hari ini tetap aman.'
                                 : 'Nilai ini telah otomatis diperbarui di Dashboard.'}
                         </p>
                     </div>

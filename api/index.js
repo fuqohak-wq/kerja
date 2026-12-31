@@ -6,7 +6,7 @@ import motivationHandler from '../server/handlers/motivation.js';
 import readingHandler, { normalizeReadingLevel } from '../server/handlers/reading.js';
 import speakingHandler from '../server/handlers/speaking.js';
 import submitScoreHandler from '../server/handlers/submit-score.js';
-import vocabHandler from '../server/handlers/vocab.js';
+import vocabHandler, { normalizeVocabCategory, normalizeVocabLevel } from '../server/handlers/vocab.js';
 import writingHandler from '../server/handlers/writing.js';
 import {
   handleTelegramStatus,
@@ -182,11 +182,26 @@ export default async function handler(req, res) {
     // Serve identical daily lesson across Tablet, HP, and Laptop unless forceRefresh or special vocab action is requested
     const forceRefresh = Boolean(req.body?.forceRefresh || req.query?.forceRefresh === '1');
     const vocabSpecialAction = routeKey === 'vocab' && Boolean(req.body?.action);
-    const isLeveledSkill = routeKey === 'grammar' || routeKey === 'reading';
+    const isLeveledSkill = routeKey === 'grammar' || routeKey === 'reading' || routeKey === 'vocab';
     const rawLevel = isLeveledSkill ? (req.body?.level || req.query?.level) : '';
-    const hasExplicitLevel = isLeveledSkill && Boolean(String(rawLevel || '').trim());
-    const normalizeLevel = (val) => (routeKey === 'reading' ? normalizeReadingLevel(val) : normalizeGrammarLevel(val));
-    const levelVariant = isLeveledSkill ? normalizeLevel(rawLevel) : 'default';
+    const rawCategory = routeKey === 'vocab' ? (req.body?.category || req.query?.category) : '';
+    const hasExplicitVariant = isLeveledSkill && (Boolean(String(rawLevel || '').trim()) || Boolean(String(rawCategory || '').trim()));
+    const getVariantKeyFromPayload = (payload) => {
+      if (routeKey === 'grammar') return payload?.level ? normalizeGrammarLevel(payload.level) : '';
+      if (routeKey === 'reading') return payload?.level ? normalizeReadingLevel(payload.level) : '';
+      if (routeKey === 'vocab') {
+        if (!payload?.category && !payload?.level) return '';
+        return `${normalizeVocabCategory(payload.category)}:${normalizeVocabLevel(payload.level)}`;
+      }
+      return 'default';
+    };
+    const levelVariant = routeKey === 'grammar'
+      ? normalizeGrammarLevel(rawLevel)
+      : routeKey === 'reading'
+        ? normalizeReadingLevel(rawLevel)
+        : routeKey === 'vocab'
+          ? `${normalizeVocabCategory(rawCategory)}:${normalizeVocabLevel(rawLevel)}`
+          : 'default';
     const isDailyLockedRoute =
       DAILY_LOCKED_SKILLS.has(routeKey) &&
       (method === 'POST' || method === 'GET') &&
@@ -200,9 +215,9 @@ export default async function handler(req, res) {
     if (isDailyLockedRoute) {
       const todayKey = getJakartaDateKey();
       let cached = getCachedDailyLesson(routeKey, todayKey, levelVariant);
-      if (isLeveledSkill && cached && hasExplicitLevel) {
-        const cachedLvl = cached.level ? normalizeLevel(cached.level) : '';
-        if (cachedLvl !== levelVariant) {
+      if (isLeveledSkill && cached && hasExplicitVariant) {
+        const cachedVariant = getVariantKeyFromPayload(cached);
+        if (cachedVariant !== levelVariant) {
           cached = null;
         }
       }
@@ -211,16 +226,16 @@ export default async function handler(req, res) {
         // Hydrate from shared Telegram daily lesson archive on cold Vercel serverless containers
         const cloudCached = await ensureDailyLessonLoadedFromCloud(routeKey, todayKey).catch(() => null);
         if (cloudCached) {
-          const cloudLvl = cloudCached.level ? normalizeLevel(cloudCached.level) : '';
-          const cloudMatchesLevel =
+          const cloudVariant = getVariantKeyFromPayload(cloudCached);
+          const cloudMatchesVariant =
             !isLeveledSkill ||
-            !hasExplicitLevel ||
-            (Boolean(cloudLvl) && cloudLvl === levelVariant);
-          if (cloudMatchesLevel) {
+            !hasExplicitVariant ||
+            (Boolean(cloudVariant) && cloudVariant === levelVariant);
+          if (cloudMatchesVariant) {
             cached = cloudCached;
             staleListening = routeKey === 'listening' && hasIndonesianListeningLeak(cached);
-            if (isLeveledSkill && cloudLvl) {
-              setCachedDailyLesson(routeKey, cloudCached, todayKey, cloudLvl);
+            if (isLeveledSkill && cloudVariant) {
+              setCachedDailyLesson(routeKey, cloudCached, todayKey, cloudVariant);
             }
           }
         }
@@ -236,10 +251,9 @@ export default async function handler(req, res) {
         if (statusCode >= 200 && statusCode < 300 && payload && typeof payload === 'object' && !payload.error && !badListening) {
           setCachedDailyLesson(routeKey, payload, todayKey, levelVariant);
           if (isLeveledSkill) {
-            // Keep default slot aligned with the user's active level for Telegram & cold-start quiz restore
+            // Keep default slot aligned with the user's active choice for Telegram & cold-start quiz restore
             setCachedDailyLesson(routeKey, payload, todayKey, 'default');
           }
-          // Best-effort persist to Telegram daily archive so other containers & Telegram serve identical questions
           persistDailyLessonToCloud(routeKey, payload, todayKey).catch(() => {});
           return originalJson({ ...payload, dailyLocked: true, dailyDate: todayKey });
         }
