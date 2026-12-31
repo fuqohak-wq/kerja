@@ -5,6 +5,8 @@ import {
   GRAMMAR_THEMES_BY_LEVEL,
   pickNextGrammarTopic,
   recordGrammarTopic,
+  toggleGrammarTopic,
+  getTopicStatusList,
   mergeGrammarHistory,
   getGrammarHistory
 } from '../grammarHistory.js';
@@ -201,16 +203,37 @@ export default async function handler(req, res) {
     });
   }
 
+  if (body.action === 'toggleTopic') {
+    const targetLevel = normalizeGrammarLevel(body.level);
+    const topicOrIndex = body.index !== undefined ? body.index : body.topic;
+    const forceState = typeof body.completed === 'boolean' ? body.completed : null;
+    const result = toggleGrammarTopic(targetLevel, topicOrIndex, forceState);
+    const roadmap = pickNextGrammarTopic(targetLevel);
+    return res.status(200).json({
+      ok: true,
+      result,
+      history: getGrammarHistory(),
+      roadmap,
+      topicList: getTopicStatusList(targetLevel)
+    });
+  }
+
   if (body.action === 'getRoadmap') {
     const roadmaps = {
       dasar: pickNextGrammarTopic('dasar'),
       menengah: pickNextGrammarTopic('menengah'),
       lanjut: pickNextGrammarTopic('lanjut')
     };
+    const topicLists = {
+      dasar: getTopicStatusList('dasar'),
+      menengah: getTopicStatusList('menengah'),
+      lanjut: getTopicStatusList('lanjut')
+    };
     return res.status(200).json({
       ok: true,
       history: getGrammarHistory(),
-      roadmaps
+      roadmaps,
+      topicLists
     });
   }
 

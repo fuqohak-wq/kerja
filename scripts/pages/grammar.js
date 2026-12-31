@@ -3,6 +3,67 @@ import { getTodayKey, loadDailyLesson, saveDailyLesson, balanceQuizOptions, getS
 const GRAMMAR_LEVEL_PREF_KEY = 'inggrisku_grammar_level_v1';
 const GRAMMAR_HISTORY_KEY = 'inggrisku_grammar_history_v1';
 const GRAMMAR_LEVEL_CACHE_PREFIX = 'inggrisku_daily_lesson_v1_';
+const GRAMMAR_UNMARKED_KEY = 'inggrisku_grammar_unmarked_v1';
+
+const GRAMMAR_THEMES_BY_LEVEL = {
+    dasar: [
+        'Simple Present Tense (Kebiasaan & Fakta Sehari-hari)',
+        'Simple Past Tense (Kegiatan Lampau: V2 & did)',
+        'Present Continuous Tense (Sedang Berlangsung: am/is/are + V-ing)',
+        'Simple Future (will vs be going to)',
+        'Articles Dasar (a, an, the, dan tanpa artikel)',
+        'Pronouns & Possessives (I/me/my/mine)',
+        'There Is / There Are & Kata Benda Jamak',
+        'Prepositions of Time & Place (in, on, at)',
+        'Basic Modal Verbs (can, could, must, should)',
+        'Comparative & Superlative Dasar (bigger, more useful)',
+        'Yes/No Questions & Wh- Questions (do/does/did)',
+        'Countable vs Uncountable (some, any, many, much, a lot of)',
+        'Adverbs of Frequency (always, usually, sometimes, never)',
+        'Basic Conjunctions (and, but, because, so)',
+        'Basic Subject-Verb Agreement (is/are, has/have)'
+    ],
+    menengah: [
+        'Present Perfect vs Simple Past',
+        'Passive Voice (Kalimat Aktif ke Pasif)',
+        'First & Second Conditionals (If Clauses)',
+        'Past Continuous vs Past Simple (when / while)',
+        'Gerunds vs Infinitives (V-ing vs to + V1)',
+        'Relative Clauses (who, which, that, where)',
+        'Modal Verbs of Advice, Obligation & Possibility',
+        'Reported Speech Basics (Indirect Statements)',
+        'Past Perfect Tense (had + V3)',
+        'Used To vs Be Used To vs Get Used To',
+        'Linking Words of Contrast & Reason (although, despite, because of)',
+        'Indirect Questions & Polite Requests',
+        'Tag Questions in Everyday English',
+        'Quantifiers (few, a few, little, a little, enough, too)',
+        'Present Perfect Continuous (has/have been + V-ing)'
+    ],
+    lanjut: [
+        'Inversion after Negative Adverbials',
+        'Mixed Conditionals & Alternatives to "If"',
+        'The Subjunctive Mood & Unreal Past',
+        'Cleft Sentences for Emphasis (It is... / What...)',
+        'Participle Clauses for Concession and Time',
+        'Causative Passive & Impersonal Passive',
+        'Gerunds vs Infinitives with Meaning Change',
+        'Relative Clauses with Prepositions',
+        'Modal Verbs of Deduction & Speculation in the Past',
+        'Reported Speech with Advanced Reporting Verbs',
+        'Dependent Prepositions & Complex Academic Phrases',
+        'Subject-Verb Agreement Exceptions',
+        'Emphatic Structures & Fronting',
+        'Grammatical Ellipsis & Substitution',
+        'Advanced Article Usage & Abstract Nouns'
+    ]
+};
+
+const SEEDED_COMPLETED_INDICES = {
+    dasar: [0, 7, 11],
+    menengah: [],
+    lanjut: []
+};
 
 const GRAMMAR_LEVELS = [
     {
@@ -67,9 +128,9 @@ function getLevelMeta(levelId) {
     return GRAMMAR_LEVELS.find((l) => l.id === levelId) || GRAMMAR_LEVELS[1];
 }
 
-function loadGrammarHistory() {
+function loadUnmarked() {
     try {
-        const raw = localStorage.getItem(GRAMMAR_HISTORY_KEY);
+        const raw = localStorage.getItem(GRAMMAR_UNMARKED_KEY);
         if (!raw) return { dasar: [], menengah: [], lanjut: [] };
         const parsed = JSON.parse(raw);
         return {
@@ -80,6 +141,51 @@ function loadGrammarHistory() {
     } catch {
         return { dasar: [], menengah: [], lanjut: [] };
     }
+}
+
+function saveUnmarked(u) {
+    try {
+        localStorage.setItem(GRAMMAR_UNMARKED_KEY, JSON.stringify(u));
+    } catch {
+        // Ignore
+    }
+}
+
+function applySeedsToHistory(hist) {
+    const unmarked = loadUnmarked();
+    for (const lv of ['dasar', 'menengah', 'lanjut']) {
+        const themes = GRAMMAR_THEMES_BY_LEVEL[lv] || [];
+        const uSet = new Set(unmarked[lv] || []);
+        const seen = new Set((hist[lv] || []).map((it) => normalizeTopicKey(it?.topic || it)));
+        for (const idx of SEEDED_COMPLETED_INDICES[lv] || []) {
+            if (uSet.has(idx)) continue;
+            const topic = themes[idx];
+            if (!topic) continue;
+            const key = normalizeTopicKey(topic);
+            if (seen.has(key)) continue;
+            seen.add(key);
+            hist[lv].push({ topic, date: '2026-12-29', score: null, seeded: true });
+        }
+    }
+    return hist;
+}
+
+function loadGrammarHistory() {
+    let hist = { dasar: [], menengah: [], lanjut: [] };
+    try {
+        const raw = localStorage.getItem(GRAMMAR_HISTORY_KEY);
+        if (raw) {
+            const parsed = JSON.parse(raw);
+            hist = {
+                dasar: Array.isArray(parsed?.dasar) ? parsed.dasar : [],
+                menengah: Array.isArray(parsed?.menengah) ? parsed.menengah : [],
+                lanjut: Array.isArray(parsed?.lanjut) ? parsed.lanjut : []
+            };
+        }
+    } catch {
+        // Ignore
+    }
+    return applySeedsToHistory(hist);
 }
 
 function saveGrammarHistory(hist) {
@@ -93,17 +199,22 @@ function saveGrammarHistory(hist) {
 function mergeServerGrammarHistory(serverHist) {
     if (!serverHist || typeof serverHist !== 'object') return loadGrammarHistory();
     const local = loadGrammarHistory();
+    const unmarked = loadUnmarked();
     let changed = false;
     for (const lv of ['dasar', 'menengah', 'lanjut']) {
+        const themes = GRAMMAR_THEMES_BY_LEVEL[lv] || [];
+        const uSet = new Set(unmarked[lv] || []);
         const incoming = Array.isArray(serverHist[lv]) ? serverHist[lv] : [];
         const seen = new Set(local[lv].map((it) => normalizeTopicKey(it?.topic || it)));
         for (const it of incoming) {
             const topic = typeof it === 'string' ? it.trim() : String(it?.topic || '').trim();
             const key = normalizeTopicKey(topic);
             if (!key || seen.has(key)) continue;
+            const idx = themes.findIndex((t) => normalizeTopicKey(t) === key);
+            if (idx >= 0 && uSet.has(idx)) continue;
             seen.add(key);
             local[lv].push({
-                topic,
+                topic: idx >= 0 ? themes[idx] : topic,
                 date: typeof it === 'object' && it?.date ? it.date : getTodayKey(),
                 score: typeof it === 'object' && Number.isFinite(Number(it?.score)) ? Number(it.score) : null
             });
@@ -114,20 +225,67 @@ function mergeServerGrammarHistory(serverHist) {
     return local;
 }
 
+function isTopicDoneLocally(levelId, topic) {
+    const tk = normalizeTopicKey(topic);
+    if (!tk) return false;
+    return getLearnedTopicNames(levelId).some((t) => {
+        const xk = normalizeTopicKey(t);
+        return xk && (xk === tk || (xk.length >= 8 && (tk.includes(xk) || xk.includes(tk))));
+    });
+}
+
+function toggleLocalGrammarTopic(levelId, index) {
+    const lv = normalizeLevel(levelId) || 'dasar';
+    const themes = GRAMMAR_THEMES_BY_LEVEL[lv] || [];
+    const topic = themes[index];
+    if (!topic) return false;
+    const hist = loadGrammarHistory();
+    const unmarked = loadUnmarked();
+    const tk = normalizeTopicKey(topic);
+    const done = (hist[lv] || []).some((it) => normalizeTopicKey(it?.topic || it) === tk);
+    if (done) {
+        hist[lv] = hist[lv].filter((it) => normalizeTopicKey(it?.topic || it) !== tk);
+        if (!unmarked[lv].includes(index)) unmarked[lv].push(index);
+        saveUnmarked(unmarked);
+        saveGrammarHistory(hist);
+        return false;
+    }
+    unmarked[lv] = (unmarked[lv] || []).filter((i) => i !== index);
+    saveUnmarked(unmarked);
+    hist[lv].push({ topic, date: getTodayKey(), score: null });
+    saveGrammarHistory(hist);
+    return true;
+}
+
 function recordLocalGrammarTopic(levelId, topic, score = null) {
     const lv = normalizeLevel(levelId) || 'menengah';
     const cleanTopic = String(topic || '').trim();
     const key = normalizeTopicKey(cleanTopic);
     if (!key) return loadGrammarHistory();
+    const themes = GRAMMAR_THEMES_BY_LEVEL[lv] || [];
+    const idx = themes.findIndex((t) => {
+        const ck = normalizeTopicKey(t);
+        return ck && (ck === key || (key.length >= 8 && (ck.includes(key) || key.includes(ck))));
+    });
+    if (idx >= 0) {
+        const unmarked = loadUnmarked();
+        unmarked[lv] = (unmarked[lv] || []).filter((i) => i !== idx);
+        saveUnmarked(unmarked);
+    }
     const hist = loadGrammarHistory();
-    const existing = hist[lv].find((it) => normalizeTopicKey(it?.topic || it) === key);
+    const canonical = idx >= 0 ? themes[idx] : cleanTopic;
+    const canonicalKey = normalizeTopicKey(canonical);
+    const existing = hist[lv].find((it) => {
+        const xk = normalizeTopicKey(it?.topic || it);
+        return xk === canonicalKey || xk === key;
+    });
     if (existing && typeof existing === 'object') {
         if (Number.isFinite(Number(score))) {
             existing.score = Math.max(Number(existing.score || 0), Number(score));
         }
     } else if (!existing) {
         hist[lv].push({
-            topic: cleanTopic,
+            topic: canonical,
             date: getTodayKey(),
             score: Number.isFinite(Number(score)) ? Number(score) : null
         });
@@ -278,15 +436,18 @@ async function loadGrammarBatch(grammarContent, levelId, requestId, getCurrentRe
     const onNavigateNext = typeof opts.onNavigateNext === 'function' ? opts.onNavigateNext : () => {};
     const onProgressUpdated = typeof opts.onProgressUpdated === 'function' ? opts.onProgressUpdated : () => {};
 
-    // 1. Try level-specific local cache first (skip when advancing to next topic)
+    // 1. Try level-specific local cache first (skip when advancing OR when cached topic is already completed!)
     let localData = forceRefresh ? null : loadLevelCachedLesson(today, levelId);
+    if (localData && !requestedTopic && isTopicDoneLocally(levelId, localData.topic)) {
+        localData = null;
+    }
 
-    // 2. Fall back to shared daily slot ONLY if its stored level matches
+    // 2. Fall back to shared daily slot ONLY if its stored level matches and topic isn't already completed
     if (!localData && !forceRefresh) {
         const sharedData = await loadDailyLesson('grammar');
         if (requestId !== getCurrentRequestId()) return;
         const sharedLevel = sharedData ? normalizeLevel(sharedData.level) : '';
-        if (sharedData && sharedData.topic && sharedLevel === levelId) {
+        if (sharedData && sharedData.topic && sharedLevel === levelId && !isTopicDoneLocally(levelId, sharedData.topic)) {
             localData = sharedData;
             saveLevelCachedLesson(today, levelId, localData);
         }
@@ -393,11 +554,13 @@ async function loadGrammarBatch(grammarContent, levelId, requestId, getCurrentRe
         <div style="text-align:left; margin-bottom:25px;">
             <div style="background:${activeMeta.bg}; color:${activeMeta.color}; font-size:0.8rem; font-weight:600; padding:8px 12px; border-radius:8px; margin-bottom:12px; border:1px solid ${activeMeta.border}; display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px;">
                 <span>${activeMeta.icon} Level Aktif: <strong>${escapeHtml(levelLabel)}</strong> · Topik ${topicIndex}/${totalTopics}</span>
-                <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
                     <span style="font-weight:500;">✅ ${Math.min(completedCount, totalTopics)}/${totalTopics} selesai</span>
-                    <button type="button" id="btn-next-grammar-topic" style="background:#fff; color:${activeMeta.color}; border:1px solid ${activeMeta.border}; border-radius:6px; padding:4px 10px; font-size:0.76rem; font-weight:700; cursor:pointer;">🎲 Materi Lain</button>
+                    <button type="button" id="btn-toggle-topic-map" style="background:#fff; color:${activeMeta.color}; border:1px solid ${activeMeta.border}; border-radius:6px; padding:4px 9px; font-size:0.75rem; font-weight:700; cursor:pointer;">📋 Peta 15 Topik</button>
+                    <button type="button" id="btn-next-grammar-topic" style="background:#fff; color:${activeMeta.color}; border:1px solid ${activeMeta.border}; border-radius:6px; padding:4px 9px; font-size:0.75rem; font-weight:700; cursor:pointer;">⏭️ Sudah Paham / Materi Lain</button>
                 </div>
             </div>
+            <div id="grammar-topic-map-panel" style="display:none; background:#f8f9fa; border:1px solid #dadce0; border-radius:10px; padding:12px 14px; margin-bottom:14px;"></div>
             <div style="background:#e6f4ea; padding:15px 20px; border-radius:10px; border-left:5px solid ${activeMeta.border}; margin-bottom:20px;">
                 <span style="font-weight:bold; color:${activeMeta.color}; font-size:0.82rem; text-transform:uppercase; letter-spacing:0.5px;">Materi #${topicIndex} · ${escapeHtml(activeMeta.title)} (${escapeHtml(activeMeta.cefr)})</span>
                 <h3 style="margin:5px 0 0 0; color:#137333; font-size:1.3rem;">📖 ${escapeHtml(localData.topic)}</h3>
@@ -444,11 +607,84 @@ async function loadGrammarBatch(grammarContent, levelId, requestId, getCurrentRe
 
     grammarContent.innerHTML = html;
 
+    const mapPanel = grammarContent.querySelector('#grammar-topic-map-panel');
+    const btnToggleMap = grammarContent.querySelector('#btn-toggle-topic-map');
+    function renderTopicMapPanel() {
+        if (!mapPanel) return;
+        const themes = GRAMMAR_THEMES_BY_LEVEL[activeMeta.id] || [];
+        const doneCountLocal = themes.filter((t) => isTopicDoneLocally(activeMeta.id, t)).length;
+        mapPanel.innerHTML = `
+            <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:6px; margin-bottom:8px;">
+                <strong style="font-size:0.86rem; color:#202124;">📋 Peta 15 Topik ${escapeHtml(activeMeta.title)} (${doneCountLocal}/${themes.length} selesai)</strong>
+                <span style="font-size:0.74rem; color:#5f6368;">Klik centang untuk ubah status, atau klik judul untuk buka materi</span>
+            </div>
+            <div style="display:flex; flex-direction:column; gap:6px; max-height:290px; overflow-y:auto;">
+                ${themes.map((t, i) => {
+                    const done = isTopicDoneLocally(activeMeta.id, t);
+                    return `
+                        <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; padding:6px 9px; border-radius:8px; background:${done ? '#e6f4ea' : '#fff'}; border:1px solid ${done ? '#a8dab5' : '#e0e0e0'};">
+                            <button type="button" class="btn-map-toggle" data-idx="${i}" style="background:none; border:none; padding:2px 4px; cursor:pointer; font-size:0.95rem;" title="Tandai Sudah / Belum">${done ? '✅' : '⬜'}</button>
+                            <span style="flex:1; font-size:0.83rem; color:#202124; text-align:left;"><strong>${i + 1}.</strong> ${escapeHtml(t)}</span>
+                            <button type="button" class="btn-map-open" data-topic="${escapeHtml(t)}" style="background:#fff; color:${activeMeta.color}; border:1px solid ${activeMeta.border}; border-radius:6px; padding:3px 8px; font-size:0.72rem; font-weight:700; cursor:pointer;">Buka</button>
+                        </div>
+                    `;
+                }).join('')}
+            </div>
+        `;
+        mapPanel.querySelectorAll('.btn-map-toggle').forEach((btn) => {
+            btn.onclick = () => {
+                const idx = Number(btn.getAttribute('data-idx'));
+                const nextDone = toggleLocalGrammarTopic(activeMeta.id, idx);
+                fetch('/api/grammar', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        action: 'toggleTopic',
+                        level: activeMeta.id,
+                        index: idx,
+                        completed: nextDone,
+                        history: loadGrammarHistory()
+                    })
+                }).then((r) => r.json()).then((d) => {
+                    if (d?.history) mergeServerGrammarHistory(d.history);
+                    onProgressUpdated();
+                }).catch(() => {});
+                renderTopicMapPanel();
+                onProgressUpdated();
+            };
+        });
+        mapPanel.querySelectorAll('.btn-map-open').forEach((btn) => {
+            btn.onclick = () => {
+                const topic = btn.getAttribute('data-topic') || '';
+                if (topic) onNavigateNext(activeMeta.id, topic);
+            };
+        });
+    }
+
+    if (btnToggleMap && mapPanel) {
+        btnToggleMap.onclick = () => {
+            const isHidden = mapPanel.style.display === 'none';
+            mapPanel.style.display = isHidden ? 'block' : 'none';
+            if (isHidden) renderTopicMapPanel();
+        };
+    }
+
     const btnOther = grammarContent.querySelector('#btn-next-grammar-topic');
     if (btnOther) {
         btnOther.onclick = () => {
-            // Mark current skipped topic as seen so clicking "Materi Lain" moves forward immediately
-            recordLocalGrammarTopic(activeMeta.id, localData.topic, null);
+            // Mark current skipped topic as done permanently (both local + server cloud)
+            const hist = recordLocalGrammarTopic(activeMeta.id, localData.topic, null);
+            fetch('/api/grammar', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    action: 'markCompleted',
+                    level: activeMeta.id,
+                    topic: localData.topic,
+                    date: today,
+                    history: hist
+                })
+            }).catch(() => {});
             onProgressUpdated();
             onNavigateNext(nextRecLevel, nextRecTopic);
         };
@@ -457,7 +693,18 @@ async function loadGrammarBatch(grammarContent, levelId, requestId, getCurrentRe
     const btnJumpNext = grammarContent.querySelector('#btn-jump-next-rec');
     if (btnJumpNext) {
         btnJumpNext.onclick = () => {
-            recordLocalGrammarTopic(activeMeta.id, localData.topic, null);
+            const hist = recordLocalGrammarTopic(activeMeta.id, localData.topic, null);
+            fetch('/api/grammar', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    action: 'markCompleted',
+                    level: activeMeta.id,
+                    topic: localData.topic,
+                    date: today,
+                    history: hist
+                })
+            }).catch(() => {});
             onProgressUpdated();
             onNavigateNext(nextRecLevel, nextRecTopic);
         };

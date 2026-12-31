@@ -214,9 +214,9 @@ export default async function handler(req, res) {
       await ensureDailyLessonLoadedFromCloud('vocab', getJakartaDateKey()).catch(() => null);
     }
 
-    if (grammarSpecialAction && ['markCompleted', 'getRoadmap'].includes(req.body?.action)) {
+    if (grammarSpecialAction && ['markCompleted', 'toggleTopic', 'getRoadmap'].includes(req.body?.action)) {
       await ensureDailyLessonLoadedFromCloud('grammar', getJakartaDateKey()).catch(() => null);
-      if (req.body?.action === 'markCompleted') {
+      if (req.body?.action === 'markCompleted' || req.body?.action === 'toggleTopic') {
         const originalJson = res.json.bind(res);
         res.json = (payload) => {
           const statusCode = res.statusCode || 200;

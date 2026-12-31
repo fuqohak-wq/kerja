@@ -34,8 +34,12 @@ import {
 } from './vocabBank.js';
 import {
   getGrammarHistory,
+  exportCompactGrammarHistory,
+  applyCompactGrammarHistory,
   mergeGrammarHistory,
   recordGrammarTopic,
+  toggleGrammarTopic,
+  getTopicStatusList,
   getLearnedTopicsForLevel,
   pickNextGrammarTopic
 } from './grammarHistory.js';
@@ -925,6 +929,12 @@ function buildCompactCloudPayload(chatId, record, todayKey = getJakartaNow().dat
     };
   }
 
+  // Permanently persist compact Grammar curriculum progress across ALL Vercel deploys & day rollovers
+  const compactGh = exportCompactGrammarHistory();
+  if (compactGh && Object.keys(compactGh).length > 0) {
+    payload.gh = compactGh;
+  }
+
   // Strictly guarantee #SYNC JSON fits comfortably inside Telegram's 4096-char message limit
   let json = JSON.stringify(payload);
   while (json.length > 2600 && payload.ev.length > 0) {
@@ -991,6 +1001,11 @@ function applyParsedCloudState(chatId, record, parsed, todayKey) {
       meta.prevArchiveDate = String(parsed.lf.d || '');
       meta.prevArchiveFileId = String(parsed.lf.id);
     }
+  }
+
+  // ALWAYS restore permanent Grammar curriculum progress across deploys & day rollovers!
+  if (parsed.gh && typeof parsed.gh === 'object') {
+    applyCompactGrammarHistory(parsed.gh);
   }
 
   // Only merge scores/events/writing/quiz if the pinned scoreboard is for today
@@ -1605,7 +1620,39 @@ export function grammarLevelKeyboard(currentLevel = '', currentTopic = '') {
   rows.push([
     { text: `🔥 Lanjut C1 (${Math.min(lDone, 15)}/15)`, callback_data: 'gl:lanjut' }
   ]);
+  rows.push([
+    { text: '📋 Peta & Centang Topik', callback_data: `gp:${normLv}` }
+  ]);
   return { inline_keyboard: rows };
+}
+
+function buildGrammarTopicMapView(level) {
+  const lv = normalizeGrammarLevel(level || 'dasar');
+  const meta = GRAMMAR_LEVEL_META[lv] || GRAMMAR_LEVEL_META.dasar;
+  const list = getTopicStatusList(lv);
+  const doneCount = list.filter((it) => it.completed).length;
+  const lines = list.map((it) => `${it.completed ? '✅' : '⬜'} ${it.index + 1}. ${it.topic}`);
+  const text = `📋 Peta Grammar ${meta.icon} ${meta.label} (${doneCount}/${list.length} selesai)\nKetuk nomor di bawah untuk menandai ✅ Sudah / ⬜ Belum:\n\n${lines.join('\n')}`;
+
+  const rows = [];
+  for (let i = 0; i < list.length; i += 5) {
+    rows.push(
+      list.slice(i, i + 5).map((it) => ({
+        text: `${it.completed ? '✅' : '⬜'}${it.index + 1}`,
+        callback_data: `gt:${lv}:${it.index}`
+      }))
+    );
+  }
+  rows.push([
+    { text: '🌱 Dasar', callback_data: 'gp:dasar' },
+    { text: '📘 Menengah', callback_data: 'gp:menengah' },
+    { text: '🔥 Lanjut', callback_data: 'gp:lanjut' }
+  ]);
+  rows.push([
+    { text: `▶️ Mulai Topik Berikutnya (${meta.shortLabel})`.slice(0, 62), callback_data: `gl:${lv}` },
+    { text: '⬅️ Menu Grammar', callback_data: 'cmd:grammar' }
+  ]);
+  return { text, replyMarkup: { inline_keyboard: rows } };
 }
 
 export function vocabCategoryKeyboard(currentCat = '', currentLevel = '', hasCurrent = false) {
@@ -2001,6 +2048,16 @@ async function generateReadingPack(chatId = '', themeId = '', requestedLevel = '
 async function generateGrammarPack(chatId = '', requestedLevel = '', options = {}) {
   const todayKey = getJakartaDateKey();
   const nextTopic = Boolean(options?.nextTopic);
+  const targetKey = String(chatId || getDefaultChatId() || '');
+  // ALWAYS hydrate permanent pinned #SYNC grammar history before picking any topic on cold serverless deploys!
+  if (targetKey) {
+    const metaInfo = await loadCloudState(targetKey, todayKey).catch(() => null);
+    if (metaInfo?.archiveDate === todayKey && metaInfo?.archiveFileId) {
+      await downloadDailyLessonBundle(metaInfo.archiveFileId, todayKey).catch(() => false);
+    } else if (metaInfo?.prevArchiveFileId) {
+      await downloadDailyLessonBundle(metaInfo.prevArchiveFileId, todayKey).catch(() => false);
+    }
+  }
   let webData = null;
 
   if (requestedLevel && requestedLevel !== 'current') {
@@ -2757,6 +2814,14 @@ export async function dispatchTelegramAction(chatId, linkCode, action, payload =
   if (action === 'grammar') {
     const requestedLevel = String(payload.level || '').trim();
     const isNextTopic = Boolean(payload.next);
+    // Hydrate permanent pinned cloud grammar history BEFORE showing menu or picking topic!
+    const cloudMeta = await loadCloudState(targetChatId, todayDateKey).catch(() => null);
+    if (cloudMeta?.archiveDate === todayDateKey && cloudMeta?.archiveFileId) {
+      await downloadDailyLessonBundle(cloudMeta.archiveFileId, todayDateKey).catch(() => false);
+    } else if (cloudMeta?.prevArchiveFileId) {
+      await downloadDailyLessonBundle(cloudMeta.prevArchiveFileId, todayDateKey).catch(() => false);
+    }
+
     if (!requestedLevel) {
       const existing = getCachedDailyLesson('grammar', todayDateKey, 'default');
       const currentTopic = existing && hasEnoughQuizzes('grammar', existing)
@@ -2767,7 +2832,7 @@ export async function dispatchTelegramAction(chatId, linkCode, action, payload =
         : '';
       await sendMessage(
         targetChatId,
-        '⚙️ Pilih Tingkat Kesulitan Grammar:\n\n• 🌱 Dasar (A1–A2): Pondasi kalimat harian.\n• 📘 Menengah (B1–B2): Kampus, diskusi & kerja.\n• 🔥 Lanjut (C1): Akademik, seminar & jurnal.\n\nMateri otomatis lanjut ke topik berikutnya & tidak mengulang topik yang sudah selesai!\nAtau ketik: /grammar dasar, /grammar menengah, /grammar lanjut.',
+        '⚙️ Pilih Tingkat Kesulitan Grammar:\n\n• 🌱 Dasar (A1–A2): Pondasi kalimat harian.\n• 📘 Menengah (B1–B2): Kampus, diskusi & kerja.\n• 🔥 Lanjut (C1): Akademik, seminar & jurnal.\n\nProgres topik tersimpan permanen & tidak reset walau ada update!\nAtau ketik: /grammar dasar, /grammar menengah, /grammar lanjut.',
         grammarLevelKeyboard(currentLevel, currentTopic)
       );
       return { sent: true };
@@ -2781,7 +2846,15 @@ export async function dispatchTelegramAction(chatId, linkCode, action, payload =
       : '';
     await sendMessage(
       targetChatId,
-      `⚙️ Grammar ${pack.levelIcon} ${pack.levelLabel} (Topik ${pack.topicIndex}/${pack.totalTopics} • Selesai ${Math.min(pack.completedCount, pack.totalTopics)}/${pack.totalTopics})\n📖 ${pack.topic}\n\n${pack.explanation}\n\nRumus: ${pack.formula}\n${examples}${noteBlock}${recLine}\n\nJawab ${pack.quizzes.length} soal latihan langsung di tombol di bawah! ✅`
+      `⚙️ Grammar ${pack.levelIcon} ${pack.levelLabel} (Topik ${pack.topicIndex}/${pack.totalTopics} • Selesai ${Math.min(pack.completedCount, pack.totalTopics)}/${pack.totalTopics})\n📖 ${pack.topic}\n\n${pack.explanation}\n\nRumus: ${pack.formula}\n${examples}${noteBlock}${recLine}\n\nJawab ${pack.quizzes.length} soal latihan langsung di tombol di bawah! ✅`,
+      {
+        inline_keyboard: [
+          [
+            { text: '⏭️ Sudah Paham / Ganti Topik', callback_data: `gs:${pack.level}` },
+            { text: '📋 Peta 15 Topik', callback_data: `gp:${pack.level}` }
+          ]
+        ]
+      }
     );
     if (pack.quizzes.length > 0) {
       const startedAt = Date.now();
@@ -3214,6 +3287,8 @@ async function handleQuizAnswer(chatId, callbackQueryId, skill, qIndex, choiceId
       if (doneTopic) {
         recordGrammarTopic(doneLevel, doneTopic, todayKey, score);
       }
+      // Save directly to pinned #SYNC message so it survives every Vercel deploy forever!
+      await saveCloudState(key, todayKey).catch(() => {});
       await syncDailyLessonBundleToCloud(key, todayKey).catch(() => {});
       const nextRm = pickNextGrammarTopic(doneLevel, { excludeTopics: getLearnedTopicsForLevel(doneLevel) });
       const upgradeText = nextRm.levelCompleted && nextRm.nextRecommendedLevelLabel
@@ -3516,9 +3591,56 @@ export async function processTelegramWebhookUpdate(update) {
       return;
     }
 
-    if (data.startsWith('gn:')) {
+    if (data.startsWith('gn:') || data.startsWith('gs:')) {
       const level = data.slice(3).trim() || 'menengah';
       await dispatchTelegramAction(chatId, linkedCode, 'grammar', { level, next: true });
+      return;
+    }
+
+    if (data.startsWith('gp:')) {
+      const level = data.slice(3).trim() || 'dasar';
+      const { dateKey: todayKey } = getJakartaNow();
+      await loadCloudState(chatId, todayKey).catch(() => null);
+      const view = buildGrammarTopicMapView(level);
+      if (cq.message?.message_id && String(cq.message?.text || '').startsWith('📋 Peta Grammar')) {
+        try {
+          await telegramApi('editMessageText', {
+            chat_id: chatId,
+            message_id: cq.message.message_id,
+            text: view.text,
+            reply_markup: view.replyMarkup
+          });
+          return;
+        } catch {}
+      }
+      await sendMessage(chatId, view.text, view.replyMarkup);
+      return;
+    }
+
+    if (data.startsWith('gt:')) {
+      const parts = data.split(':');
+      const level = (parts[1] || 'dasar').trim();
+      const idx = Number(parts[2]);
+      const { dateKey: todayKey } = getJakartaNow();
+      await loadCloudState(chatId, todayKey).catch(() => null);
+      if (Number.isInteger(idx) && idx >= 0) {
+        toggleGrammarTopic(level, idx);
+        await saveCloudState(chatId, todayKey).catch(() => {});
+        await syncDailyLessonBundleToCloud(chatId, todayKey).catch(() => {});
+      }
+      const view = buildGrammarTopicMapView(level);
+      if (cq.message?.message_id) {
+        try {
+          await telegramApi('editMessageText', {
+            chat_id: chatId,
+            message_id: cq.message.message_id,
+            text: view.text,
+            reply_markup: view.replyMarkup
+          });
+          return;
+        } catch {}
+      }
+      await sendMessage(chatId, view.text, view.replyMarkup);
       return;
     }
 
