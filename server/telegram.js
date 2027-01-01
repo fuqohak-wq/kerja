@@ -1428,11 +1428,29 @@ export async function ensureDailyLessonLoadedFromCloud(skill, todayKey = getJaka
   } else if (meta?.prevArchiveFileId) {
     await downloadDailyLessonBundle(meta.prevArchiveFileId, todayKey);
   }
-  const cached = getCachedDailyLesson(skill, todayKey);
-  if (cached && !(skill === 'listening' && hasIndonesianListeningLeak(cached)) && hasEnoughQuizzes(skill, cached)) {
+  const cached = getCachedDailyLesson(skill, todayKey, 'default');
+  if (isValidDailyLesson(skill, cached)) {
     return cached;
   }
   return null;
+}
+
+export async function handleDailyLessonLookup(req, res) {
+  const skill = String(req.query?.skill || '').toLowerCase().trim();
+  if (!DAILY_LESSON_SKILLS.has(skill)) {
+    return res.status(400).json({ ok: false, locked: false, error: 'Skill tidak valid.' });
+  }
+  const todayKey = /^\d{4}-\d{2}-\d{2}$/.test(req.query?.date || '')
+    ? req.query.date
+    : getJakartaDateKey();
+  let cached = getCachedDailyLesson(skill, todayKey, 'default');
+  if (!isValidDailyLesson(skill, cached)) {
+    cached = await ensureDailyLessonLoadedFromCloud(skill, todayKey).catch(() => null);
+  }
+  if (isValidDailyLesson(skill, cached)) {
+    return res.json({ ok: true, locked: true, skill, date: todayKey, lesson: cached });
+  }
+  return res.json({ ok: true, locked: false, skill, date: todayKey, lesson: null });
 }
 
 export async function persistDailyLessonToCloud(skill, payload, todayKey = getJakartaDateKey()) {
@@ -1897,10 +1915,35 @@ const MIN_QUIZ_COUNT = {
 };
 
 function hasEnoughQuizzes(skill, payload) {
+  if (!payload || typeof payload !== 'object') return false;
+  if (skill === 'listening') {
+    const items = Array.isArray(payload.items) ? payload.items : [];
+    const quizzes = Array.isArray(payload.quizzes) ? payload.quizzes : [];
+    return (items.length > 0 || quizzes.length > 0) && !hasIndonesianListeningLeak(payload);
+  }
+  if (skill === 'vocab') {
+    const words = Array.isArray(payload.words) ? payload.words : [];
+    const quizzes = Array.isArray(payload.quizzes) ? payload.quizzes : [];
+    return words.length >= 5 && quizzes.length >= MIN_QUIZ_COUNT.vocab;
+  }
+  if (skill === 'grammar') {
+    const quizzes = Array.isArray(payload.quizzes) ? payload.quizzes : [];
+    return Boolean(payload.topic) && quizzes.length >= MIN_QUIZ_COUNT.grammar;
+  }
+  if (skill === 'reading') {
+    const quizzes = Array.isArray(payload.quizzes) ? payload.quizzes : [];
+    return Boolean(payload.paragraph1 || payload.passage) && quizzes.length >= MIN_QUIZ_COUNT.reading;
+  }
   const min = MIN_QUIZ_COUNT[skill] || 0;
   if (!min) return true;
   const list = Array.isArray(payload?.quizzes) ? payload.quizzes : [];
   return list.length >= min;
+}
+
+export function isValidDailyLesson(skill, payload) {
+  if (!DAILY_LESSON_SKILLS.has(skill) || !payload || typeof payload !== 'object') return false;
+  if (skill === 'listening' && hasIndonesianListeningLeak(payload)) return false;
+  return hasEnoughQuizzes(skill, payload);
 }
 
 async function getSharedWebLesson(skill, todayKey = getJakartaDateKey(), chatId = '') {
@@ -1975,44 +2018,39 @@ function convertWebQuizItemToTelegram(item, transcript = '') {
   };
 }
 
-async function generateVocabPack(chatId = '', requestedCategory = '', requestedLevel = '', forceRefresh = false) {
+async function generateVocabPack(chatId = '', requestedCategory = '', requestedLevel = '') {
   const todayKey = getJakartaDateKey();
   const hasExplicit = Boolean(requestedCategory && requestedCategory !== 'current') || Boolean(requestedLevel && requestedLevel !== 'current');
-  let webData = null;
+  // Strict all-day lock: check existing locked default lesson first!
+  let lockedDefault = getCachedDailyLesson('vocab', todayKey, 'default');
+  if (!isValidDailyLesson('vocab', lockedDefault)) {
+    lockedDefault = await ensureDailyLessonLoadedFromCloud('vocab', todayKey, chatId);
+  }
+  let webData = isValidDailyLesson('vocab', lockedDefault) ? lockedDefault : null;
 
-  if (hasExplicit) {
+  if (!webData && hasExplicit) {
     const category = normalizeVocabCategory(requestedCategory);
     const level = normalizeVocabLevel(requestedLevel);
     const variantKey = `${category}:${level}`;
-    const existing = forceRefresh ? null : getCachedDailyLesson('vocab', todayKey, variantKey);
-    const sameChoice = existing &&
-      Array.isArray(existing.words) && existing.words.length >= 5 &&
-      hasEnoughQuizzes('vocab', existing) &&
-      normalizeVocabCategory(existing.category) === category &&
-      normalizeVocabLevel(existing.level) === level;
-    if (sameChoice) {
-      webData = existing;
-    } else {
-      const fresh = await invokeWebLessonHandler('vocab', todayKey, {
-        category,
-        level,
-        forceRefresh: true,
-        exclude: getExcludedWordNames()
-      });
-      webData = {
-        ...fresh,
-        category: fresh.category || category,
-        level: fresh.level || level,
-        date: todayKey
-      };
-      if (Array.isArray(webData.words)) {
-        recordVocabBatch(webData.words, todayKey);
-      }
-      setCachedDailyLesson('vocab', webData, todayKey, variantKey);
-      setCachedDailyLesson('vocab', webData, todayKey, 'default');
-      await syncDailyLessonBundleToCloud(chatId || getDefaultChatId(), todayKey);
+    const fresh = await invokeWebLessonHandler('vocab', todayKey, {
+      category,
+      level,
+      forceRefresh: true,
+      exclude: getExcludedWordNames()
+    });
+    webData = {
+      ...fresh,
+      category: fresh.category || category,
+      level: fresh.level || level,
+      date: todayKey
+    };
+    if (Array.isArray(webData.words)) {
+      recordVocabBatch(webData.words, todayKey);
     }
-  } else {
+    setCachedDailyLesson('vocab', webData, todayKey, variantKey);
+    setCachedDailyLesson('vocab', webData, todayKey, 'default');
+    await syncDailyLessonBundleToCloud(chatId || getDefaultChatId(), todayKey);
+  } else if (!webData) {
     webData = await getSharedWebLesson('vocab', todayKey, chatId);
   }
 
@@ -2047,34 +2085,32 @@ async function generateReadingPack(chatId = '', themeId = '', requestedLevel = '
     : '';
   const meta = READING_LEVEL_META[level || 'sedang'] || READING_LEVEL_META.sedang;
 
-  let webData = null;
-  if (chosenTheme || level) {
+  // Strict all-day lock: if already selected today, always return that exact passage & quiz!
+  let lockedDefault = getCachedDailyLesson('reading', todayKey, 'default');
+  if (!isValidDailyLesson('reading', lockedDefault)) {
+    lockedDefault = await ensureDailyLessonLoadedFromCloud('reading', todayKey, chatId);
+  }
+  let webData = isValidDailyLesson('reading', lockedDefault) ? lockedDefault : null;
+
+  if (!webData && (chosenTheme || level)) {
     const targetLevel = level || 'sedang';
-    const existing = getCachedDailyLesson('reading', todayKey, targetLevel)
-      || (!level ? getCachedDailyLesson('reading', todayKey, 'default') : null);
-    const sameLevel = existing && existing.level && normalizeReadingLevel(existing.level) === targetLevel;
-    const sameTheme = !chosenTheme || (existing && String(existing.theme || '').trim().toLowerCase() === chosenTheme.label.trim().toLowerCase());
-    if (existing && hasEnoughQuizzes('reading', existing) && sameLevel && sameTheme) {
-      webData = existing;
-    } else {
-      const fresh = await invokeWebLessonHandler('reading', todayKey, {
-        level: targetLevel,
-        theme: chosenTheme ? chosenTheme.label : (existing?.theme || ''),
-        forceRefresh: true
-      });
-      webData = {
-        ...fresh,
-        level: fresh.level || targetLevel,
-        levelLabel: fresh.levelLabel || meta.label,
-        theme: fresh.theme || chosenTheme?.label || 'Daily Reading',
-        date: todayKey
-      };
-    }
+    const fresh = await invokeWebLessonHandler('reading', todayKey, {
+      level: targetLevel,
+      theme: chosenTheme ? chosenTheme.label : '',
+      forceRefresh: true
+    });
+    webData = {
+      ...fresh,
+      level: fresh.level || targetLevel,
+      levelLabel: fresh.levelLabel || meta.label,
+      theme: fresh.theme || chosenTheme?.label || 'Daily Reading',
+      date: todayKey
+    };
     const resolvedLv = normalizeReadingLevel(webData.level || targetLevel);
     setCachedDailyLesson('reading', webData, todayKey, resolvedLv);
     setCachedDailyLesson('reading', webData, todayKey, 'default');
     await syncDailyLessonBundleToCloud(chatId || getDefaultChatId(), todayKey);
-  } else {
+  } else if (!webData) {
     webData = await getSharedWebLesson('reading', todayKey, chatId);
     if (webData?.level) {
       setCachedDailyLesson('reading', webData, todayKey, normalizeReadingLevel(webData.level));
@@ -2116,9 +2152,8 @@ async function generateReadingPack(chatId = '', themeId = '', requestedLevel = '
   };
 }
 
-async function generateGrammarPack(chatId = '', requestedLevel = '', options = {}) {
+async function generateGrammarPack(chatId = '', requestedLevel = '') {
   const todayKey = getJakartaDateKey();
-  const nextTopic = Boolean(options?.nextTopic);
   const targetKey = String(chatId || getDefaultChatId() || '');
   // ALWAYS hydrate permanent pinned #SYNC grammar history before picking any topic on cold serverless deploys!
   if (targetKey) {
@@ -2129,54 +2164,33 @@ async function generateGrammarPack(chatId = '', requestedLevel = '', options = {
       await downloadDailyLessonBundle(metaInfo.prevArchiveFileId, todayKey).catch(() => false);
     }
   }
-  let webData = null;
 
-  if (requestedLevel && requestedLevel !== 'current') {
+  // Strict all-day lock: once a grammar topic is chosen today, keep serving that exact topic & quiz all day!
+  const lockedDefault = getCachedDailyLesson('grammar', todayKey, 'default');
+  let webData = isValidDailyLesson('grammar', lockedDefault) ? lockedDefault : null;
+
+  if (!webData && requestedLevel && requestedLevel !== 'current') {
     const level = normalizeGrammarLevel(requestedLevel);
     const meta = GRAMMAR_LEVEL_META[level] || GRAMMAR_LEVEL_META.menengah;
-    const existing = getCachedDailyLesson('grammar', todayKey, level);
-    const sameLevel =
-      existing &&
-      hasEnoughQuizzes('grammar', existing) &&
-      existing.level &&
-      normalizeGrammarLevel(existing.level) === level;
-
-    // If user asked for next topic, mark current topic learned so it NEVER repeats again
-    if (nextTopic && sameLevel && existing.topic) {
-      recordGrammarTopic(level, existing.topic, todayKey, null);
-    }
-
     const learnedTopics = getLearnedTopicsForLevel(level);
-    const normTopic = (s) => String(s || '').toLowerCase().replace(/\([^)]*\)/g, ' ').replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
-    const existingAlreadyLearned = sameLevel && existing.topic && learnedTopics.some((t) => {
-      const a = normTopic(t);
-      const b = normTopic(existing.topic);
-      return a && b && (a === b || (a.length >= 8 && (b.includes(a) || a.includes(b))));
+    const roadmapPlan = pickNextGrammarTopic(level, { excludeTopics: learnedTopics });
+    const fresh = await invokeWebLessonHandler('grammar', todayKey, {
+      level,
+      topic: roadmapPlan.topic,
+      excludeTopics: roadmapPlan.learnedTopics,
+      history: getGrammarHistory(),
+      forceRefresh: true
     });
-
-    if (sameLevel && !nextTopic && !existingAlreadyLearned) {
-      webData = existing;
-    } else {
-      const roadmapPlan = pickNextGrammarTopic(level, { excludeTopics: learnedTopics });
-      const fresh = await invokeWebLessonHandler('grammar', todayKey, {
-        level,
-        topic: roadmapPlan.topic,
-        excludeTopics: roadmapPlan.learnedTopics,
-        history: getGrammarHistory(),
-        forceRefresh: true
-      });
-      webData = {
-        ...fresh,
-        level,
-        levelLabel: fresh.levelLabel || meta.label,
-        date: todayKey
-      };
-    }
+    webData = {
+      ...fresh,
+      level,
+      levelLabel: fresh.levelLabel || meta.label,
+      date: todayKey
+    };
     setCachedDailyLesson('grammar', webData, todayKey, level);
-    // Keep default slot aligned so stateless quiz restoration reloads the exact same 20 questions
     setCachedDailyLesson('grammar', webData, todayKey, 'default');
     await syncDailyLessonBundleToCloud(chatId || getDefaultChatId(), todayKey);
-  } else {
+  } else if (!webData) {
     webData = await getSharedWebLesson('grammar', todayKey, chatId);
     if (webData?.level) {
       setCachedDailyLesson('grammar', webData, todayKey, normalizeGrammarLevel(webData.level));
@@ -2235,12 +2249,14 @@ async function generateListeningPack(chatId = '', options = {}) {
     }
   }
 
+  // Strict all-day lock: once a listening pack is chosen today, replay that exact audio & quiz all day!
+  const lockedDefault = getCachedDailyLesson('listening', todayKey, 'default');
+  let webData = isValidDailyLesson('listening', lockedDefault) ? lockedDefault : null;
+
   const requestedLevel = options?.level ? normalizeListeningLevel(options.level) : '';
   const requestedThemeId = String(options?.themeId || '').trim();
-  const forceFresh = Boolean(options?.forceFresh);
 
-  let webData = null;
-  if (requestedLevel && requestedThemeId && requestedThemeId !== 'current') {
+  if (!webData && requestedLevel && requestedThemeId && requestedThemeId !== 'current') {
     const th = resolveListeningTheme(requestedThemeId);
     const fresh = await invokeWebLessonHandler('listening', todayKey, {
       level: requestedLevel,
@@ -2268,12 +2284,7 @@ async function generateListeningPack(chatId = '', options = {}) {
       await saveCloudState(targetKey, todayKey).catch(() => {});
       await syncDailyLessonBundleToCloud(targetKey, todayKey).catch(() => {});
     }
-  } else if (forceFresh) {
-    const existing = getCachedDailyLesson('listening', todayKey, 'default');
-    const lv = requestedLevel || normalizeListeningLevel(existing?.level);
-    const th = resolveListeningTheme(requestedThemeId || existing?.themeId || existing?.theme || 'daily');
-    return generateListeningPack(chatId, { level: lv, themeId: th.id, forceFresh: false });
-  } else {
+  } else if (!webData) {
     webData = await getSharedWebLesson('listening', todayKey, chatId);
   }
 
@@ -2774,33 +2785,37 @@ export async function dispatchTelegramAction(chatId, linkCode, action, payload =
     const requestedLevel = String(payload.level || '').trim();
     const isResume = requestedCategory === 'current' || requestedLevel === 'current';
 
-    if (!requestedCategory && !requestedLevel) {
-      const existing = getCachedDailyLesson('vocab', todayDateKey, 'default');
-      const hasCurrent = Boolean(existing && Array.isArray(existing.words) && existing.words.length >= 5 && hasEnoughQuizzes('vocab', existing));
-      await sendMessage(
-        targetChatId,
-        '📚 Pilih Kategori Kosakata Dulu:\n\n• 🎓 Vocab Kampus: kuliah, riset, jurnal & seminar.\n• ☕ Vocab Harian: obrolan santai, rumah & travel.\n• 💼 Vocab Kerja: rapat, email & proyek kantor.\n\nAtau ketik langsung: /vocab kampus mudah, /vocab harian sedang, /vocab kerja sulit.',
-        vocabCategoryKeyboard(existing?.category || '', existing?.level || '', hasCurrent)
-      );
-      return { sent: true };
-    }
+    // Strict all-day lock: hydrate cloud archive first!
+    // If today's Vocab was already picked (on Web OR Telegram), SKIP all pickers and reopen it immediately!
+    const cloudLockedVocab = await ensureDailyLessonLoadedFromCloud('vocab', todayDateKey, targetChatId).catch(() => null);
+    const hasLockedVocab = isValidDailyLesson('vocab', cloudLockedVocab) || isValidDailyLesson('vocab', getCachedDailyLesson('vocab', todayDateKey, 'default'));
 
-    if (requestedCategory && !requestedLevel && !isResume) {
-      const cat = normalizeVocabCategory(requestedCategory);
-      const cm = VOCAB_CATEGORY_META[cat] || VOCAB_CATEGORY_META.kampus;
-      await sendMessage(
-        targetChatId,
-        `📚 Kategori ${cm.icon} ${cm.label} dipilih!\nSekarang pilih tingkat kesulitannya:`,
-        vocabLevelKeyboard(cat)
-      );
-      return { sent: true };
+    if (!hasLockedVocab) {
+      if (!requestedCategory && !requestedLevel) {
+        await sendMessage(
+          targetChatId,
+          '📚 Pilih Kategori Kosakata Hari Ini:\n\n• 🎓 Vocab Kampus: kuliah, riset, jurnal & seminar.\n• ☕ Vocab Harian: obrolan santai, rumah & travel.\n• 💼 Vocab Kerja: rapat, email & proyek kantor.\n\n🔒 Pilihan pertama akan dikunci seharian penuh di Web & Telegram agar bisa diulang sampai dikuasai. Besok terbuka pilihan baru!',
+          vocabCategoryKeyboard('', '', false)
+        );
+        return { sent: true };
+      }
+
+      if (requestedCategory && !requestedLevel && !isResume) {
+        const cat = normalizeVocabCategory(requestedCategory);
+        const cm = VOCAB_CATEGORY_META[cat] || VOCAB_CATEGORY_META.kampus;
+        await sendMessage(
+          targetChatId,
+          `📚 Kategori ${cm.icon} ${cm.label} dipilih!\nSekarang pilih tingkat kesulitannya (dikunci seharian penuh):`,
+          vocabLevelKeyboard(cat)
+        );
+        return { sent: true };
+      }
     }
 
     const pack = await generateVocabPack(
       targetChatId,
       isResume ? 'current' : requestedCategory,
-      isResume ? 'current' : requestedLevel,
-      Boolean(payload.forceRefresh)
+      isResume ? 'current' : requestedLevel
     );
     const totalBank = getVocabBankCount();
     const wordLines = pack.words.map((w, i) => {
@@ -2812,7 +2827,7 @@ export async function dispatchTelegramAction(chatId, linkCode, action, payload =
     }).join('\n');
     await sendMessage(
       targetChatId,
-      `📚 ${pack.categoryIcon} ${pack.categoryLabel} • ${pack.levelIcon} ${pack.levelLabel}\n(Anti-Ulang • ${totalBank} kata tersimpan)\n\n${wordLines}\n\nSekarang jawab ${pack.quizzes.length} soal acak di bawah (Sinonim, Antonim, Kalimat Baru, Arti, Terjemahan & Definisi)!\nKetik /vocab kapan saja untuk ganti kategori/level atau /review untuk Evaluasi Mingguan. ✅`
+      `📚 ${pack.categoryIcon} ${pack.categoryLabel} • ${pack.levelIcon} ${pack.levelLabel}\n🔒 Terkunci Hari Ini (${todayDateKey}) — ulangi sampai dikuasai!\n(Anti-Ulang • ${totalBank} kata tersimpan)\n\n${wordLines}\n\nSekarang jawab ${pack.quizzes.length} soal di bawah! Pilihan kategori & level baru terbuka besok. Ketik /review untuk Evaluasi Mingguan. ✅`
     );
     if (pack.quizzes.length > 0) {
       const startedAt = Date.now();
@@ -2879,35 +2894,30 @@ export async function dispatchTelegramAction(chatId, linkCode, action, payload =
     const requestedThemeId = String(payload.themeId || '').trim();
     const requestedLevel = String(payload.level || '').trim();
 
-    if (!requestedThemeId && !requestedLevel) {
-      const existing = getCachedDailyLesson('reading', todayDateKey, 'default');
-      const currentThemeTitle = existing && hasEnoughQuizzes('reading', existing)
-        ? String(existing.theme || '')
-        : '';
-      const currentLevel = existing && existing.level
-        ? normalizeReadingLevel(existing.level)
-        : '';
-      await sendMessage(
-        targetChatId,
-        '📖 Pilih Tingkat Kesulitan Reading:\n\n• 🌱 Mudah (A1–A2): Bacaan pendek & kosakata harian.\n• 📘 Sedang (B1–B2): Artikel berita & kampus alami.\n• 🔥 Sulit (C1): Bacaan analitis & akademik.\n\nAtau ketik langsung: /reading mudah, /reading sedang, atau /reading sulit.',
-        readingLevelKeyboard(currentLevel, currentThemeTitle)
-      );
-      return { sent: true };
-    }
+    // Strict all-day lock: hydrate cloud archive first!
+    const cloudLockedReading = await ensureDailyLessonLoadedFromCloud('reading', todayDateKey, targetChatId).catch(() => null);
+    const hasLockedReading = isValidDailyLesson('reading', cloudLockedReading) || isValidDailyLesson('reading', getCachedDailyLesson('reading', todayDateKey, 'default'));
 
-    if (requestedLevel && !requestedThemeId) {
-      const level = normalizeReadingLevel(requestedLevel);
-      const meta = READING_LEVEL_META[level] || READING_LEVEL_META.sedang;
-      const existing = getCachedDailyLesson('reading', todayDateKey, level);
-      const currentThemeTitle = existing && hasEnoughQuizzes('reading', existing)
-        ? String(existing.theme || '')
-        : '';
-      await sendMessage(
-        targetChatId,
-        `📖 Level ${meta.icon} ${meta.label} dipilih!\nSekarang pilih topik artikel yang ingin Anda baca:`,
-        readingThemeKeyboard(currentThemeTitle, level)
-      );
-      return { sent: true };
+    if (!hasLockedReading) {
+      if (!requestedThemeId && !requestedLevel) {
+        await sendMessage(
+          targetChatId,
+          '📖 Pilih Tingkat Kesulitan Reading Hari Ini:\n\n• 🌱 Mudah (A1–A2): Bacaan pendek & kosakata harian.\n• 📘 Sedang (B1–B2): Artikel berita & kampus alami.\n• 🔥 Sulit (C1): Bacaan analitis & akademik.\n\n🔒 Pilihan pertama akan dikunci seharian penuh di Web & Telegram agar bisa diulang sampai dikuasai.',
+          readingLevelKeyboard('', '')
+        );
+        return { sent: true };
+      }
+
+      if (requestedLevel && !requestedThemeId) {
+        const level = normalizeReadingLevel(requestedLevel);
+        const meta = READING_LEVEL_META[level] || READING_LEVEL_META.sedang;
+        await sendMessage(
+          targetChatId,
+          `📖 Level ${meta.icon} ${meta.label} dipilih!\nSekarang pilih topik artikel hari ini (dikunci seharian penuh):`,
+          readingThemeKeyboard('', level)
+        );
+        return { sent: true };
+      }
     }
 
     const pack = await generateReadingPack(targetChatId, requestedThemeId, requestedLevel);
@@ -2920,7 +2930,7 @@ export async function dispatchTelegramAction(chatId, linkCode, action, payload =
     const vocabBlock = vocabLines ? `\n\n📌 Kosakata Kunci:\n${vocabLines}` : '';
     await sendMessage(
       targetChatId,
-      `📖 Reading ${pack.levelIcon} ${pack.levelLabel}: ${pack.title}\n\n${pack.passage}${vocabBlock}\n\nJawab ${pack.quizzes.length} pertanyaan pemahaman berikut! Pilihan jawaban tampil utuh di bawah soal — cukup ketuk tombol A/B/C/D. (Ketik /reading kapan saja untuk ganti level/topik)`
+      `📖 Reading ${pack.levelIcon} ${pack.levelLabel}: ${pack.title}\n🔒 Terkunci Hari Ini (${todayDateKey}) — ulangi sampai dikuasai!\n\n${pack.passage}${vocabBlock}\n\nJawab ${pack.quizzes.length} pertanyaan pemahaman berikut! Pilihan jawaban tampil utuh di bawah soal — cukup ketuk tombol A/B/C/D. Pilihan baru terbuka besok.`
     );
     if (pack.quizzes.length > 0) {
       const startedAt = Date.now();
@@ -2944,8 +2954,7 @@ export async function dispatchTelegramAction(chatId, linkCode, action, payload =
 
   if (action === 'grammar') {
     const requestedLevel = String(payload.level || '').trim();
-    const isNextTopic = Boolean(payload.next);
-    // Hydrate permanent pinned cloud grammar history BEFORE showing menu or picking topic!
+    // Hydrate permanent pinned cloud grammar history & daily lock BEFORE showing menu or picking topic!
     const cloudMeta = await loadCloudState(targetChatId, todayDateKey).catch(() => null);
     if (cloudMeta?.archiveDate === todayDateKey && cloudMeta?.archiveFileId) {
       await downloadDailyLessonBundle(cloudMeta.archiveFileId, todayDateKey).catch(() => false);
@@ -2953,36 +2962,30 @@ export async function dispatchTelegramAction(chatId, linkCode, action, payload =
       await downloadDailyLessonBundle(cloudMeta.prevArchiveFileId, todayDateKey).catch(() => false);
     }
 
-    if (!requestedLevel) {
-      const existing = getCachedDailyLesson('grammar', todayDateKey, 'default');
-      const currentTopic = existing && hasEnoughQuizzes('grammar', existing)
-        ? String(existing.topic || '')
-        : '';
-      const currentLevel = existing && existing.level
-        ? normalizeGrammarLevel(existing.level)
-        : '';
+    const hasLockedGrammar = isValidDailyLesson('grammar', getCachedDailyLesson('grammar', todayDateKey, 'default'));
+
+    if (!hasLockedGrammar && !requestedLevel) {
       await sendMessage(
         targetChatId,
-        '⚙️ Pilih Tingkat Kesulitan Grammar:\n\n• 🌱 Dasar (A1–A2): Pondasi kalimat harian.\n• 📘 Menengah (B1–B2): Kampus, diskusi & kerja.\n• 🔥 Lanjut (C1): Akademik, seminar & jurnal.\n\nProgres topik tersimpan permanen & tidak reset walau ada update!\nAtau ketik: /grammar dasar, /grammar menengah, /grammar lanjut.',
-        grammarLevelKeyboard(currentLevel, currentTopic)
+        '⚙️ Pilih Tingkat Kesulitan Grammar Hari Ini:\n\n• 🌱 Dasar (A1–A2): Pondasi kalimat harian.\n• 📘 Menengah (B1–B2): Kampus, diskusi & kerja.\n• 🔥 Lanjut (C1): Akademik, seminar & jurnal.\n\n🔒 Materi yang dipilih akan dikunci seharian penuh di Web & Telegram agar bisa diulang sampai dikuasai. Besok otomatis lanjut ke topik berikutnya!',
+        grammarLevelKeyboard('', '')
       );
       return { sent: true };
     }
 
-    const pack = await generateGrammarPack(targetChatId, requestedLevel, { nextTopic: isNextTopic });
+    const pack = await generateGrammarPack(targetChatId, requestedLevel);
     const examples = (pack.examples || []).map((e) => `• ${e}`).join('\n');
     const noteBlock = pack.usageNotes ? `\n\n💡 Catatan: ${pack.usageNotes}` : '';
     const recLine = pack.nextRecommendedTopic
-      ? `\n\n🧭 Rekomendasi Lanjutan: ${pack.levelCompleted && pack.nextRecommendedLevelLabel ? `Naik ke ${pack.nextRecommendedLevelLabel} — ` : ''}${pack.nextRecommendedTopic}`
+      ? `\n\n🧭 Topik Berikutnya (terbuka besok): ${pack.levelCompleted && pack.nextRecommendedLevelLabel ? `Naik ke ${pack.nextRecommendedLevelLabel} — ` : ''}${pack.nextRecommendedTopic}`
       : '';
     await sendMessage(
       targetChatId,
-      `⚙️ Grammar ${pack.levelIcon} ${pack.levelLabel} (Topik ${pack.topicIndex}/${pack.totalTopics} • Selesai ${Math.min(pack.completedCount, pack.totalTopics)}/${pack.totalTopics})\n📖 ${pack.topic}\n\n${pack.explanation}\n\nRumus: ${pack.formula}\n${examples}${noteBlock}${recLine}\n\nJawab ${pack.quizzes.length} soal latihan langsung di tombol di bawah! ✅`,
+      `⚙️ Grammar ${pack.levelIcon} ${pack.levelLabel} (Topik ${pack.topicIndex}/${pack.totalTopics} • Selesai ${Math.min(pack.completedCount, pack.totalTopics)}/${pack.totalTopics})\n🔒 Terkunci Hari Ini (${todayDateKey}) — ulangi sampai dikuasai!\n📖 ${pack.topic}\n\n${pack.explanation}\n\nRumus: ${pack.formula}\n${examples}${noteBlock}${recLine}\n\nJawab ${pack.quizzes.length} soal latihan langsung di tombol di bawah! ✅`,
       {
         inline_keyboard: [
           [
-            { text: '⏭️ Sudah Paham / Ganti Topik', callback_data: `gs:${pack.level}` },
-            { text: '📋 Peta 15 Topik', callback_data: `gp:${pack.level}` }
+            { text: '📋 Lihat Peta 15 Topik', callback_data: `gp:${pack.level}` }
           ]
         ]
       }
@@ -3012,9 +3015,8 @@ export async function dispatchTelegramAction(chatId, linkCode, action, payload =
   if (action === 'listening') {
     const requestedLevel = String(payload.level || '').trim();
     const requestedThemeId = String(payload.themeId || '').trim();
-    const forceFresh = Boolean(payload.forceFresh);
 
-    // Hydrate permanent Listening anti-repeat memory BEFORE showing menus or generating audio!
+    // Hydrate permanent Listening anti-repeat memory & today's lock BEFORE showing menus or generating audio!
     const cloudMeta = await loadCloudState(targetChatId, todayDateKey).catch(() => null);
     if (cloudMeta?.archiveDate === todayDateKey && cloudMeta?.archiveFileId) {
       await downloadDailyLessonBundle(cloudMeta.archiveFileId, todayDateKey).catch(() => false);
@@ -3022,45 +3024,38 @@ export async function dispatchTelegramAction(chatId, linkCode, action, payload =
       await downloadDailyLessonBundle(cloudMeta.prevArchiveFileId, todayDateKey).catch(() => false);
     }
 
-    if (!requestedLevel && !requestedThemeId) {
-      const existing = getCachedDailyLesson('listening', todayDateKey, 'default');
-      const hasValid = existing && !hasIndonesianListeningLeak(existing) && hasEnoughQuizzes('listening', existing);
-      const memCount = getListeningHistoryCount();
-      await sendMessage(
-        targetChatId,
-        `🎧 Pilih Tingkat Kesulitan Listening:\n\n• 🌱 Mudah (A1–A2): Audio santai & situasi harian bervariasi.\n• 📘 Sedang (B1–B2): Percakapan kampus, perjalanan & kerja.\n• 🔥 Sulit (C1): Seminar, nuansa makna & inferensi.\n\n🧠 Memori anti-ulang aktif: ${memCount} skenario tersimpan agar tema yang sama selalu mendapat audio & soal baru!`,
-        listeningLevelKeyboard(hasValid ? existing.level : '', hasValid ? (existing.themeLabel || existing.theme) : '')
-      );
-      return { sent: true };
-    }
+    const hasLockedListening = isValidDailyLesson('listening', getCachedDailyLesson('listening', todayDateKey, 'default'));
 
-    if (requestedLevel && !requestedThemeId) {
-      const lv = normalizeListeningLevel(requestedLevel);
-      const lm = LISTENING_LEVEL_META[lv] || LISTENING_LEVEL_META.sedang;
-      await sendMessage(
-        targetChatId,
-        `🎧 Listening ${lm.icon} ${lm.label}\nPilih tema di bawah ini (setiap pemilihan selalu menyajikan audio & soal BARU anti-ulang!):`,
-        listeningThemeKeyboard(lv)
-      );
-      return { sent: true };
+    if (!hasLockedListening) {
+      if (!requestedLevel && !requestedThemeId) {
+        const memCount = getListeningHistoryCount();
+        await sendMessage(
+          targetChatId,
+          `🎧 Pilih Tingkat Kesulitan Listening Hari Ini:\n\n• 🌱 Mudah (A1–A2): Audio santai & situasi harian bervariasi.\n• 📘 Sedang (B1–B2): Percakapan kampus, perjalanan & kerja.\n• 🔥 Sulit (C1): Seminar, nuansa makna & inferensi.\n\n🔒 Pilihan pertama dikunci seharian penuh di Web & Telegram agar bisa diulang sampai dikuasai.\n🧠 Memori anti-ulang aktif: ${memCount} skenario tersimpan — besok otomatis tersedia audio & soal baru!`,
+          listeningLevelKeyboard('', '')
+        );
+        return { sent: true };
+      }
+
+      if (requestedLevel && !requestedThemeId) {
+        const lv = normalizeListeningLevel(requestedLevel);
+        const lm = LISTENING_LEVEL_META[lv] || LISTENING_LEVEL_META.sedang;
+        await sendMessage(
+          targetChatId,
+          `🎧 Listening ${lm.icon} ${lm.label}\nPilih tema hari ini (dikunci seharian penuh di Web & Telegram):`,
+          listeningThemeKeyboard(lv)
+        );
+        return { sent: true };
+      }
     }
 
     const pack = await generateListeningPack(targetChatId, {
       level: requestedLevel,
-      themeId: requestedThemeId,
-      forceFresh
+      themeId: requestedThemeId
     });
     await sendMessage(
       targetChatId,
-      `🎧 Listening ${pack.levelIcon} ${pack.levelLabel}\n📌 Tema: ${pack.themeLabel}\n\nAda ${pack.quizzes.length} soal audio Bahasa Inggris asli BARU (bisa diputar walau layar HP mati!). Teks transkrip otomatis muncul setelah Anda menjawab! ✅`,
-      {
-        inline_keyboard: [
-          [
-            { text: '🎲 Audio Baru (Tema Sama)', callback_data: `ln:${pack.level}:${pack.themeId}` },
-            { text: '⬅️ Ganti Level', callback_data: 'cmd:listening' }
-          ]
-        ]
-      }
+      `🎧 Listening ${pack.levelIcon} ${pack.levelLabel}\n📌 Tema: ${pack.themeLabel}\n🔒 Terkunci Hari Ini (${todayDateKey}) — ulangi sampai dikuasai!\n\nAda ${pack.quizzes.length} soal audio Bahasa Inggris asli (bisa diputar walau layar HP mati!). Teks transkrip otomatis muncul setelah Anda menjawab! Besok terbuka pilihan & audio baru (anti-ulang). ✅`
     );
     if (pack.quizzes.length > 0) {
       const startedAt = Date.now();
@@ -3474,17 +3469,14 @@ async function handleQuizAnswer(chatId, callbackQueryId, skill, qIndex, choiceId
       const upgradeText = nextRm.levelCompleted && nextRm.nextRecommendedLevelLabel
         ? `Naik level ke ${nextRm.nextRecommendedLevelLabel}: `
         : '';
-      extraMessage = `\n\n🧭 Topik "${doneTopic || 'ini'}" ditandai selesai (tidak akan diulang lagi).\n➡️ Rekomendasi Lanjutan: ${upgradeText}${nextRm.nextRecommendedTopic}`;
+      extraMessage = `\n\n🔒 Materi hari ini tetap dikunci seharian penuh agar bisa diulangi sampai dikuasai.\n🧭 Topik "${doneTopic || 'ini'}" sudah dicatat — besok otomatis lanjut ke: ${upgradeText}${nextRm.nextRecommendedTopic}`;
       replyKeyboard = {
         inline_keyboard: [
           [
-            {
-              text: `▶️ Lanjut Materi Berikutnya`.slice(0, 62),
-              callback_data: `gn:${nextRm.nextRecommendedLevel}`
-            }
+            { text: '🔁 Ulangi Materi Hari Ini', callback_data: 'cmd:grammar' }
           ],
           [
-            { text: '⚙️ Pilih Level Grammar', callback_data: 'cmd:grammar' },
+            { text: '📋 Peta 15 Topik', callback_data: `gp:${doneLevel}` },
             { text: '🏠 Menu Utama', callback_data: 'cmd:menu' }
           ]
         ]
@@ -3498,14 +3490,23 @@ async function handleQuizAnswer(chatId, callbackQueryId, skill, qIndex, choiceId
       recordListeningItems(session.quizzes || [], doneTheme.en, doneLevel, todayKey);
       await saveCloudState(key, todayKey).catch(() => {});
       await syncDailyLessonBundleToCloud(key, todayKey).catch(() => {});
-      extraMessage = `\n\n🧠 Skenario audio ini sudah disimpan di memori anti-ulang — lain kali tema "${doneTheme.label}" akan menyajikan cerita & soal baru!`;
+      extraMessage = `\n\n🔒 Audio hari ini tetap dikunci seharian penuh agar bisa diulangi sampai dikuasai.\n🧠 Skenario ini juga disimpan di memori anti-ulang — besok otomatis tersedia pilihan & audio baru!`;
       replyKeyboard = {
         inline_keyboard: [
           [
-            { text: '🎲 Audio Baru (Tema Sama)', callback_data: `ln:${doneLevel}:${doneTheme.id}` }
-          ],
+            { text: '🔁 Ulangi Audio Hari Ini', callback_data: 'cmd:listening' },
+            { text: '🏠 Menu Utama', callback_data: 'cmd:menu' }
+          ]
+        ]
+      };
+    }
+
+    if (skill === 'vocab' || skill === 'reading') {
+      extraMessage = `\n\n🔒 Materi ${skill.toUpperCase()} hari ini tetap dikunci seharian penuh agar bisa diulangi sampai dikuasai. Pilihan baru terbuka otomatis besok!`;
+      replyKeyboard = {
+        inline_keyboard: [
           [
-            { text: '🎧 Ganti Level / Tema', callback_data: 'cmd:listening' },
+            { text: '🔁 Ulangi Materi Hari Ini', callback_data: `cmd:${skill}` },
             { text: '🏠 Menu Utama', callback_data: 'cmd:menu' }
           ]
         ]
@@ -4261,11 +4262,11 @@ export async function handleTelegramPushProgress(req, res) {
       if (lessonSkill === 'vocab' && Array.isArray(lessonPayload.words)) {
         recordVocabBatch(lessonPayload.words, lessonDate);
       }
-      const existing = getCachedDailyLesson(lessonSkill, lessonDate);
-      const existingGood = existing && hasEnoughQuizzes(lessonSkill, existing);
-      const incomingGood = hasEnoughQuizzes(lessonSkill, lessonPayload);
-      if (!existing || (!existingGood && incomingGood)) {
-        setCachedDailyLesson(lessonSkill, lessonPayload, lessonDate);
+      const existing = getCachedDailyLesson(lessonSkill, lessonDate, 'default');
+      const existingGood = isValidDailyLesson(lessonSkill, existing);
+      const incomingGood = isValidDailyLesson(lessonSkill, lessonPayload);
+      if (!existingGood && incomingGood) {
+        setCachedDailyLesson(lessonSkill, lessonPayload, lessonDate, 'default');
         lessonUpdated = true;
       }
     }

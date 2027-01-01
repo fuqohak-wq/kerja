@@ -1,4 +1,4 @@
-import { getTodayKey, saveDailyLesson, balanceQuizOptions } from '../services/progressStore.js';
+import { getTodayKey, loadDailyLesson, saveDailyLesson, balanceQuizOptions } from '../services/progressStore.js';
 
 const LISTENING_LEVEL_PREF_KEY = 'inggrisku_listening_level_v1';
 const LISTENING_HISTORY_KEY = 'inggrisku_listening_history_v1';
@@ -150,11 +150,11 @@ export function renderListening(container) {
     container.innerHTML = `
         <div class="welcome-section" style="text-align:center; margin-bottom:16px;">
             <h2>🎧 AI Listening Academy</h2>
-            <p style="color:var(--text-muted, #5f6368);">Pilih tingkat kesulitan & tema — setiap sesi menghasilkan audio baru yang tidak mengulang materi lama.</p>
+            <p style="color:var(--text-muted, #5f6368);">Pilihan pertama hari ini dikunci seharian penuh di Web &amp; Telegram agar bisa diulangi sampai dikuasai. Besok otomatis tersedia audio baru (anti-ulang)!</p>
         </div>
 
         <div class="listening-container" style="max-width:850px; margin:0 auto; padding:10px;">
-            <div id="listening-setup-zone">
+            <div id="listening-setup-zone" style="display:none;">
                 <div style="margin-bottom:16px; background:#fff; padding:16px; border-radius:12px; border:1px solid #dadce0;">
                     <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:6px; margin-bottom:10px;">
                         <p style="margin:0; font-size:0.88rem; font-weight:700; color:#3c4043;">🎚️ 1. Pilih Tingkat Kesulitan Audio:</p>
@@ -164,7 +164,7 @@ export function renderListening(container) {
                 </div>
 
                 <div style="background:#fff; padding:16px; border-radius:12px; border:1px solid #dadce0;">
-                    <p style="margin:0 0 12px 0; font-size:0.88rem; font-weight:700; color:#3c4043;">🎯 2. Pilih Tema Percakapan (Langsung Mulai Audio Baru):</p>
+                    <p style="margin:0 0 12px 0; font-size:0.88rem; font-weight:700; color:#3c4043;">🎯 2. Pilih Tema Percakapan Hari Ini (Dikunci Seharian Penuh):</p>
                     <div id="theme-selector" style="display:grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap:10px;">
                         ${themes.map(t => `
                             <button type="button" class="option-btn theme-btn" data-id="${t.id}" data-theme="${escapeHtml(t.en)}" data-label="${escapeHtml(t.label)}" style="
@@ -177,16 +177,15 @@ export function renderListening(container) {
                 </div>
             </div>
 
-            <div id="listening-loading" style="display:none; text-align:center; margin:40px 0; color:var(--primary-color, #1a73e8);">
+            <div id="listening-loading" style="display:block; text-align:center; margin:40px 0; color:var(--primary-color, #1a73e8);">
                 <div class="spinner" style="border:4px solid #f3f3f3; border-top:4px solid #1a73e8; border-radius:50%; width:35px; height:35px; animation:spin 1s linear infinite; margin:0 auto 15px auto;"></div>
-                <p id="loading-status-text" style="font-weight:bold; margin:0;">⏳ Menyiapkan 10 audio baru anti-ulang...</p>
+                <p id="loading-status-text" style="font-weight:bold; margin:0;">⏳ Memeriksa audio Listening hari ini...</p>
                 <style>@keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }</style>
             </div>
 
             <div id="listening-zone" style="display:none;">
-                <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; margin-bottom:12px;">
-                    <button type="button" id="btn-back-setup" style="background:#f1f3f4; color:#3c4043; border:1px solid #dadce0; padding:6px 12px; border-radius:8px; font-size:0.8rem; font-weight:700; cursor:pointer;">⬅️ Ganti Level / Tema</button>
-                    <button type="button" id="btn-fresh-listening" style="background:#e8f0fe; color:#185abc; border:1px solid #1a73e8; padding:6px 12px; border-radius:8px; font-size:0.8rem; font-weight:700; cursor:pointer;">🎲 Audio Baru (Anti-Ulang)</button>
+                <div style="background:#fef7e0; color:#8c6d00; border:1px solid #ffe082; border-radius:10px; padding:9px 12px; font-size:0.82rem; font-weight:600; margin-bottom:12px;">
+                    🔒 <strong>Terkunci Hari Ini (${escapeHtml(today)})</strong> — Audio &amp; soal ini tetap sama seharian penuh di Web &amp; Telegram agar bisa diulangi sampai dikuasai. Besok terbuka pilihan &amp; audio baru (anti-ulang)!
                 </div>
                 <div id="quiz-progress" style="font-weight:bold; color:var(--primary-color, #1a73e8); margin-bottom:12px; text-align:center; font-size:0.98rem;"></div>
                 
@@ -266,14 +265,14 @@ export function renderListening(container) {
         updateMemoryBadge();
     }
 
-    container.querySelector('#btn-back-setup').onclick = showSetup;
-    container.querySelector('#btn-fresh-listening').onclick = () => {
-        fetchListeningPack(activeThemeObj, true);
-    };
+    let lastPackPayload = null;
 
     function startPack(data, themeObj) {
+        lastPackPayload = data;
         const meta = getLevelMeta(normalizeLevel(data.level || activeLevel));
-        quizItems = balanceQuizOptions(data.items || [], `${today}:listening:${meta.id}:${themeObj.id}:${Date.now()}`);
+        activeLevel = meta.id;
+        saveLevelPref(activeLevel);
+        quizItems = balanceQuizOptions(data.items || [], `${today}:listening:${meta.id}:${themeObj.id}`);
         activeThemeObj = themeObj;
         currentRound = 0;
         score = 0;
@@ -284,14 +283,28 @@ export function renderListening(container) {
         loadQuestion(currentRound);
     }
 
-    async function fetchListeningPack(themeObj, forceRefresh = true) {
+    (async () => {
+        const locked = await loadDailyLesson('listening').catch(() => null);
+        if (locked && Array.isArray(locked.items) && locked.items.length > 0) {
+            const matchedTheme = themes.find((t) => t.id === locked.themeId) || {
+                id: locked.themeId || 'daily',
+                en: locked.theme || 'Everyday English Conversation',
+                label: locked.themeLabel || locked.theme || 'Listening Harian'
+            };
+            startPack(locked, matchedTheme);
+        } else {
+            showSetup();
+        }
+    })();
+
+    async function fetchListeningPack(themeObj) {
         activeThemeObj = themeObj;
         const meta = getLevelMeta(activeLevel);
         setupZone.style.display = 'none';
         listeningZone.style.display = 'none';
         resultZone.style.display = 'none';
         loadingDiv.style.display = 'block';
-        loadingStatusText.innerText = `⏳ Menyusun 10 audio BARU (${meta.icon} ${meta.title} • ${themeObj.label})...`;
+        loadingStatusText.innerText = `⏳ Menyusun audio BARU (${meta.icon} ${meta.title} • ${themeObj.label})...`;
 
         const history = loadListeningHistory();
         const excludeSigs = history.map((h) => h?.sig).filter(Boolean);
@@ -310,7 +323,6 @@ export function renderListening(container) {
                         theme: themeObj.en,
                         level: activeLevel,
                         date: today,
-                        forceRefresh,
                         excludeSigs,
                         history
                     })
@@ -320,19 +332,24 @@ export function renderListening(container) {
                     throw new Error(data.error || 'Materi listening tidak lengkap.');
                 }
 
+                const resolvedTheme = themes.find((t) => t.id === (data.themeId || themeObj.id)) || {
+                    id: data.themeId || themeObj.id,
+                    en: data.theme || themeObj.en,
+                    label: data.themeLabel || themeObj.label
+                };
                 const payload = {
                     date: today,
                     level: normalizeLevel(data.level || activeLevel),
                     levelLabel: data.levelLabel || `${meta.title} (${meta.cefr})`,
-                    themeId: data.themeId || themeObj.id,
-                    theme: data.theme || themeObj.en,
-                    themeLabel: data.themeLabel || themeObj.label,
+                    themeId: resolvedTheme.id,
+                    theme: resolvedTheme.en,
+                    themeLabel: resolvedTheme.label,
                     items: data.items
                 };
                 recordListeningHistoryLocal(data.items, payload.theme, payload.level);
                 await saveDailyLesson('listening', payload);
                 updateMemoryBadge();
-                startPack(payload, themeObj);
+                startPack(payload, resolvedTheme);
                 success = true;
             } catch (err) {
                 if (attempt > maxRetries) {
@@ -356,8 +373,7 @@ export function renderListening(container) {
             const id = btn.getAttribute('data-id') || 'daily';
             const en = btn.getAttribute('data-theme') || 'Everyday English Conversation';
             const label = btn.getAttribute('data-label') || en;
-            // Always generate fresh unseen scenarios for the chosen (level, theme) pair!
-            fetchListeningPack({ id, en, label }, true);
+            fetchListeningPack({ id, en, label });
         });
     });
 
@@ -472,16 +488,19 @@ export function renderListening(container) {
                 <div style="font-size:3.5rem; margin-bottom:10px;">🎓</div>
                 <h3 style="margin:8px 0; color:var(--primary-color, #1a73e8);">Sesi Listening ${escapeHtml(meta.title)} Selesai!</h3>
                 <p style="font-size:1rem; margin-bottom:14px; color:#5f6368;">Tema: <strong>${escapeHtml(activeThemeObj.label)}</strong></p>
-                <div class="score-badge" style="display:inline-block; font-size:1.5rem; padding:11px 32px; margin-bottom:20px; background:#1a73e8; color:#fff; border-radius:30px; font-weight:bold;">
+                <div class="score-badge" style="display:inline-block; font-size:1.5rem; padding:11px 32px; margin-bottom:14px; background:#1a73e8; color:#fff; border-radius:30px; font-weight:bold;">
                     Nilai Anda: ${finalScore} / 100
                 </div>
+                <p style="font-size:0.84rem; color:#8c6d00; background:#fef7e0; border:1px solid #ffe082; border-radius:8px; padding:8px 12px; max-width:460px; margin:0 auto 18px auto;">
+                    🔒 Audio hari ini dikunci seharian penuh agar bisa diulangi sampai dikuasai. Besok otomatis tersedia pilihan &amp; audio baru (anti-ulang)!
+                </p>
                 <div style="display:flex; gap:10px; justify-content:center; flex-wrap:wrap;">
-                    <button type="button" id="btn-new-same-theme" style="padding:11px 20px; border-radius:8px; background:${meta.border}; color:white; border:none; cursor:pointer; font-weight:bold;">🎲 Audio Baru (Tema Sama)</button>
-                    <button type="button" id="btn-change-theme" style="padding:11px 20px; border-radius:8px; background:#3c4043; color:white; border:none; cursor:pointer; font-weight:bold;">⬅️ Ganti Level / Tema</button>
+                    <button type="button" id="btn-repeat-listening-today" style="padding:11px 20px; border-radius:8px; background:${meta.border}; color:white; border:none; cursor:pointer; font-weight:bold;">🔁 Ulangi Audio Hari Ini</button>
                 </div>
             `;
-            container.querySelector('#btn-new-same-theme').onclick = () => fetchListeningPack(activeThemeObj, true);
-            container.querySelector('#btn-change-theme').onclick = showSetup;
+            container.querySelector('#btn-repeat-listening-today').onclick = () => {
+                if (lastPackPayload) startPack(lastPackPayload, activeThemeObj);
+            };
         }
     };
 }

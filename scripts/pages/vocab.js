@@ -240,14 +240,27 @@ export function renderVocab(container) {
 
     dailyBtn.onclick = () => {
         setActiveTab('daily');
-        renderVocabPicker(vocabContent);
+        openDailyVocabOrPicker(vocabContent);
     };
     weeklyBtn.onclick = () => {
         setActiveTab('weekly');
         loadWeeklyReviewPanel(vocabContent);
     };
 
-    // Always show category + difficulty picker first so user has full control!
+    openDailyVocabOrPicker(vocabContent);
+}
+
+async function openDailyVocabOrPicker(vocabContent) {
+    vocabContent.innerHTML = `<p style="color:#1a73e8; font-weight:bold;">⏳ Memeriksa materi Vocab hari ini...</p>`;
+    const locked = await loadDailyLesson('vocab').catch(() => null);
+    if (locked && Array.isArray(locked.words) && locked.words.length >= 5) {
+        loadVocabBatch(vocabContent, {
+            category: locked.category || 'kampus',
+            level: locked.level || 'sedang',
+            lockedBatch: locked
+        });
+        return;
+    }
     renderVocabPicker(vocabContent);
 }
 
@@ -255,10 +268,9 @@ async function renderVocabPicker(vocabContent) {
     const pref = readVocabPref();
     let selectedCategory = pref.category;
     let selectedLevel = pref.level;
-    const locked = await loadDailyLesson('vocab').catch(() => null);
-    const hasLockedToday = Boolean(locked && Array.isArray(locked.words) && locked.words.length >= 5);
-    const lockedCatMeta = hasLockedToday ? getCatMeta(locked.category || 'kampus') : null;
-    const lockedLvMeta = hasLockedToday ? getLvMeta(locked.level || 'sedang') : null;
+    const hasLockedToday = false;
+    const lockedCatMeta = null;
+    const lockedLvMeta = null;
 
     const paint = () => {
         vocabContent.innerHTML = `
@@ -297,19 +309,10 @@ async function renderVocabPicker(vocabContent) {
                     🚀 Mulai ${getCatMeta(selectedCategory).icon} ${escapeHtml(getCatMeta(selectedCategory).label)} • ${getLvMeta(selectedLevel).icon} ${escapeHtml(getLvMeta(selectedLevel).label)}
                 </button>
                 <p style="margin:10px 0 0 0; font-size:0.78rem; color:#5f6368; text-align:center;">
-                    Setiap sesi memuat 5 kata BARU (anti-ulang) + 20 soal acak: Lengkapi Kalimat Baru, Sinonim, Antonim, Arti, Terjemahan &amp; Definisi.
+                    🔒 Pilihan pertama Anda hari ini akan dikunci seharian penuh di Web &amp; Telegram agar bisa diulangi sampai dikuasai. Besok otomatis terbuka pilihan baru!
                 </p>
             </div>
         `;
-
-        const resumeBtn = vocabContent.querySelector('#btn-resume-vocab');
-        if (resumeBtn) {
-            resumeBtn.onclick = () => loadVocabBatch(vocabContent, {
-                category: locked.category || 'kampus',
-                level: locked.level || 'sedang',
-                forceRefresh: false
-            });
-        }
 
         vocabContent.querySelectorAll('.vocab-cat-btn').forEach((btn) => {
             btn.onclick = (e) => {
@@ -340,21 +343,18 @@ async function renderVocabPicker(vocabContent) {
     paint();
 }
 
-async function loadVocabBatch(vocabContent, { category = 'kampus', level = 'sedang', forceRefresh = false } = {}) {
+async function loadVocabBatch(vocabContent, { category = 'kampus', level = 'sedang', lockedBatch = null } = {}) {
     const today = getTodayKey();
     const catMeta = getCatMeta(category);
     const lvMeta = getLvMeta(level);
     vocabContent.innerHTML = `<p style="color:#1a73e8; font-weight:bold;">⏳ Menyinkronkan bank kosakata anti-ulang...</p>`;
 
     let bank = await syncFullVocabBank(today);
-    let localBatch = forceRefresh ? null : await loadDailyLesson('vocab');
-    const matchesChoice = localBatch &&
-        Array.isArray(localBatch.words) &&
-        localBatch.words.length >= 5 &&
-        (localBatch.category || 'kampus') === category &&
-        (localBatch.level || 'sedang') === level;
+    let localBatch = (lockedBatch && Array.isArray(lockedBatch.words) && lockedBatch.words.length >= 5)
+        ? lockedBatch
+        : await loadDailyLesson('vocab');
 
-    if (!matchesChoice) {
+    if (!(localBatch && Array.isArray(localBatch.words) && localBatch.words.length >= 5)) {
         localBatch = null;
     }
 
@@ -380,7 +380,6 @@ async function loadVocabBatch(vocabContent, { category = 'kampus', level = 'seda
                     body: JSON.stringify({
                         category,
                         level,
-                        forceRefresh: true,
                         exclude: excludeNames,
                         knownWords: bank,
                         date: today
@@ -418,7 +417,7 @@ async function loadVocabBatch(vocabContent, { category = 'kampus', level = 'seda
                         </div>
                     `;
                     const btnReload = vocabContent.querySelector('#btn-reload-vocab');
-                    if (btnReload) btnReload.onclick = () => loadVocabBatch(vocabContent, { category, level, forceRefresh: true });
+                    if (btnReload) btnReload.onclick = () => loadVocabBatch(vocabContent, { category, level });
                     return;
                 }
                 await new Promise((r) => setTimeout(r, 1000));
@@ -437,18 +436,17 @@ async function loadVocabBatch(vocabContent, { category = 'kampus', level = 'seda
     const displayQuizzes = balanceQuizOptions(localBatch.quizzes || [], `${today}:vocab:${activeCatMeta.id}:${activeLvMeta.id}`);
 
     let html = `<div style="text-align:left; margin-bottom:20px;">`;
+    html += `<div style="background:#fef7e0; color:#8c6d00; border:1px solid #ffe082; border-radius:10px; padding:9px 12px; font-size:0.82rem; font-weight:600; margin-bottom:12px;">
+        🔒 <strong>Terkunci Hari Ini (${escapeHtml(today)})</strong> — Materi ini tetap sama seharian penuh di Web &amp; Telegram agar bisa diulangi sampai dikuasai. Pilihan baru terbuka otomatis besok!
+    </div>`;
     html += `<div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center; justify-content:space-between; margin-bottom:12px;">
         <div style="display:flex; flex-wrap:wrap; gap:6px; align-items:center;">
             <span style="background:#e8f0fe; color:#185abc; font-size:0.8rem; font-weight:700; padding:5px 10px; border-radius:8px;">${activeCatMeta.icon} ${escapeHtml(activeCatMeta.label)} • ${activeLvMeta.icon} ${escapeHtml(activeLvMeta.label)}</span>
             <span style="background:#e6f4ea; color:#137333; font-size:0.78rem; font-weight:600; padding:5px 10px; border-radius:999px; border:1px solid #ceead6;">🧠 Anti-Ulang: ${bank.length} kata</span>
         </div>
-        <div style="display:flex; gap:6px; flex-wrap:wrap;">
-            <button id="btn-change-vocab-cfg" type="button" style="background:#fff; color:#3c4043; border:1px solid #dadce0; padding:6px 10px; border-radius:8px; font-size:0.78rem; font-weight:600; cursor:pointer;">⬅️ Ganti Kategori / Level</button>
-            <button id="btn-new-vocab-set" type="button" style="background:#fff; color:#1a73e8; border:1px solid #1a73e8; padding:6px 10px; border-radius:8px; font-size:0.78rem; font-weight:600; cursor:pointer;">🎲 5 Kata Baru</button>
-        </div>
     </div>`;
 
-    html += `<h3 style="color:#1a73e8; margin:0 0 10px 0;">🌟 5 Kosakata Baru (${escapeHtml(activeCatMeta.label)})</h3><ol style="padding-left:20px; line-height:1.75; margin:0;">`;
+    html += `<h3 style="color:#1a73e8; margin:0 0 10px 0;">🌟 5 Kosakata Hari Ini (${escapeHtml(activeCatMeta.label)})</h3><ol style="padding-left:20px; line-height:1.75; margin:0;">`;
 
     displayWords.forEach((w) => {
         const pronText = w.pronunciation ? ` <span style="color:#5f6368; font-style:italic; font-weight:normal; font-size:0.88rem;">(${escapeHtml(w.pronunciation)})</span>` : '';
@@ -465,8 +463,6 @@ async function loadVocabBatch(vocabContent, { category = 'kampus', level = 'seda
     html += `</ol></div><hr style="margin:20px 0; border:0; border-top:1px solid #eee;"><div id="quiz-area"></div>`;
 
     vocabContent.innerHTML = html;
-    vocabContent.querySelector('#btn-change-vocab-cfg').onclick = () => renderVocabPicker(vocabContent);
-    vocabContent.querySelector('#btn-new-vocab-set').onclick = () => loadVocabBatch(vocabContent, { category: activeCatMeta.id, level: activeLvMeta.id, forceRefresh: true });
     renderQuizSystem(displayQuizzes, 'vocab', vocabContent.querySelector('#quiz-area'), { isWeeklyReview: false });
 }
 
@@ -657,13 +653,22 @@ function renderQuizSystem(quizzes, scoreKey, container, opts = {}) {
                         <h3 style="margin:0 0 10px 0;">${isWeeklyReview ? '🏆 Evaluasi Mingguan Selesai!' : '🏆 Latihan Vocabulary Selesai!'}</h3>
                         <p style="font-size:1.1rem; margin:5px 0;">Jawaban Benar: <strong>${correctCount} / ${quizzes.length}</strong></p>
                         <p style="font-size:1.8rem; font-weight:bold; margin:10px 0;">NILAI AKHIR: ${finalScore}</p>
-                        <p style="font-size:0.85rem; color:#5f6368; margin:0;">
+                        <p style="font-size:0.85rem; color:#5f6368; margin:0 0 16px 0;">
                             ${isWeeklyReview
                                 ? 'Sesi penyegaran selesai! Nilai Daily Vocab hari ini tetap aman.'
-                                : 'Nilai ini telah otomatis diperbarui di Dashboard.'}
+                                : '🔒 Materi hari ini tetap dikunci seharian penuh agar bisa diulangi sampai dikuasai. Pilihan baru terbuka besok!'}
                         </p>
+                        ${!isWeeklyReview ? `<button id="btn-repeat-vocab-quiz" type="button" style="background:#1a73e8; color:#fff; border:none; padding:10px 20px; border-radius:8px; cursor:pointer; font-weight:700;">🔁 Ulangi Materi Hari Ini</button>` : ''}
                     </div>
                 `;
+                const btnRepeat = container.querySelector('#btn-repeat-vocab-quiz');
+                if (btnRepeat) {
+                    btnRepeat.onclick = () => {
+                        currentIndex = 0;
+                        correctCount = 0;
+                        showQuestion();
+                    };
+                }
             }
         };
     }

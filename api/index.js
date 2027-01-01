@@ -18,7 +18,9 @@ import {
   handleTelegramWebhook,
   handleTelegramCron,
   ensureDailyLessonLoadedFromCloud,
-  persistDailyLessonToCloud
+  persistDailyLessonToCloud,
+  handleDailyLessonLookup,
+  isValidDailyLesson
 } from '../server/telegram.js';
 import {
   getJakartaDateKey,
@@ -31,6 +33,7 @@ const DAILY_LOCKED_SKILLS = new Set(['vocab', 'grammar', 'reading', 'listening']
 
 const ROUTES = {
   daily: { handler: dailyHandler },
+  'daily-lesson': { handler: handleDailyLessonLookup, methods: ['GET'] },
   evaluate: { handler: evaluateHandler },
   grammar: { handler: grammarHandler },
   listening: { handler: listeningHandler },
@@ -179,8 +182,7 @@ export default async function handler(req, res) {
       return res.status(status).json({ error: status === 413 ? 'Ukuran data terlalu besar.' : 'Format JSON tidak valid.' });
     }
 
-    // Serve identical daily lesson across Tablet, HP, and Laptop unless forceRefresh or special action is requested
-    const forceRefresh = Boolean(req.body?.forceRefresh || req.query?.forceRefresh === '1');
+    // Serve identical daily lesson across Tablet, HP, Laptop, and Telegram once locked for today
     const vocabSpecialAction = routeKey === 'vocab' && Boolean(req.body?.action);
     const grammarSpecialAction = routeKey === 'grammar' && Boolean(req.body?.action);
     const listeningSpecialAction = routeKey === 'listening' && Boolean(req.body?.action);
@@ -188,11 +190,6 @@ export default async function handler(req, res) {
     const rawLevel = isLeveledSkill ? (req.body?.level || req.query?.level) : '';
     const rawCategory = routeKey === 'vocab' ? (req.body?.category || req.query?.category) : '';
     const rawTheme = routeKey === 'listening' ? (req.body?.themeId || req.body?.theme || req.query?.theme) : '';
-    const hasExplicitVariant = isLeveledSkill && (
-      Boolean(String(rawLevel || '').trim()) ||
-      Boolean(String(rawCategory || '').trim()) ||
-      Boolean(String(rawTheme || '').trim())
-    );
     const getVariantKeyFromPayload = (payload) => {
       if (routeKey === 'grammar') return payload?.level ? normalizeGrammarLevel(payload.level) : '';
       if (routeKey === 'reading') return payload?.level ? normalizeReadingLevel(payload.level) : '';
@@ -220,7 +217,6 @@ export default async function handler(req, res) {
     const isDailyLockedRoute =
       DAILY_LOCKED_SKILLS.has(routeKey) &&
       (method === 'POST' || method === 'GET') &&
-      !forceRefresh &&
       !vocabSpecialAction &&
       !grammarSpecialAction &&
       !listeningSpecialAction;
@@ -255,51 +251,19 @@ export default async function handler(req, res) {
       }
     }
 
-    if ((routeKey === 'grammar' || routeKey === 'listening') && forceRefresh && !grammarSpecialAction && !listeningSpecialAction) {
-      await ensureDailyLessonLoadedFromCloud(routeKey, getJakartaDateKey()).catch(() => null);
-      const todayKey = getJakartaDateKey();
-      const originalJson = res.json.bind(res);
-      res.json = (payload) => {
-        const statusCode = res.statusCode || 200;
-        const badListening = routeKey === 'listening' && hasIndonesianListeningLeak(payload);
-        if (statusCode >= 200 && statusCode < 300 && payload && typeof payload === 'object' && !payload.error && !badListening) {
-          setCachedDailyLesson(routeKey, payload, todayKey, levelVariant);
-          setCachedDailyLesson(routeKey, payload, todayKey, 'default');
-          persistDailyLessonToCloud(routeKey, payload, todayKey).catch(() => {});
-        }
-        return originalJson(payload);
-      };
-    }
-
     if (isDailyLockedRoute) {
       const todayKey = getJakartaDateKey();
-      let cached = getCachedDailyLesson(routeKey, todayKey, levelVariant);
-      if (isLeveledSkill && cached && hasExplicitVariant) {
+      // Strict all-day lock: if a valid default lesson already exists today (local or Telegram cloud archive),
+      // ALWAYS serve that exact lesson regardless of forceRefresh or requested level/category/theme!
+      let cached = getCachedDailyLesson(routeKey, todayKey, 'default');
+      if (!isValidDailyLesson(routeKey, cached)) {
+        cached = await ensureDailyLessonLoadedFromCloud(routeKey, todayKey).catch(() => null);
+      }
+      if (isValidDailyLesson(routeKey, cached)) {
         const cachedVariant = getVariantKeyFromPayload(cached);
-        if (cachedVariant !== levelVariant) {
-          cached = null;
+        if (isLeveledSkill && cachedVariant) {
+          setCachedDailyLesson(routeKey, cached, todayKey, cachedVariant);
         }
-      }
-      let staleListening = routeKey === 'listening' && cached && hasIndonesianListeningLeak(cached);
-      if (!cached || staleListening) {
-        // Hydrate from shared Telegram daily lesson archive on cold Vercel serverless containers
-        const cloudCached = await ensureDailyLessonLoadedFromCloud(routeKey, todayKey).catch(() => null);
-        if (cloudCached) {
-          const cloudVariant = getVariantKeyFromPayload(cloudCached);
-          const cloudMatchesVariant =
-            !isLeveledSkill ||
-            !hasExplicitVariant ||
-            (Boolean(cloudVariant) && cloudVariant === levelVariant);
-          if (cloudMatchesVariant) {
-            cached = cloudCached;
-            staleListening = routeKey === 'listening' && hasIndonesianListeningLeak(cached);
-            if (isLeveledSkill && cloudVariant) {
-              setCachedDailyLesson(routeKey, cloudCached, todayKey, cloudVariant);
-            }
-          }
-        }
-      }
-      if (cached && !staleListening) {
         return res.status(200).json({ ...cached, dailyLocked: true, dailyDate: todayKey });
       }
 
@@ -307,12 +271,18 @@ export default async function handler(req, res) {
       res.json = (payload) => {
         const statusCode = res.statusCode || 200;
         const badListening = routeKey === 'listening' && hasIndonesianListeningLeak(payload);
-        if (statusCode >= 200 && statusCode < 300 && payload && typeof payload === 'object' && !payload.error && !badListening) {
-          setCachedDailyLesson(routeKey, payload, todayKey, levelVariant);
-          if (isLeveledSkill) {
-            // Keep default slot aligned with the user's active choice for Telegram & cold-start quiz restore
-            setCachedDailyLesson(routeKey, payload, todayKey, 'default');
-          }
+        if (
+          statusCode >= 200 &&
+          statusCode < 300 &&
+          payload &&
+          typeof payload === 'object' &&
+          !payload.error &&
+          !badListening &&
+          isValidDailyLesson(routeKey, payload)
+        ) {
+          const savedVariant = getVariantKeyFromPayload(payload) || levelVariant;
+          setCachedDailyLesson(routeKey, payload, todayKey, savedVariant);
+          setCachedDailyLesson(routeKey, payload, todayKey, 'default');
           persistDailyLessonToCloud(routeKey, payload, todayKey).catch(() => {});
           return originalJson({ ...payload, dailyLocked: true, dailyDate: todayKey });
         }

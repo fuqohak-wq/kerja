@@ -359,20 +359,22 @@ export function renderGrammar(container) {
     container.innerHTML = `
         <div class="welcome-section">
             <h2>⚙️ Intensive Grammar Academy</h2>
-            <p>Materi berjenjang anti-mengulang dengan rekomendasi lanjutan otomatis</p>
+            <p>Materi berjenjang anti-mengulang — dikunci seharian penuh agar bisa diulangi sampai dikuasai</p>
         </div>
 
         <div class="reading-container" style="background:#fff; padding:25px; border-radius:12px; border:1px solid #dadce0; max-width:850px; margin:0 auto; box-shadow:0 2px 6px rgba(0,0,0,0.04);">
-            <div style="margin-bottom:18px;">
-                <p style="margin:0 0 10px 0; font-size:0.88rem; font-weight:600; color:#3c4043;">🎚️ Pilih Tingkat Kesulitan Grammar:</p>
+            <div id="grammar-level-picker-wrap" style="margin-bottom:18px; display:none;">
+                <p style="margin:0 0 10px 0; font-size:0.88rem; font-weight:600; color:#3c4043;">🎚️ Pilih Tingkat Kesulitan Grammar Hari Ini:</p>
                 <div id="grammar-level-picker" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(175px, 1fr)); gap:10px;"></div>
+                <p style="margin:10px 0 0 0; font-size:0.78rem; color:#5f6368;">🔒 Materi pertama yang dipilih hari ini akan dikunci seharian penuh di Web &amp; Telegram. Besok otomatis lanjut ke topik berikutnya!</p>
             </div>
             <div id="grammar-content" style="text-align:center; padding:10px;">
-                <p>⏳ Memuat materi grammar harian...</p>
+                <p>⏳ Memeriksa materi grammar hari ini...</p>
             </div>
         </div>
     `;
 
+    const pickerWrap = container.querySelector('#grammar-level-picker-wrap');
     const pickerEl = container.querySelector('#grammar-level-picker');
     const grammarContent = container.querySelector('#grammar-content');
     let activeRequestId = 0;
@@ -381,11 +383,11 @@ export function renderGrammar(container) {
         const chosen = normalizeLevel(nextLevel) || activeLevel;
         activeLevel = chosen;
         persistGrammarLevelPref(activeLevel);
+        if (pickerWrap) pickerWrap.style.display = 'none';
         renderLevelButtons();
         activeRequestId += 1;
         loadGrammarBatch(grammarContent, activeLevel, activeRequestId, () => activeRequestId, {
             ...opts,
-            onNavigateNext: (lv, nextTopic) => switchAndLoad(lv, { forceRefresh: true, requestedTopic: nextTopic }),
             onProgressUpdated: () => renderLevelButtons()
         });
     }
@@ -414,18 +416,29 @@ export function renderGrammar(container) {
         pickerEl.querySelectorAll('.grammar-level-btn').forEach((btn) => {
             btn.onclick = () => {
                 const chosen = normalizeLevel(btn.getAttribute('data-level'));
-                if (!chosen || chosen === activeLevel) return;
+                if (!chosen) return;
                 switchAndLoad(chosen);
             };
         });
     }
 
-    renderLevelButtons();
-    activeRequestId += 1;
-    loadGrammarBatch(grammarContent, activeLevel, activeRequestId, () => activeRequestId, {
-        onNavigateNext: (lv, nextTopic) => switchAndLoad(lv, { forceRefresh: true, requestedTopic: nextTopic }),
-        onProgressUpdated: () => renderLevelButtons()
-    });
+    (async () => {
+        const locked = await loadDailyLesson('grammar').catch(() => null);
+        if (locked && locked.topic && Array.isArray(locked.quizzes) && locked.quizzes.length > 0) {
+            activeLevel = normalizeLevel(locked.level) || activeLevel;
+            persistGrammarLevelPref(activeLevel);
+            if (pickerWrap) pickerWrap.style.display = 'none';
+            activeRequestId += 1;
+            loadGrammarBatch(grammarContent, activeLevel, activeRequestId, () => activeRequestId, {
+                lockedLesson: locked,
+                onProgressUpdated: () => renderLevelButtons()
+            });
+        } else {
+            renderLevelButtons();
+            if (pickerWrap) pickerWrap.style.display = 'block';
+            grammarContent.innerHTML = `<p style="color:#5f6368; font-size:0.92rem; margin:6px 0;">Pilih salah satu tingkat kesulitan di atas untuk memulai materi grammar hari ini.</p>`;
+        }
+    })();
 }
 
 async function loadGrammarBatch(grammarContent, levelId, requestId, getCurrentRequestId, opts = {}) {
@@ -436,27 +449,15 @@ async function loadGrammarBatch(grammarContent, levelId, requestId, getCurrentRe
     const onNavigateNext = typeof opts.onNavigateNext === 'function' ? opts.onNavigateNext : () => {};
     const onProgressUpdated = typeof opts.onProgressUpdated === 'function' ? opts.onProgressUpdated : () => {};
 
-    // 1. Try level-specific local cache first (skip when advancing OR when cached topic is already completed!)
-    let localData = forceRefresh ? null : loadLevelCachedLesson(today, levelId);
-    if (localData && !requestedTopic && isTopicDoneLocally(levelId, localData.topic)) {
+    // Strict all-day lock: keep today's exact locked lesson active even after quiz completion so user can repeat it!
+    let localData = opts.lockedLesson || await loadDailyLesson('grammar');
+    if (requestId !== getCurrentRequestId()) return;
+    if (!(localData && localData.topic && Array.isArray(localData.quizzes) && localData.quizzes.length > 0)) {
         localData = null;
     }
 
-    // 2. Fall back to shared daily slot ONLY if its stored level matches and topic isn't already completed
-    if (!localData && !forceRefresh) {
-        const sharedData = await loadDailyLesson('grammar');
-        if (requestId !== getCurrentRequestId()) return;
-        const sharedLevel = sharedData ? normalizeLevel(sharedData.level) : '';
-        if (sharedData && sharedData.topic && sharedLevel === levelId && !isTopicDoneLocally(levelId, sharedData.topic)) {
-            localData = sharedData;
-            saveLevelCachedLesson(today, levelId, localData);
-        }
-    }
-
     if (!localData) {
-        const loadingMsg = forceRefresh
-            ? `🎲 Menyiapkan materi Grammar BARU ${escapeHtml(meta.icon)} ${escapeHtml(meta.title)} (${escapeHtml(meta.cefr)})...`
-            : `🤖 Menyiapkan modul Grammar ${escapeHtml(meta.icon)} ${escapeHtml(meta.title)} (${escapeHtml(meta.cefr)})...`;
+        const loadingMsg = `🤖 Menyiapkan modul Grammar ${escapeHtml(meta.icon)} ${escapeHtml(meta.title)} (${escapeHtml(meta.cefr)})...`;
         grammarContent.innerHTML = `<p style="color:${meta.color}; font-weight:bold;" id="grammar-status-text">${loadingMsg}</p>`;
 
         const excludeTopics = getLearnedTopicNames(levelId);
@@ -481,8 +482,7 @@ async function loadGrammarBatch(grammarContent, levelId, requestId, getCurrentRe
                         level: levelId,
                         topic: requestedTopic || undefined,
                         excludeTopics,
-                        history: historyPayload,
-                        forceRefresh
+                        history: historyPayload
                     })
                 });
 
@@ -552,12 +552,14 @@ async function loadGrammarBatch(grammarContent, levelId, requestId, getCurrentRe
 
     const html = `
         <div style="text-align:left; margin-bottom:25px;">
+            <div style="background:#fef7e0; color:#8c6d00; border:1px solid #ffe082; border-radius:10px; padding:9px 12px; font-size:0.82rem; font-weight:600; margin-bottom:12px;">
+                🔒 <strong>Terkunci Hari Ini (${escapeHtml(today)})</strong> — Materi ini tetap sama seharian penuh di Web &amp; Telegram agar bisa diulangi sampai dikuasai. Topik berikutnya otomatis terbuka besok!
+            </div>
             <div style="background:${activeMeta.bg}; color:${activeMeta.color}; font-size:0.8rem; font-weight:600; padding:8px 12px; border-radius:8px; margin-bottom:12px; border:1px solid ${activeMeta.border}; display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px;">
-                <span>${activeMeta.icon} Level Aktif: <strong>${escapeHtml(levelLabel)}</strong> · Topik ${topicIndex}/${totalTopics}</span>
+                <span>${activeMeta.icon} Level Hari Ini: <strong>${escapeHtml(levelLabel)}</strong> · Topik ${topicIndex}/${totalTopics}</span>
                 <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
                     <span style="font-weight:500;">✅ ${Math.min(completedCount, totalTopics)}/${totalTopics} selesai</span>
                     <button type="button" id="btn-toggle-topic-map" style="background:#fff; color:${activeMeta.color}; border:1px solid ${activeMeta.border}; border-radius:6px; padding:4px 9px; font-size:0.75rem; font-weight:700; cursor:pointer;">📋 Peta 15 Topik</button>
-                    <button type="button" id="btn-next-grammar-topic" style="background:#fff; color:${activeMeta.color}; border:1px solid ${activeMeta.border}; border-radius:6px; padding:4px 9px; font-size:0.75rem; font-weight:700; cursor:pointer;">⏭️ Sudah Paham / Materi Lain</button>
                 </div>
             </div>
             <div id="grammar-topic-map-panel" style="display:none; background:#f8f9fa; border:1px solid #dadce0; border-radius:10px; padding:12px 14px; margin-bottom:14px;"></div>
@@ -592,12 +594,9 @@ async function loadGrammarBatch(grammarContent, levelId, requestId, getCurrentRe
             ` : ''}
 
             ${nextRecTopic ? `
-                <div style="background:#f8f9fa; border:1px solid #dadce0; padding:12px 15px; border-radius:10px; display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px;">
-                    <div style="font-size:0.86rem; color:#3c4043;">
-                        <div style="font-weight:700; color:#185abc;">🧭 ${isLevelUpgrade ? `Rekomendasi Naik Level (${escapeHtml(nextRecLevelLabel)})` : 'Rekomendasi Materi Berikutnya'}:</div>
-                        <div style="margin-top:2px;">${escapeHtml(nextRecTopic)}</div>
-                    </div>
-                    <button type="button" id="btn-jump-next-rec" style="background:${activeMeta.border}; color:#fff; border:none; border-radius:8px; padding:8px 14px; font-size:0.82rem; font-weight:700; cursor:pointer;">▶️ Lanjut ke Materi Berikutnya</button>
+                <div style="background:#f8f9fa; border:1px solid #dadce0; padding:12px 15px; border-radius:10px; font-size:0.86rem; color:#3c4043;">
+                    <div style="font-weight:700; color:#185abc;">🧭 ${isLevelUpgrade ? `Topik Berikutnya Besok (Naik Level ${escapeHtml(nextRecLevelLabel)})` : 'Topik Berikutnya (Terbuka Besok)'}:</div>
+                    <div style="margin-top:2px;">${escapeHtml(nextRecTopic)}</div>
                 </div>
             ` : ''}
         </div>
@@ -625,7 +624,6 @@ async function loadGrammarBatch(grammarContent, levelId, requestId, getCurrentRe
                         <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; padding:6px 9px; border-radius:8px; background:${done ? '#e6f4ea' : '#fff'}; border:1px solid ${done ? '#a8dab5' : '#e0e0e0'};">
                             <button type="button" class="btn-map-toggle" data-idx="${i}" style="background:none; border:none; padding:2px 4px; cursor:pointer; font-size:0.95rem;" title="Tandai Sudah / Belum">${done ? '✅' : '⬜'}</button>
                             <span style="flex:1; font-size:0.83rem; color:#202124; text-align:left;"><strong>${i + 1}.</strong> ${escapeHtml(t)}</span>
-                            <button type="button" class="btn-map-open" data-topic="${escapeHtml(t)}" style="background:#fff; color:${activeMeta.color}; border:1px solid ${activeMeta.border}; border-radius:6px; padding:3px 8px; font-size:0.72rem; font-weight:700; cursor:pointer;">Buka</button>
                         </div>
                     `;
                 }).join('')}
@@ -854,20 +852,24 @@ function renderQuizSystem(quizzes, scoreKey, levelMeta, lessonData, container, c
                     <div style="text-align:center; padding:25px; background:#e6f4ea; border-radius:12px; color:#137333; border:1px solid #a8dab5;">
                         <h3 style="margin:0 0 10px 0;">🎉 Evaluasi Grammar ${escapeHtml(levelMeta.title)} Selesai!</h3>
                         <p style="font-size:1.3rem; font-weight:bold; margin:5px 0;">Nilai Pemahaman: ${score} / 100</p>
-                        <p style="font-size:0.86rem; color:#3c4043; margin:6px 0 16px 0;">Topik <strong>${escapeHtml(lessonData.topic)}</strong> sudah ditandai selesai & tidak akan diulang lagi.</p>
+                        <p style="font-size:0.86rem; color:#3c4043; margin:6px 0 14px 0;">🔒 Materi hari ini tetap dikunci seharian penuh agar bisa diulangi sampai dikuasai. Topik <strong>${escapeHtml(lessonData.topic)}</strong> sudah dicatat selesai.</p>
                         ${nextTopic ? `
                             <div style="background:#fff; border:1px solid #dadce0; border-radius:10px; padding:12px 15px; margin:0 auto 16px auto; max-width:520px; text-align:left;">
-                                <div style="font-size:0.8rem; font-weight:700; color:#185abc;">🧭 Rekomendasi Lanjutan:</div>
+                                <div style="font-size:0.8rem; font-weight:700; color:#185abc;">🧭 Topik Berikutnya (Terbuka Besok):</div>
                                 <div id="grammar-done-rec-topic" style="font-size:0.95rem; font-weight:600; color:#202124; margin-top:3px;">${escapeHtml(isUpgrade && nextLevelLabel ? `Naik level ke ${nextLevelLabel}: ${nextTopic}` : nextTopic)}</div>
                             </div>
-                            <button type="button" id="btn-finish-next-topic" style="background:${levelMeta.border}; color:#fff; border:none; padding:11px 22px; border-radius:8px; cursor:pointer; font-weight:700; font-size:0.94rem;">▶️ Lanjut ke Materi Berikutnya</button>
                         ` : ''}
+                        <button type="button" id="btn-repeat-grammar-today" style="background:${levelMeta.border}; color:#fff; border:none; padding:11px 22px; border-radius:8px; cursor:pointer; font-weight:700; font-size:0.94rem;">🔁 Ulangi Materi Hari Ini</button>
                     </div>
                 `;
 
-                const btnFinishNext = container.querySelector('#btn-finish-next-topic');
-                if (btnFinishNext) {
-                    btnFinishNext.onclick = () => onNavigateNext(nextLevel, nextTopic);
+                const btnRepeat = container.querySelector('#btn-repeat-grammar-today');
+                if (btnRepeat) {
+                    btnRepeat.onclick = () => {
+                        currentIndex = 0;
+                        correctCount = 0;
+                        showQuestion();
+                    };
                 }
             }
         };

@@ -85,7 +85,7 @@ export function renderReading(container) {
 
             <div id="reading-topbar" class="reading-topbar" style="display:none;">
                 <div id="quiz-progress" class="reading-status-badge"></div>
-                <button id="btn-change-topic" type="button" class="reading-switch-btn">⬅️ Ganti Level / Topik</button>
+                <span style="background:#fef7e0; color:#8c6d00; border:1px solid #ffe082; border-radius:999px; padding:4px 10px; font-size:0.74rem; font-weight:700;">🔒 Terkunci Hari Ini</span>
             </div>
 
             <div id="reading-loading" style="display:none; text-align:center; margin:30px 0; color:var(--primary-color);">
@@ -117,7 +117,6 @@ export function renderReading(container) {
     const quizArticleBox = container.querySelector('#quiz-article-box');
     const nextBtn = container.querySelector('#btn-next-reading');
     const progressDiv = container.querySelector('#quiz-progress');
-    const changeTopicBtn = container.querySelector('#btn-change-topic');
     const dictPopup = container.querySelector('#dict-popup');
     const resultZone = container.querySelector('#result-zone');
 
@@ -186,8 +185,6 @@ export function renderReading(container) {
         readingPicker.style.display = 'block';
     }
 
-    changeTopicBtn.onclick = showThemePicker;
-
     themeButtons.forEach((btn) => {
         btn.addEventListener('click', (e) => {
             const chosenTheme = e.currentTarget.getAttribute('data-theme');
@@ -201,9 +198,14 @@ export function renderReading(container) {
     });
 
     async function initDailyReading() {
+        readingPicker.style.display = 'none';
+        loadingDiv.style.display = 'block';
+        loadingStatusText.textContent = '⏳ Memeriksa bacaan Reading hari ini...';
         const locked = await loadDailyLesson('reading');
         if (locked && locked.paragraph1) {
             openReadingLesson(locked);
+        } else {
+            showThemePicker();
         }
     }
     initDailyReading();
@@ -219,20 +221,10 @@ export function renderReading(container) {
         progressDiv.textContent = `${meta.icon} ${meta.label} • ${requestedTheme || currentTheme || 'Reading'}`;
 
         const locked = await loadDailyLesson('reading');
-        const lockedLevel = locked?.level || 'sedang';
-        const sameTheme = locked && locked.paragraph1 && (
-            !requestedTheme ||
-            String(locked.theme || '').trim().toLowerCase() === String(requestedTheme).trim().toLowerCase()
-        );
-        const sameLevel = locked && lockedLevel === requestedLevel;
-        if (sameTheme && sameLevel) {
+        if (locked && locked.paragraph1) {
             openReadingLesson(locked);
             return;
         }
-
-        const forceRefresh = Boolean(
-            locked?.paragraph1 && (!sameTheme || !sameLevel)
-        );
 
         const maxRetries = 2;
         let attempt = 0;
@@ -251,8 +243,7 @@ export function renderReading(container) {
                     body: JSON.stringify({
                         theme: requestedTheme || currentTheme || '',
                         level: requestedLevel,
-                        date: today,
-                        forceRefresh
+                        date: today
                     })
                 });
 
@@ -521,17 +512,18 @@ export function renderReading(container) {
                 <div class="score-badge" style="display:inline-block; font-size:1.4rem; padding:10px 26px; margin-bottom:20px; background:var(--primary-color, #1a73e8); color:#fff; border-radius:30px; font-weight:bold;">
                     Nilai Anda: ${finalScore} / 100
                 </div>
-                <p style="color:var(--text-muted); margin-bottom:20px;">Benar ${score} dari ${quizzes.length} pertanyaan pemahaman.</p>
+                <p style="color:var(--text-muted); margin-bottom:10px;">Benar ${score} dari ${quizzes.length} pertanyaan pemahaman.</p>
+                <p style="color:#8c6d00; background:#fef7e0; border:1px solid #ffe082; border-radius:8px; padding:8px 12px; font-size:0.84rem; max-width:440px; margin:0 auto 18px auto;">
+                    🔒 Bacaan hari ini dikunci seharian penuh agar bisa diulangi sampai dikuasai. Pilihan baru terbuka otomatis besok!
+                </p>
                 <div style="display:flex; flex-direction:column; gap:10px; max-width:400px; margin:0 auto;">
-                    <button id="btn-restart-reading" class="action-btn" style="background:#3c4043;">🔁 Ulangi Bacaan Ini</button>
-                    <button id="btn-other-topic" class="action-btn" style="background:var(--primary-color);">📚 Ganti Level / Topik</button>
+                    <button id="btn-restart-reading" class="action-btn" style="background:var(--primary-color);">🔁 Ulangi Bacaan Hari Ini</button>
                 </div>
             `;
 
             container.querySelector('#btn-restart-reading').onclick = () => {
                 if (sessionData) openReadingLesson(sessionData);
             };
-            container.querySelector('#btn-other-topic').onclick = showThemePicker;
         }
     };
 }
