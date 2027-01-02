@@ -958,6 +958,15 @@ function mirrorDailyLessonToTelegram(skill, date, payload) {
   });
 }
 
+function isValidClientDailyLesson(skill, payload) {
+  if (!payload || typeof payload !== 'object') return false;
+  if (skill === 'vocab') return Array.isArray(payload.words) && payload.words.length >= 5 && Array.isArray(payload.quizzes) && payload.quizzes.length >= 15;
+  if (skill === 'grammar') return Boolean(payload.topic) && Array.isArray(payload.quizzes) && payload.quizzes.length >= 15;
+  if (skill === 'reading') return Boolean(payload.paragraph1 || payload.passage) && Array.isArray(payload.quizzes) && payload.quizzes.length >= 5;
+  if (skill === 'listening') return (Array.isArray(payload.items) && payload.items.length > 0) || (Array.isArray(payload.quizzes) && payload.quizzes.length > 0);
+  return true;
+}
+
 export async function loadDailyLesson(skill) {
   if (!SKILLS.includes(skill)) return null;
   const today = getTodayKey();
@@ -967,7 +976,7 @@ export async function loadDailyLesson(skill) {
     const raw = localStorage.getItem(lsKey);
     if (raw) {
       const parsed = JSON.parse(raw);
-      if (parsed && typeof parsed === 'object') {
+      if (isValidClientDailyLesson(skill, parsed)) {
         mirrorDailyLessonToTelegram(skill, today, parsed);
         return parsed;
       }
@@ -983,15 +992,31 @@ export async function loadDailyLesson(skill) {
         const data = snap.data();
         if (data?.payloadJson) {
           const parsed = JSON.parse(data.payloadJson);
-          try { localStorage.setItem(lsKey, data.payloadJson); } catch {}
-          mirrorDailyLessonToTelegram(skill, today, parsed);
-          return parsed;
+          if (isValidClientDailyLesson(skill, parsed)) {
+            try { localStorage.setItem(lsKey, data.payloadJson); } catch {}
+            mirrorDailyLessonToTelegram(skill, today, parsed);
+            return parsed;
+          }
         }
       }
     } catch (err) {
       console.info(`Daily lesson read (${skill}) fallback:`, err?.message || err);
     }
   }
+
+  // Always check shared server/Telegram daily lock so locks chosen on Telegram (or another device) apply instantly here!
+  try {
+    const res = await fetch(`/api/daily-lesson?skill=${encodeURIComponent(skill)}&date=${encodeURIComponent(today)}`);
+    if (res.ok) {
+      const data = await res.json();
+      if (data?.locked && isValidClientDailyLesson(skill, data.lesson)) {
+        try { localStorage.setItem(lsKey, JSON.stringify(data.lesson)); } catch {}
+        mirroredLessons.add(`${today}:${skill}`);
+        return data.lesson;
+      }
+    }
+  } catch {}
+
   return null;
 }
 
@@ -1030,6 +1055,39 @@ export async function saveDailyLesson(skill, payload) {
       console.info(`Daily lesson save (${skill}) warning:`, err?.message || err);
     }
   }
+}
+
+export async function loadAllLearnedVocabFromFirestore() {
+  const collected = [];
+  if (!state.user || !state.db) return collected;
+  try {
+    const colRef = collection(state.db, 'users', state.user.uid, 'dailyLessons');
+    const q = query(colRef, where('ownerId', '==', state.user.uid));
+    const snap = await getDocs(q);
+    snap.forEach((docSnap) => {
+      const data = docSnap.data();
+      if (!data || data.skill !== 'vocab' || !data.payloadJson) return;
+      try {
+        const parsed = JSON.parse(data.payloadJson);
+        const words = Array.isArray(parsed?.words) ? parsed.words : [];
+        const docDate = String(data.date || parsed?.date || '');
+        for (const w of words) {
+          if (w && w.word) {
+            collected.push({
+              word: String(w.word).trim(),
+              pronunciation: String(w.pronunciation || '').trim(),
+              meaning: String(w.meaning || '').trim(),
+              example: String(w.example || '').trim(),
+              date: docDate
+            });
+          }
+        }
+      } catch {}
+    });
+  } catch (err) {
+    console.info('Historical vocab load skipped:', err?.message || err);
+  }
+  return collected;
 }
 
 export function balanceQuizOptions(items, seedKey = getTodayKey()) {

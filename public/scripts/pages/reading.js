@@ -1,5 +1,39 @@
 import { getTodayKey, loadDailyLesson, saveDailyLesson, balanceQuizOptions } from '../services/progressStore.js';
 
+const READING_LEVEL_STORAGE_KEY = 'inggrisku_reading_level';
+const READING_LEVELS = [
+    { id: 'mudah', icon: '🌱', label: 'Mudah', cefr: 'A1–A2', full: 'Mudah (A1–A2)', desc: 'Artikel pendek & kosakata harian' },
+    { id: 'sedang', icon: '📘', label: 'Sedang', cefr: 'B1–B2', full: 'Sedang (B1–B2)', desc: 'Bacaan berita & kampus alami' },
+    { id: 'sulit', icon: '🔥', label: 'Sulit', cefr: 'C1', full: 'Sulit (C1)', desc: 'Artikel analitis & akademik' }
+];
+
+function escapeHtml(value) {
+    return String(value ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
+function getLevelMeta(levelId) {
+    return READING_LEVELS.find((l) => l.id === levelId) || READING_LEVELS[1];
+}
+
+function getSavedReadingLevel() {
+    try {
+        const val = localStorage.getItem(READING_LEVEL_STORAGE_KEY);
+        if (val && READING_LEVELS.some((l) => l.id === val)) return val;
+    } catch {}
+    return 'sedang';
+}
+
+function saveReadingLevel(levelId) {
+    try {
+        localStorage.setItem(READING_LEVEL_STORAGE_KEY, levelId);
+    } catch {}
+}
+
 export function renderReading(container) {
     const themes = [
         { id: 'sosial', label: '👥 Sosial & Masyarakat' },
@@ -9,8 +43,8 @@ export function renderReading(container) {
         { id: 'politik', label: '🏛️ Politik & Tata Negara' },
         { id: 'agama', label: '📖 Kajian Keagamaan' },
         { id: 'kesehatan', label: '💪 Kesehatan & Kebugaran' },
-        { id: 'berita_indo', label: '📰 Berita Terbaru Indonesia' },
-        { id: 'berita_dunia', label: '🌍 Berita Mancanegara' },
+        { id: 'berita_indo', label: '📰 Berita Indonesia' },
+        { id: 'berita_dunia', label: '🌍 Berita Dunia' },
         { id: 'ekonomi', label: '📈 Ekonomi & Bisnis' },
         { id: 'budaya', label: '🎭 Budaya & Seni' },
         { id: 'asmara', label: '❤️ Cinta & Asmara' },
@@ -18,75 +52,41 @@ export function renderReading(container) {
     ];
 
     const today = getTodayKey();
-    let currentRound = 1;
-    const maxRounds = 1;
+    let quizzes = [];
+    let currentIndex = 0;
     let score = 0;
-    let currentTheme = "";
+    let currentTheme = '';
+    let selectedLevel = getSavedReadingLevel();
     let sessionData = null;
-
-    const styleId = 'reading-custom-tooltip-styles';
-    if (!document.getElementById(styleId)) {
-        const styleEl = document.createElement('style');
-        styleEl.id = styleId;
-        styleEl.innerHTML = `
-            .reading-container {
-                position: relative;
-            }
-            #dict-popup {
-                position: absolute;
-                background: #2ec4b6 !important;
-                color: #ffffff !important;
-                padding: 6px 14px !important;
-                border-radius: 6px !important;
-                font-size: 0.9rem !important;
-                font-weight: 500 !important;
-                z-index: 1000 !important;
-                box-shadow: 0 4px 10px rgba(0,0,0,0.15) !important;
-                display: none;
-                transform: translate(-50%, -100%);
-                margin-top: -10px;
-                white-space: nowrap;
-                pointer-events: none;
-                transition: left 0.15s ease, top 0.15s ease;
-                border-left: none !important;
-            }
-            #dict-popup::after {
-                content: "";
-                position: absolute;
-                bottom: -6px;
-                left: 50%;
-                transform: translateX(-50%);
-                border-width: 6px 6px 0;
-                border-style: solid;
-                border-color: #2ec4b6 transparent;
-                display: block;
-                width: 0;
-            }
-            .reading-clickable-word {
-                display: inline-block;
-                border-radius: 4px;
-                padding: 0 2px;
-                transition: background-color 0.15s, color 0.15s;
-            }
-            .reading-clickable-word.active-vocab-highlight {
-                background-color: #2ec4b6 !important;
-                color: #ffffff !important;
-            }
-        `;
-        document.head.appendChild(styleEl);
-    }
 
     container.innerHTML = `
         <div class="welcome-section">
-            <h2>📖 AI Reading & Vocabulary Academy</h2>
-            <p>Pilih tema artikel. Klik pada kata manapun di dalam teks untuk mengintip artinya dalam Bahasa Indonesia!</p>
+            <h2>📖 AI Reading &amp; Vocabulary Academy</h2>
+            <p>Pilih tingkat kesulitan dulu (Mudah / Sedang / Sulit), lalu pilih tema. Ketuk kata di teks untuk melihat artinya!</p>
         </div>
-        <div class="reading-container" style="max-width:800px; margin:0 auto; padding:10px;">
-            <div id="theme-selector" style="display:flex; flex-wrap:wrap; justify-content:center; gap:10px; margin-bottom:25px;">
-                ${themes.map(t => `<button class="option-btn theme-btn" data-theme="${t.label}" style="width:auto; padding:10px 15px;">${t.label}</button>`).join('')}
+        <div class="reading-container" style="max-width:800px; margin:0 auto;">
+            <div id="reading-picker">
+                <div class="reading-section-label">1. Pilih Tingkat Kesulitan:</div>
+                <div id="reading-level-selector" class="reading-level-grid">
+                    ${READING_LEVELS.map((lv) => `
+                        <button type="button" class="reading-level-btn ${lv.id === selectedLevel ? 'active' : ''}" data-level="${lv.id}">
+                            <span class="rlv-title">${lv.icon} ${escapeHtml(lv.label)}</span>
+                            <span class="rlv-cefr">${escapeHtml(lv.cefr)}</span>
+                            <span class="rlv-desc">${escapeHtml(lv.desc)}</span>
+                        </button>
+                    `).join('')}
+                </div>
+
+                <div class="reading-section-label">2. Pilih Topik Artikel:</div>
+                <div id="theme-selector" class="reading-theme-grid">
+                    ${themes.map((t) => `<button type="button" class="option-btn theme-btn" data-theme="${escapeHtml(t.label)}">${escapeHtml(t.label)}</button>`).join('')}
+                </div>
             </div>
 
-            <div id="quiz-progress" style="display:none; font-weight:bold; color:var(--primary-color); margin-bottom:15px; text-align:center;"></div>
+            <div id="reading-topbar" class="reading-topbar" style="display:none;">
+                <div id="quiz-progress" class="reading-status-badge"></div>
+                <span style="background:#fef7e0; color:#8c6d00; border:1px solid #ffe082; border-radius:999px; padding:4px 10px; font-size:0.74rem; font-weight:700;">🔒 Terkunci Hari Ini</span>
+            </div>
 
             <div id="reading-loading" style="display:none; text-align:center; margin:30px 0; color:var(--primary-color);">
                 <span class="loading-spinner">⏳</span> <span id="loading-status-text">Menganalisis dan meracik materi artikel baru dari AI...</span>
@@ -95,19 +95,21 @@ export function renderReading(container) {
             <div id="reading-zone" style="display:none;">
                 <div id="dict-popup"></div>
 
-                <div id="text-article-box" style="background:#fff; border:1px solid #dadce0; padding:25px; border-radius:12px; text-align:left; line-height:1.8; font-size:1.1rem; margin-bottom:25px; box-shadow: 0 1px 3px rgba(0,0,0,0.05); position:relative;"></div>
+                <div id="text-article-box"></div>
 
-                <div id="quiz-article-box" style="background:#f8f9fa; border:1px solid #dadce0; padding:20px; border-radius:12px; text-align:left;"></div>
-                
-                <button id="btn-next-reading" class="action-btn" style="background:var(--primary-color); display:none; margin:20px auto 0 auto; width:100%; max-width:400px;">Pertanyaan Selanjutnya ➡️</button>
+                <div id="quiz-article-box"></div>
+
+                <button id="btn-next-reading" class="action-btn" style="background:var(--primary-color); display:none; margin:18px auto 0 auto; width:100%; max-width:420px;">Pertanyaan Selanjutnya ➡️</button>
             </div>
 
-            <div id="result-zone" style="display:none; text-align:center; padding:30px 10px;"></div>
+            <div id="result-zone" style="display:none; text-align:center; padding:26px 10px;"></div>
         </div>
     `;
 
-    const themeSelector = container.querySelector('#theme-selector');
+    const readingPicker = container.querySelector('#reading-picker');
+    const levelButtons = container.querySelectorAll('.reading-level-btn');
     const themeButtons = container.querySelectorAll('.theme-btn');
+    const readingTopbar = container.querySelector('#reading-topbar');
     const readingZone = container.querySelector('#reading-zone');
     const loadingDiv = container.querySelector('#reading-loading');
     const loadingStatusText = container.querySelector('#loading-status-text');
@@ -118,57 +120,109 @@ export function renderReading(container) {
     const dictPopup = container.querySelector('#dict-popup');
     const resultZone = container.querySelector('#result-zone');
 
-    themeButtons.forEach(btn => {
+    function syncLevelButtonsUI() {
+        levelButtons.forEach((btn) => {
+            btn.classList.toggle('active', btn.getAttribute('data-level') === selectedLevel);
+        });
+    }
+
+    levelButtons.forEach((btn) => {
         btn.addEventListener('click', (e) => {
-            currentTheme = e.target.getAttribute('data-theme');
-            currentRound = 1;
+            const picked = e.currentTarget.getAttribute('data-level');
+            if (!picked) return;
+            selectedLevel = picked;
+            saveReadingLevel(selectedLevel);
+            syncLevelButtonsUI();
+        });
+    });
+
+    function extractQuizzes(rawData) {
+        if (!rawData) return [];
+        const rawList = Array.isArray(rawData.quizzes) && rawData.quizzes.length > 0
+            ? rawData.quizzes
+            : rawData.question
+                ? [{
+                    question: rawData.question,
+                    options: rawData.options,
+                    answer: rawData.answer,
+                    explanation: rawData.explanation
+                }]
+                : [];
+        const lv = rawData.level || selectedLevel;
+        return balanceQuizOptions(rawList.slice(0, 5), `${today}:reading:${lv}:${rawData.theme || ''}`);
+    }
+
+    function openReadingLesson(data) {
+        sessionData = data;
+        if (data.level && READING_LEVELS.some((l) => l.id === data.level)) {
+            selectedLevel = data.level;
+            saveReadingLevel(selectedLevel);
+            syncLevelButtonsUI();
+        }
+        const meta = getLevelMeta(selectedLevel);
+        currentTheme = data.theme || currentTheme || 'Materi Harian';
+        quizzes = extractQuizzes(data);
+        currentIndex = 0;
+        score = 0;
+
+        readingPicker.style.display = 'none';
+        resultZone.style.display = 'none';
+        loadingDiv.style.display = 'none';
+        readingTopbar.style.display = 'flex';
+        readingZone.style.display = 'block';
+        progressDiv.textContent = `${meta.icon} ${meta.label} • ${currentTheme}`;
+        renderInteractiveText(data);
+        renderCurrentQuestion();
+    }
+
+    function showThemePicker() {
+        dictPopup.style.display = 'none';
+        readingZone.style.display = 'none';
+        readingTopbar.style.display = 'none';
+        resultZone.style.display = 'none';
+        loadingDiv.style.display = 'none';
+        syncLevelButtonsUI();
+        readingPicker.style.display = 'block';
+    }
+
+    themeButtons.forEach((btn) => {
+        btn.addEventListener('click', (e) => {
+            const chosenTheme = e.currentTarget.getAttribute('data-theme');
+            currentTheme = chosenTheme;
+            currentIndex = 0;
             score = 0;
-            
-            themeSelector.style.display = 'none';
+            readingPicker.style.display = 'none';
             resultZone.style.display = 'none';
-            
-            loadReadingSession();
+            loadReadingSession({ requestedTheme: chosenTheme, requestedLevel: selectedLevel });
         });
     });
 
     async function initDailyReading() {
+        readingPicker.style.display = 'none';
+        loadingDiv.style.display = 'block';
+        loadingStatusText.textContent = '⏳ Memeriksa bacaan Reading hari ini...';
         const locked = await loadDailyLesson('reading');
         if (locked && locked.paragraph1) {
-            sessionData = locked;
-            currentTheme = locked.theme || 'Materi Harian Terkunci';
-            currentRound = 1;
-            score = 0;
-            themeSelector.style.display = 'none';
-            resultZone.style.display = 'none';
-            loadingDiv.style.display = 'none';
-            readingZone.style.display = 'block';
-            progressDiv.style.display = 'block';
-            progressDiv.innerText = `🔒 Bacaan Hari Ini (${today}) • Tema: ${currentTheme} — sama di semua perangkat`;
-            renderInteractiveText(locked);
-            setupQuiz(locked);
+            openReadingLesson(locked);
+        } else {
+            showThemePicker();
         }
     }
     initDailyReading();
 
-    async function loadReadingSession() {
+    async function loadReadingSession({ requestedTheme = '', requestedLevel = selectedLevel } = {}) {
+        const meta = getLevelMeta(requestedLevel);
         readingZone.style.display = 'none';
         nextBtn.style.display = 'none';
         dictPopup.style.display = 'none';
+        readingTopbar.style.display = 'flex';
         loadingDiv.style.display = 'block';
         quizArticleBox.innerHTML = '';
-        
-        progressDiv.style.display = 'block';
-        progressDiv.innerText = `🔒 Bacaan Hari Ini (${today}) • Tema: ${currentTheme}`;
+        progressDiv.textContent = `${meta.icon} ${meta.label} • ${requestedTheme || currentTheme || 'Reading'}`;
 
         const locked = await loadDailyLesson('reading');
         if (locked && locked.paragraph1) {
-            sessionData = locked;
-            currentTheme = locked.theme || currentTheme;
-            loadingDiv.style.display = 'none';
-            readingZone.style.display = 'block';
-            progressDiv.innerText = `🔒 Bacaan Hari Ini (${today}) • Tema: ${currentTheme} — sama di semua perangkat`;
-            renderInteractiveText(locked);
-            setupQuiz(locked);
+            openReadingLesson(locked);
             return;
         }
 
@@ -179,121 +233,134 @@ export function renderReading(container) {
         while (attempt <= maxRetries && !success) {
             try {
                 attempt++;
-                if (attempt > 1) {
-                    loadingStatusText.innerText = `Menghubungkan ulang ke AI (Percobaan ${attempt}/${maxRetries + 1})...`;
-                } else {
-                    loadingStatusText.innerText = "Menganalisis dan meracik materi artikel hari ini dari AI...";
-                }
+                loadingStatusText.textContent = attempt > 1
+                    ? `Menghubungkan ulang ke AI (Percobaan ${attempt}/${maxRetries + 1})...`
+                    : `Menyiapkan artikel ${meta.label} dari AI...`;
 
                 const res = await fetch('/api/reading', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ 
-                        theme: currentTheme || '',
+                    body: JSON.stringify({
+                        theme: requestedTheme || currentTheme || '',
+                        level: requestedLevel,
                         date: today
                     })
                 });
 
-                if (!res.ok) throw new Error("Gagal mengambil data reading.");
-                
+                if (!res.ok) throw new Error('Gagal mengambil data reading.');
+
                 const data = await res.json();
-                const lockedPayload = { ...data, date: today, theme: data.theme || currentTheme };
+                const lockedPayload = {
+                    ...data,
+                    date: today,
+                    level: data.level || requestedLevel,
+                    levelLabel: data.levelLabel || meta.full,
+                    theme: data.theme || requestedTheme || currentTheme
+                };
                 await saveDailyLesson('reading', lockedPayload);
-                sessionData = lockedPayload;
-                currentTheme = lockedPayload.theme;
-                
-                loadingDiv.style.display = 'none';
-                readingZone.style.display = 'block';
-                progressDiv.innerText = `🔒 Bacaan Hari Ini (${today}) • Tema: ${currentTheme} — sama di semua perangkat`;
-
-                renderInteractiveText(lockedPayload);
-                setupQuiz(lockedPayload);
+                openReadingLesson(lockedPayload);
                 success = true;
-
             } catch (err) {
                 console.warn(`Percobaan ke-${attempt} gagal:`, err.message);
                 if (attempt > maxRetries) {
                     loadingDiv.style.display = 'none';
                     readingZone.style.display = 'block';
                     quizArticleBox.innerHTML = `
-                        <p style="color:red; text-align:center;">Gagal menyusun modul reading. Silakan coba lagi.</p>
+                        <p style="color:#c5221f; text-align:center; margin-bottom:10px;">Gagal menyusun modul reading. Silakan coba lagi.</p>
                         <button id="btn-retry-reading" class="action-btn" style="margin:10px auto; display:block;">🔄 Muat Ulang</button>
                     `;
                     const retryBtn = container.querySelector('#btn-retry-reading');
-                    if (retryBtn) retryBtn.onclick = loadReadingSession;
+                    if (retryBtn) retryBtn.onclick = () => loadReadingSession({ requestedTheme, requestedLevel });
                 } else {
-                    await new Promise(resolve => setTimeout(resolve, 1000));
+                    await new Promise((resolve) => setTimeout(resolve, 1000));
                 }
             }
         }
     }
 
     function showTooltipAt(rect, translationText) {
-        dictPopup.innerHTML = translationText;
-        dictPopup.style.display = 'block';
-
         const containerEl = container.querySelector('.reading-container');
+        if (!containerEl) return;
+
+        dictPopup.textContent = String(translationText || 'Arti tidak ditemukan.');
+        dictPopup.classList.remove('below');
+        dictPopup.style.display = 'block';
+        dictPopup.style.left = '50%';
+        dictPopup.style.top = '0px';
+
         const containerRect = containerEl.getBoundingClientRect();
+        const popupWidth = dictPopup.offsetWidth || 160;
+        const popupHeight = dictPopup.offsetHeight || 36;
+        const pad = 8;
 
-        const targetCenterX = (rect.left - containerRect.left) + (rect.width / 2);
-        const targetTopY = rect.top - containerRect.top;
+        const wordCenterX = (rect.left - containerRect.left) + (rect.width / 2);
+        const halfW = popupWidth / 2;
+        const minCenter = halfW + pad;
+        const maxCenter = Math.max(minCenter, containerRect.width - halfW - pad);
+        const clampedCenterX = Math.min(maxCenter, Math.max(minCenter, wordCenterX));
 
-        dictPopup.style.left = `${targetCenterX}px`;
-        dictPopup.style.top = `${targetTopY}px`;
+        const arrowOffset = Math.min(
+            popupWidth - 14,
+            Math.max(14, halfW + (wordCenterX - clampedCenterX))
+        );
+        dictPopup.style.setProperty('--arrow-left', `${arrowOffset}px`);
+
+        const wordTopY = rect.top - containerRect.top;
+        const wordBottomY = rect.bottom - containerRect.top;
+
+        dictPopup.style.left = `${clampedCenterX}px`;
+        if (wordTopY < popupHeight + 18) {
+            dictPopup.classList.add('below');
+            dictPopup.style.top = `${wordBottomY}px`;
+        } else {
+            dictPopup.style.top = `${wordTopY}px`;
+        }
     }
 
     function renderInteractiveText(data) {
         const paragraphs = [data.paragraph1, data.paragraph2, data.paragraph3];
-        
-        const htmlContent = paragraphs.map(para => {
-            if (!para) return "";
-            const words = para.split(/\s+/);
-            const wrappedWords = words.map(word => {
-                const cleanWord = word.replace(/[.,\/#!$%\^&\*;:{}=\-_`~()?"']/g,"").toLowerCase();
-                return `<span class="reading-clickable-word" data-clean="${cleanWord}" style="cursor:pointer;">${word}</span>`;
+
+        const htmlContent = paragraphs.map((para) => {
+            if (!para) return '';
+            const words = String(para).split(/\s+/);
+            const wrappedWords = words.map((word) => {
+                const cleanWord = word.replace(/[.,\/#!$%\^&\*;:{}=\-_`~()?"']/g, '').toLowerCase();
+                return `<span class="reading-clickable-word" data-clean="${escapeHtml(cleanWord)}" style="cursor:pointer;">${escapeHtml(word)}</span>`;
             }).join(' ');
-            return `<p style="margin-bottom:15px; text-align:justify;">${wrappedWords}</p>`;
+            return `<p style="margin-bottom:14px; text-align:left;">${wrappedWords}</p>`;
         }).join('');
 
         textArticleBox.innerHTML = htmlContent;
 
         const wordSpans = textArticleBox.querySelectorAll('.reading-clickable-word');
-        wordSpans.forEach(span => {
-            span.addEventListener('mouseover', (e) => { 
-                if (!e.target.classList.contains('active-vocab-highlight')) {
-                    e.target.style.background = '#e8f0fe'; 
-                }
-            });
-            span.addEventListener('mouseout', (e) => { 
-                if (!e.target.classList.contains('active-vocab-highlight')) {
-                    e.target.style.background = 'transparent'; 
-                }
-            });
-            
+        wordSpans.forEach((span) => {
             span.addEventListener('click', async (e) => {
                 e.stopPropagation();
-                
-                wordSpans.forEach(w => {
+
+                wordSpans.forEach((w) => {
                     w.classList.remove('active-vocab-highlight');
                     w.style.background = 'transparent';
                 });
 
-                const targetWord = e.target.getAttribute('data-clean');
-                let translation = "";
-                
+                const targetWord = e.currentTarget.getAttribute('data-clean') || '';
+                let translation = '';
+
                 if (data.vocabularyMap) {
                     const keys = Object.keys(data.vocabularyMap);
-                    const matchedKey = keys.find(k => targetWord.includes(k.toLowerCase()) || k.toLowerCase().includes(targetWord));
+                    const matchedKey = keys.find((k) => {
+                        const lk = k.toLowerCase();
+                        return targetWord === lk || (targetWord.length >= 4 && (targetWord.includes(lk) || lk.includes(targetWord)));
+                    });
                     if (matchedKey) {
                         translation = data.vocabularyMap[matchedKey];
                     }
                 }
-                
-                e.target.classList.add('active-vocab-highlight');
-                const rect = e.target.getBoundingClientRect();
+
+                e.currentTarget.classList.add('active-vocab-highlight');
+                const rect = e.currentTarget.getBoundingClientRect();
 
                 if (!translation) {
-                    showTooltipAt(rect, "⏳ Menerjemahkan...");
+                    showTooltipAt(rect, '⏳ Menerjemahkan...');
                     try {
                         const translateRes = await fetch(`https://api.mymemory.translated.net/get?q=${encodeURIComponent(targetWord)}&langpair=en|id`);
                         if (translateRes.ok) {
@@ -304,37 +371,35 @@ export function renderReading(container) {
                             }
                         }
                     } catch (err) {
-                        console.warn("Gagal terjemahan otomatis:", err);
+                        console.warn('Gagal terjemahan otomatis:', err);
                     }
                 }
 
-                if (!translation) translation = "Arti tidak ditemukan.";
-                showTooltipAt(rect, translation);
+                showTooltipAt(rect, translation || 'Arti tidak ditemukan.');
             });
         });
 
         textArticleBox.addEventListener('mouseup', async () => {
             const selection = window.getSelection();
-            const selectedText = selection.toString().trim();
-            
-            if (selectedText.length > 0 && selection.anchorNode && textArticleBox.contains(selection.anchorNode)) {
-                let translation = "";
+            const selectedText = selection ? selection.toString().trim() : '';
+
+            if (selectedText.length > 0 && selectedText.includes(' ') && selection.anchorNode && textArticleBox.contains(selection.anchorNode)) {
+                let translation = '';
                 const rects = selection.getRangeAt(0).getClientRects();
                 if (rects.length === 0) return;
                 const rect = rects[0];
 
-                if (sessionData && sessionData.vocabularyMap) {
+                if (sessionData?.vocabularyMap) {
                     const keys = Object.keys(sessionData.vocabularyMap);
-                    const matchedKey = keys.find(k => {
-                        const cleanKey = k.replace(/[.,\/#!$%\^&\*;:{}=\-_`~()?"']/g,"").toLowerCase();
+                    const matchedKey = keys.find((k) => {
+                        const cleanKey = k.replace(/[.,\/#!$%\^&\*;:{}=\-_`~()?"']/g, '').toLowerCase();
                         return cleanKey === selectedText.toLowerCase() || selectedText.toLowerCase().includes(cleanKey);
                     });
-                    
                     if (matchedKey) translation = sessionData.vocabularyMap[matchedKey];
                 }
 
                 if (!translation) {
-                    showTooltipAt(rect, "⏳ Menerjemahkan...");
+                    showTooltipAt(rect, '⏳ Menerjemahkan...');
                     try {
                         const translateRes = await fetch(`https://api.mymemory.translated.net/get?q=${encodeURIComponent(selectedText)}&langpair=en|id`);
                         if (translateRes.ok) {
@@ -345,11 +410,11 @@ export function renderReading(container) {
                             }
                         }
                     } catch (err) {
-                        console.warn("Gagal terjemahan otomatis:", err);
+                        console.warn('Gagal terjemahan otomatis:', err);
                     }
                 }
 
-                showTooltipAt(rect, translation || "Arti tidak ditemukan.");
+                showTooltipAt(rect, translation || 'Arti tidak ditemukan.');
             }
         });
     }
@@ -358,94 +423,106 @@ export function renderReading(container) {
         if (textArticleBox && !textArticleBox.contains(e.target) && e.target !== dictPopup) {
             dictPopup.style.display = 'none';
             const wordSpans = textArticleBox.querySelectorAll('.reading-clickable-word');
-            wordSpans.forEach(w => {
+            wordSpans.forEach((w) => {
                 w.classList.remove('active-vocab-highlight');
                 w.style.background = 'transparent';
             });
         }
     });
 
-    function setupQuiz(rawData) {
-        const [data] = balanceQuizOptions([rawData], `${today}:reading`);
+    function renderCurrentQuestion() {
+        nextBtn.style.display = 'none';
+        if (!quizzes.length) {
+            quizArticleBox.innerHTML = `<p style="color:#5f6368;">Soal pemahaman belum tersedia.</p>`;
+            return;
+        }
+        const q = quizzes[currentIndex];
+        const options = Array.isArray(q.options) ? q.options : [];
+
         quizArticleBox.innerHTML = `
-            <p style="font-size:1.1rem; margin-bottom:15px; font-weight:bold;">Pertanyaan Kuis:<br>${data.question}</p>
-            <div style="display:flex; flex-direction:column; gap:10px;">
-                ${(data.options || []).map((opt, oIdx) => `<button class="option-btn read-opt" data-val="${opt.replace(/"/g, '&quot;')}" style="text-align:left; padding:12px; width:100%; border:1px solid #ccc; border-radius:8px; background:#fff; cursor:pointer;"><strong style="color:#1a73e8; margin-right:6px;">${String.fromCharCode(65 + oIdx)}.</strong>${opt}</button>`).join('')}
+            <p style="font-size:0.84rem; color:var(--primary-color); font-weight:700; margin:0 0 8px 0;">🎯 Soal Pemahaman (${currentIndex + 1}/${quizzes.length})</p>
+            <p class="question-title" style="margin:0 0 14px 0;">${escapeHtml(q.question)}</p>
+            <div class="options-list" style="margin-bottom:0;">
+                ${options.map((opt, oIdx) => `<button type="button" class="option-btn read-opt" data-idx="${oIdx}"><strong style="color:#1a73e8; margin-right:6px;">${String.fromCharCode(65 + oIdx)}.</strong>${escapeHtml(opt)}</button>`).join('')}
             </div>
-            <div id="read-quiz-explanation" style="margin-top:20px;"></div>
+            <div id="read-quiz-explanation" style="margin-top:14px;"></div>
         `;
 
         const optButtons = quizArticleBox.querySelectorAll('.read-opt');
-        optButtons.forEach(optBtn => {
+        optButtons.forEach((optBtn) => {
             optBtn.addEventListener('click', (e) => {
-                const selected = e.currentTarget.getAttribute('data-val');
+                const pickedIdx = Number(e.currentTarget.getAttribute('data-idx'));
+                const selected = options[pickedIdx];
                 const expl = quizArticleBox.querySelector('#read-quiz-explanation');
-                
-                optButtons.forEach(b => b.disabled = true);
-                
-                if (selected === data.answer) {
+
+                optButtons.forEach((b, idx) => {
+                    b.disabled = true;
+                    if (options[idx] === q.answer) {
+                        b.classList.add('correct');
+                    }
+                });
+
+                if (selected === q.answer) {
                     score++;
-                    e.currentTarget.style.background = '#e6f4ea';
-                    e.currentTarget.style.borderColor = '#34a853';
                     expl.innerHTML = `
-                        <div style="border-left:4px solid #34a853; background:#f4faf6; padding:15px; border-radius:6px; color:#137333;">
-                            <h4 style="margin:0 0 5px 0;">🎯 Jawaban Tepat (Excellent!)</h4>
-                            <p style="margin:0; font-size:0.95rem;">${data.explanation}</p>
+                        <div style="border-left:4px solid #34a853; background:#e6f4ea; padding:14px; border-radius:8px; color:#137333; line-height:1.65; overflow-wrap:anywhere;">
+                            <div style="font-weight:700; margin-bottom:6px;">🎉 Jawaban Tepat!</div>
+                            <div style="font-size:0.92rem; color:#1e4620; white-space:pre-line;"><strong>💡 Pembahasan Lengkap:</strong>\n${escapeHtml(q.explanation || '')}</div>
                         </div>
                     `;
                 } else {
-                    e.currentTarget.style.background = '#fce8e6';
-                    e.currentTarget.style.borderColor = '#ea4335';
+                    e.currentTarget.classList.add('wrong');
                     expl.innerHTML = `
-                        <div style="border-left:4px solid #ea4335; background:#fdf5f5; padding:15px; border-radius:6px; color:#c5221f;">
-                            <h4 style="margin:0 0 5px 0;">📌 Kurang Tepat</h4>
-                            <p style="margin:0 0 8px 0; font-size:0.95rem;">Kunci Jawaban: <strong>${data.answer}</strong></p>
-                            <p style="margin:0; font-size:0.9rem;">${data.explanation}</p>
+                        <div style="border-left:4px solid #ea4335; background:#fce8e6; padding:14px; border-radius:8px; color:#c5221f; line-height:1.65; overflow-wrap:anywhere;">
+                            <div style="font-weight:700; margin-bottom:6px;">❌ Kurang Tepat</div>
+                            <div style="margin-bottom:8px; font-size:0.92rem;"><strong>✅ Kunci Jawaban:</strong> ${escapeHtml(q.answer)}</div>
+                            <div style="font-size:0.92rem; color:#5f2120; white-space:pre-line;"><strong>💡 Pembahasan Lengkap:</strong>\n${escapeHtml(q.explanation || '')}</div>
                         </div>
                     `;
                 }
-                
+
                 nextBtn.style.display = 'block';
-                if (currentRound >= maxRounds) {
-                    nextBtn.innerText = "📊 Rangkum Skor Akhir Reading";
-                } else {
-                    nextBtn.innerText = "Pertanyaan Selanjutnya ➡️";
-                }
+                nextBtn.textContent = currentIndex + 1 >= quizzes.length
+                    ? '📊 Rangkum Skor Akhir Reading'
+                    : 'Pertanyaan Selanjutnya ➡️';
             });
         });
     }
 
     nextBtn.onclick = () => {
-        if (currentRound < maxRounds) {
-            currentRound++;
-            loadReadingSession();
+        if (currentIndex + 1 < quizzes.length) {
+            currentIndex++;
+            renderCurrentQuestion();
         } else {
             readingZone.style.display = 'none';
-            progressDiv.style.display = 'none';
+            readingTopbar.style.display = 'none';
             resultZone.style.display = 'block';
-            
-            const finalScore = Math.round((score / maxRounds) * 100);
-            
+
+            const finalScore = quizzes.length > 0 ? Math.round((score / quizzes.length) * 100) : 0;
+            const meta = getLevelMeta(selectedLevel);
             if (window.updateGlobalScore) {
                 window.updateGlobalScore('reading', finalScore);
             }
-            
+
             resultZone.innerHTML = `
-                <div style="font-size:4rem;">🎓</div>
-                <h3 style="margin:15px 0; color:var(--primary-color);">Sesi Evaluasi Reading Selesai!</h3>
-                <p style="font-size:1.2rem; margin-bottom:10px;">Tema Fokus: <strong>${currentTheme}</strong></p>
-                <div class="score-badge" style="display:inline-block; font-size:1.5rem; padding:10px 30px; margin-bottom:25px; background:var(--primary-color, #1a73e8); color:#fff; border-radius:30px; font-weight:bold;">
+                <div style="font-size:3.5rem;">🎓</div>
+                <h3 style="margin:12px 0; color:var(--primary-color);">Sesi Evaluasi Reading Selesai!</h3>
+                <p style="font-size:1rem; margin-bottom:6px; overflow-wrap:anywhere;">Level: <strong>${meta.icon} ${escapeHtml(meta.full)}</strong></p>
+                <p style="font-size:1.05rem; margin-bottom:10px; overflow-wrap:anywhere;">Tema Fokus: <strong>${escapeHtml(currentTheme)}</strong></p>
+                <div class="score-badge" style="display:inline-block; font-size:1.4rem; padding:10px 26px; margin-bottom:20px; background:var(--primary-color, #1a73e8); color:#fff; border-radius:30px; font-weight:bold;">
                     Nilai Anda: ${finalScore} / 100
                 </div>
-                <p style="color:var(--text-muted); margin-bottom:25px;">Pemahaman Anda tepat pada ${score} dari ${maxRounds} skenario artikel.</p>
-                <button id="btn-restart-reading" class="action-btn" style="width:100%; max-width:400px; padding:12px; border-radius:8px; background:#3c4043; color:white; border:none; cursor:pointer; font-weight:bold;">🔁 Ulangi Bacaan Hari Ini</button>
+                <p style="color:var(--text-muted); margin-bottom:10px;">Benar ${score} dari ${quizzes.length} pertanyaan pemahaman.</p>
+                <p style="color:#8c6d00; background:#fef7e0; border:1px solid #ffe082; border-radius:8px; padding:8px 12px; font-size:0.84rem; max-width:440px; margin:0 auto 18px auto;">
+                    🔒 Bacaan hari ini dikunci seharian penuh agar bisa diulangi sampai dikuasai. Pilihan baru terbuka otomatis besok!
+                </p>
+                <div style="display:flex; flex-direction:column; gap:10px; max-width:400px; margin:0 auto;">
+                    <button id="btn-restart-reading" class="action-btn" style="background:var(--primary-color);">🔁 Ulangi Bacaan Hari Ini</button>
+                </div>
             `;
-            
+
             container.querySelector('#btn-restart-reading').onclick = () => {
-                resultZone.style.display = 'none';
-                score = 0;
-                currentRound = 1;
-                loadReadingSession();
+                if (sessionData) openReadingLesson(sessionData);
             };
         }
     };

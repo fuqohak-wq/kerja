@@ -1,97 +1,213 @@
 import { getTodayKey, loadDailyLesson, saveDailyLesson, balanceQuizOptions } from '../services/progressStore.js';
 
+const LISTENING_LEVEL_PREF_KEY = 'inggrisku_listening_level_v1';
+const LISTENING_HISTORY_KEY = 'inggrisku_listening_history_v1';
+
+const LISTENING_LEVELS = [
+    {
+        id: 'mudah',
+        icon: '🌱',
+        title: 'Mudah',
+        cefr: 'A1–A2',
+        speechRate: 0.85,
+        desc: 'Audio santai, kalimat pendek & situasi harian bervariasi',
+        color: '#137333',
+        bg: '#e6f4ea',
+        border: '#34a853'
+    },
+    {
+        id: 'sedang',
+        icon: '📘',
+        title: 'Sedang',
+        cefr: 'B1–B2',
+        speechRate: 0.95,
+        desc: 'Kecepatan normal, percakapan kampus, perjalanan & kerja',
+        color: '#185abc',
+        bg: '#e8f0fe',
+        border: '#1a73e8'
+    },
+    {
+        id: 'sulit',
+        icon: '🔥',
+        title: 'Sulit',
+        cefr: 'C1',
+        speechRate: 1.05,
+        desc: 'Kecepatan alami, seminar, nuansa makna & inferensi',
+        color: '#b06000',
+        bg: '#fef7e0',
+        border: '#f29900'
+    }
+];
+
+const QUESTION_TYPE_LABELS = {
+    detail_fact: '🔎 Detail Fakta',
+    time_number: '⏰ Waktu / Angka',
+    who_where: '📍 Siapa / Lokasi',
+    reason_why: '❓ Alasan / Sebab',
+    next_action: '➡️ Langkah Berikutnya',
+    inference: '💡 Makna Tersirat',
+    attitude: '🎭 Nada / Sikap'
+};
+
+function escapeHtml(value) {
+    return String(value ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
+function normalizeLevel(raw) {
+    const s = String(raw || '').trim().toLowerCase();
+    if (s === 'mudah' || s === 'easy' || s === 'dasar') return 'mudah';
+    if (s === 'sulit' || s === 'hard' || s === 'lanjut') return 'sulit';
+    return 'sedang';
+}
+
+function getLevelMeta(id) {
+    return LISTENING_LEVELS.find((l) => l.id === id) || LISTENING_LEVELS[1];
+}
+
+function loadSavedLevel() {
+    try {
+        const v = localStorage.getItem(LISTENING_LEVEL_PREF_KEY);
+        if (v) return normalizeLevel(v);
+    } catch {}
+    return 'sedang';
+}
+
+function saveLevelPref(id) {
+    try {
+        localStorage.setItem(LISTENING_LEVEL_PREF_KEY, id);
+    } catch {}
+}
+
+function loadListeningHistory() {
+    try {
+        const raw = localStorage.getItem(LISTENING_HISTORY_KEY);
+        if (!raw) return [];
+        const parsed = JSON.parse(raw);
+        return Array.isArray(parsed) ? parsed.slice(-160) : [];
+    } catch {
+        return [];
+    }
+}
+
+function recordListeningHistoryLocal(items, themeEn, levelId) {
+    if (!Array.isArray(items) || items.length === 0) return loadListeningHistory();
+    const list = loadListeningHistory();
+    const seen = new Set(list.map((it) => String(it?.sig || it || '').toLowerCase()));
+    const today = getTodayKey();
+    for (const it of items) {
+        const sig = String(it?.sig || '').trim().toLowerCase().slice(0, 8);
+        if (!sig || seen.has(sig)) continue;
+        seen.add(sig);
+        list.push({
+            sig,
+            snippet: String(it?.transcript || '').replace(/\s+/g, ' ').trim().slice(0, 72),
+            theme: String(themeEn || '').slice(0, 64),
+            level: levelId,
+            date: today
+        });
+    }
+    const trimmed = list.slice(-160);
+    try {
+        localStorage.setItem(LISTENING_HISTORY_KEY, JSON.stringify(trimmed));
+    } catch {}
+    return trimmed;
+}
+
 export function renderListening(container) {
     const themes = [
         { id: 'daily', label: '💬 Percakapan Sehari-hari', en: 'Everyday English Conversation' },
         { id: 'travel', label: '✈️ Bandara & Perjalanan', en: 'Airport and Travel Conversations' },
-        { id: 'kitab', label: '📜 Nahwu & Shorof', en: 'Arabic Grammar Concepts Explained in English' },
-        { id: 'fikih', label: '⚖️ Ilmu Fikih & Hukum Islam', en: 'Islamic Jurisprudence Discussions in English' },
-        { id: 'quran', label: '📖 Al-Quran & Hadis', en: 'Quran and Hadith Studies Explained in English' },
         { id: 'office', label: '💼 Dunia Kerja & Kantor', en: 'Workplace and Office Communication' },
         { id: 'shopping', label: '🛍️ Belanja & Restoran', en: 'Shopping and Restaurant Dialogues' },
         { id: 'academic', label: '🎓 Perkuliahan & Pendidikan', en: 'University Lectures and Academic Life' },
-        { id: 'akhlak', label: '🕌 Akhlak, Tasawuf & Adab Santri', en: 'Character Building, Ethics, and Student Manners' },
-        { id: 'tarikh', label: '🏛️ Tarikh & Sejarah Peradaban Islam', en: 'History of Islamic Civilization' },
-        { id: 'dakwah', label: '🎙️ Retorika Dakwah & Public Speaking', en: 'Public Speaking and Effective Communication' },
-        { id: 'pesantren', label: '🏰 Kehidupan & Manajemen Pesantren', en: 'Boarding School Life and Management' },
-        { id: 'muamalah', label: '🤝 Ekonomi Syariah & Muamalah', en: 'Ethical Finance and Islamic Economics' },
-        { id: 'tajwid', label: '🎙️ Seni Qira\'ah & Ilmu Tajwid', en: 'Recitation Arts and Vocal Discipline' },
-        { id: 'research', label: '📚 Penulisan Jurnal & Metodologi', en: 'Research Methodology and Academic Writing' },
-        { id: 'seminar', label: '🎤 Konferensi & Seminar Internasional', en: 'International Conferences and Seminars' },
-        { id: 'health', label: '🩺 Kesehatan & Thibbun Nabawi', en: 'Health, Wellness, and Traditional Medicine' },
-        { id: 'technology', label: '💻 Sains & Teknologi Digital', en: 'Science and Digital Technology' }
+        { id: 'seminar', label: '🎤 Konferensi & Seminar', en: 'International Conferences and Seminars' },
+        { id: 'research', label: '📚 Jurnal & Metodologi', en: 'Research Methodology and Academic Writing' },
+        { id: 'health', label: '🩺 Kesehatan & Klinik', en: 'Health, Wellness, and Clinic Conversations' },
+        { id: 'tech', label: '💻 Sains & Teknologi Digital', en: 'Science and Digital Technology' },
+        { id: 'tarikh', label: '🏛️ Tarikh & Peradaban Islam', en: 'History of Islamic Civilization' },
+        { id: 'fikih', label: '⚖️ Fikih & Hukum Islam', en: 'Islamic Jurisprudence Discussions in English' },
+        { id: 'quran', label: '📖 Al-Quran & Hadis', en: 'Quran and Hadith Studies Explained in English' },
+        { id: 'akhlak', label: '🕌 Akhlak & Adab Santri', en: 'Character Building, Ethics, and Student Manners' },
+        { id: 'dakwah', label: '🎙️ Public Speaking & Dakwah', en: 'Public Speaking and Effective Communication' },
+        { id: 'pesantren', label: '🏰 Kehidupan Pesantren', en: 'Boarding School Life and Management' },
+        { id: 'muamalah', label: '🤝 Ekonomi Syariah', en: 'Ethical Finance and Islamic Economics' },
+        { id: 'kitab', label: '📜 Nahwu & Shorof', en: 'Arabic Grammar Concepts Explained in English' },
+        { id: 'tajwid', label: '🎵 Seni Qira\'ah & Tajwid', en: 'Recitation Arts and Vocal Discipline' }
     ];
 
-    function hasIndonesianText(value) {
-        const s = String(value || '').trim();
-        if (!s) return false;
-        if (/^\s*(siapakah|siapa|apakah|bagaimana|mengapa|kenapa|dimana|di mana|kapan|berapa|manakah|sebutkan|jelaskan|pilihlah|tuliskan)\b/i.test(s)) {
-            return true;
-        }
-        const matches = s.match(/\b(siapakah|siapa|apakah|bagaimana|mengapa|kenapa|dimana|kapan|berapa|manakah|yang|dari|dalam|adalah|merupakan|tidak|bukan|dengan|untuk|pada|mendirikan|sebutkan|jelaskan|pilihlah|tersebut|karena|berikut|jawaban|percakapan|kalimat|antara|di atas|kota|berarti|menjelaskan|menjawab|meminta|lebih sedikit)\b/gi);
-        return Array.isArray(matches) && matches.length >= 2;
-    }
-
-    function hasIndonesianLeak(data) {
-        const list = Array.isArray(data?.items) ? data.items : [];
-        return list.some((item) => {
-            if (!item || typeof item !== 'object') return false;
-            if (hasIndonesianText(item.transcript) || hasIndonesianText(item.question) || hasIndonesianText(item.answer)) {
-                return true;
-            }
-            return Array.isArray(item.options) && item.options.some((opt) => hasIndonesianText(opt));
-        });
-    }
-
     const today = getTodayKey();
+    let activeLevel = loadSavedLevel();
+    let activeThemeObj = themes[0];
     let currentRound = 0;
     let score = 0;
     let quizItems = [];
-    let currentThemeLabel = "";
 
     container.innerHTML = `
-        <div class="welcome-section" style="text-align:center; margin-bottom:20px;">
+        <div class="welcome-section" style="text-align:center; margin-bottom:16px;">
             <h2>🎧 AI Listening Academy</h2>
-            <p style="color:var(--text-muted, #5f6368);">Pilih tema percakapan atau kajian di bawah ini untuk melatih pendengaran bahasa Inggris Anda.</p>
+            <p style="color:var(--text-muted, #5f6368);">Pilihan pertama hari ini dikunci seharian penuh di Web &amp; Telegram agar bisa diulangi sampai dikuasai. Besok otomatis tersedia audio baru (anti-ulang)!</p>
         </div>
 
         <div class="listening-container" style="max-width:850px; margin:0 auto; padding:10px;">
-            <div id="theme-selector" style="display:grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap:12px; margin-bottom:25px;">
-                ${themes.map(t => `
-                    <button class="option-btn theme-btn" data-theme="${t.en}" data-label="${t.label}" style="
-                        text-align:left; padding:12px 16px; border-radius:10px; border:1px solid #dadce0; 
-                        background:#fff; cursor:pointer; font-weight:500; font-size:0.95rem;
-                        box-shadow: 0 1px 3px rgba(0,0,0,0.05);
-                    ">${t.label}</button>
-                `).join('')}
+            <div id="listening-setup-zone" style="display:none;">
+                <div style="margin-bottom:16px; background:#fff; padding:16px; border-radius:12px; border:1px solid #dadce0;">
+                    <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:6px; margin-bottom:10px;">
+                        <p style="margin:0; font-size:0.88rem; font-weight:700; color:#3c4043;">🎚️ 1. Pilih Tingkat Kesulitan Audio:</p>
+                        <span id="listening-memory-badge" style="font-size:0.74rem; font-weight:600; color:#5f6368; background:#f1f3f4; padding:3px 9px; border-radius:999px;"></span>
+                    </div>
+                    <div id="listening-level-picker" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(175px, 1fr)); gap:10px;"></div>
+                </div>
+
+                <div style="background:#fff; padding:16px; border-radius:12px; border:1px solid #dadce0;">
+                    <p style="margin:0 0 12px 0; font-size:0.88rem; font-weight:700; color:#3c4043;">🎯 2. Pilih Tema Percakapan Hari Ini (Dikunci Seharian Penuh):</p>
+                    <div id="theme-selector" style="display:grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap:10px;">
+                        ${themes.map(t => `
+                            <button type="button" class="option-btn theme-btn" data-id="${t.id}" data-theme="${escapeHtml(t.en)}" data-label="${escapeHtml(t.label)}" style="
+                                text-align:left; padding:11px 14px; border-radius:10px; border:1px solid #dadce0; 
+                                background:#fff; cursor:pointer; font-weight:500; font-size:0.9rem;
+                                box-shadow: 0 1px 2px rgba(0,0,0,0.04);
+                            ">${escapeHtml(t.label)}</button>
+                        `).join('')}
+                    </div>
+                </div>
             </div>
 
-            <div id="listening-loading" style="display:none; text-align:center; margin:40px 0; color:var(--primary-color, #1a73e8);">
+            <div id="listening-loading" style="display:block; text-align:center; margin:40px 0; color:var(--primary-color, #1a73e8);">
                 <div class="spinner" style="border:4px solid #f3f3f3; border-top:4px solid #1a73e8; border-radius:50%; width:35px; height:35px; animation:spin 1s linear infinite; margin:0 auto 15px auto;"></div>
-                <p id="loading-status-text" style="font-weight:bold; margin:0;">⏳ AI sedang menyusun 10 paket soal percakapan...</p>
+                <p id="loading-status-text" style="font-weight:bold; margin:0;">⏳ Memeriksa audio Listening hari ini...</p>
                 <style>@keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }</style>
             </div>
 
             <div id="listening-zone" style="display:none;">
-                <div id="quiz-progress" style="font-weight:bold; color:var(--primary-color, #1a73e8); margin-bottom:15px; text-align:center; font-size:1.1rem;"></div>
+                <div style="background:#fef7e0; color:#8c6d00; border:1px solid #ffe082; border-radius:10px; padding:9px 12px; font-size:0.82rem; font-weight:600; margin-bottom:12px;">
+                    🔒 <strong>Terkunci Hari Ini (${escapeHtml(today)})</strong> — Audio &amp; soal ini tetap sama seharian penuh di Web &amp; Telegram agar bisa diulangi sampai dikuasai. Besok terbuka pilihan &amp; audio baru (anti-ulang)!
+                </div>
+                <div id="quiz-progress" style="font-weight:bold; color:var(--primary-color, #1a73e8); margin-bottom:12px; text-align:center; font-size:0.98rem;"></div>
                 
-                <div style="background:#fff; border:1px solid #dadce0; border-radius:12px; padding:25px; text-align:center; margin-bottom:20px; box-shadow:0 2px 5px rgba(0,0,0,0.03);">
-                    <button id="btn-play-audio" style="background:#1a73e8; color:white; border:none; padding:14px 28px; border-radius:30px; font-weight:bold; cursor:pointer; font-size:1.05rem; box-shadow: 0 2px 6px rgba(26,115,232,0.3);">
+                <div style="background:#fff; border:1px solid #dadce0; border-radius:12px; padding:22px; text-align:center; margin-bottom:18px; box-shadow:0 2px 5px rgba(0,0,0,0.03);">
+                    <button type="button" id="btn-play-audio" style="background:#1a73e8; color:white; border:none; padding:13px 26px; border-radius:30px; font-weight:bold; cursor:pointer; font-size:1.02rem; box-shadow: 0 2px 6px rgba(26,115,232,0.3);">
                         🔊 Putar Audio Percakapan
                     </button>
-                    <p id="audio-status" style="font-size:0.9rem; color:#5f6368; margin-top:10px; margin-bottom:0;">Klik tombol di atas untuk mendengarkan audio.</p>
+                    <p id="audio-status" style="font-size:0.86rem; color:#5f6368; margin-top:10px; margin-bottom:0;">Klik tombol di atas untuk mendengarkan audio (kecepatan menyesuaikan level).</p>
                 </div>
 
-                <div id="quiz-box" style="background:#f8f9fa; border:1px solid #dadce0; padding:20px; border-radius:12px; text-align:left;"></div>
+                <div id="quiz-box" style="background:#f8f9fa; border:1px solid #dadce0; padding:18px; border-radius:12px; text-align:left;"></div>
 
-                <button id="btn-next-listening" class="action-btn" style="background:var(--primary-color, #1a73e8); color:white; border:none; padding:12px; border-radius:8px; font-weight:bold; display:none; margin:20px auto 0 auto; width:100%; max-width:400px; cursor:pointer;">Soal Selanjutnya ➡️</button>
+                <button type="button" id="btn-next-listening" class="action-btn" style="background:var(--primary-color, #1a73e8); color:white; border:none; padding:12px; border-radius:8px; font-weight:bold; display:none; margin:18px auto 0 auto; width:100%; max-width:400px; cursor:pointer;">Soal Selanjutnya ➡️</button>
             </div>
 
             <div id="result-zone" style="display:none; text-align:center; padding:30px 10px;"></div>
         </div>
     `;
 
-    const themeSelector = container.querySelector('#theme-selector');
+    const setupZone = container.querySelector('#listening-setup-zone');
+    const levelPicker = container.querySelector('#listening-level-picker');
+    const memoryBadge = container.querySelector('#listening-memory-badge');
     const themeButtons = container.querySelectorAll('.theme-btn');
     const loadingDiv = container.querySelector('#listening-loading');
     const loadingStatusText = container.querySelector('#loading-status-text');
@@ -103,98 +219,161 @@ export function renderListening(container) {
     const nextBtn = container.querySelector('#btn-next-listening');
     const resultZone = container.querySelector('#result-zone');
 
-    function startPack(data, fallbackTheme) {
-        quizItems = balanceQuizOptions(data.items || [], `${today}:listening`);
-        currentThemeLabel = data.theme || fallbackTheme || 'Materi Harian';
+    function updateMemoryBadge() {
+        if (!memoryBadge) return;
+        const count = loadListeningHistory().length;
+        memoryBadge.textContent = count > 0 ? `🧠 ${count} skenario tersimpan (anti-ulang)` : '🧠 Anti-ulang aktif';
+    }
+
+    function renderLevelButtons() {
+        levelPicker.innerHTML = LISTENING_LEVELS.map((lvl) => {
+            const isActive = lvl.id === activeLevel;
+            return `
+                <button
+                    type="button"
+                    class="listening-level-btn"
+                    data-level="${lvl.id}"
+                    style="text-align:left; padding:12px 14px; border-radius:10px; cursor:pointer; transition:all 0.15s ease; border:2px solid ${isActive ? lvl.border : '#dadce0'}; background:${isActive ? lvl.bg : '#fff'}; color:${isActive ? lvl.color : '#202124'};"
+                >
+                    <div style="display:flex; align-items:center; justify-content:space-between; gap:6px; margin-bottom:4px;">
+                        <span style="font-weight:700; font-size:0.96rem;">${lvl.icon} ${lvl.title}</span>
+                        <span style="font-size:0.72rem; font-weight:700; padding:2px 7px; border-radius:999px; background:${isActive ? '#fff' : '#f1f3f4'}; color:${isActive ? lvl.color : '#5f6368'};">${lvl.cefr}</span>
+                    </div>
+                    <div style="font-size:0.78rem; line-height:1.35; color:${isActive ? lvl.color : '#5f6368'};">${lvl.desc}</div>
+                </button>
+            `;
+        }).join('');
+
+        levelPicker.querySelectorAll('.listening-level-btn').forEach((btn) => {
+            btn.onclick = () => {
+                activeLevel = normalizeLevel(btn.getAttribute('data-level'));
+                saveLevelPref(activeLevel);
+                renderLevelButtons();
+            };
+        });
+    }
+
+    renderLevelButtons();
+    updateMemoryBadge();
+
+    function showSetup() {
+        if ('speechSynthesis' in window) window.speechSynthesis.cancel();
+        loadingDiv.style.display = 'none';
+        listeningZone.style.display = 'none';
+        resultZone.style.display = 'none';
+        setupZone.style.display = 'block';
+        updateMemoryBadge();
+    }
+
+    let lastPackPayload = null;
+
+    function startPack(data, themeObj) {
+        lastPackPayload = data;
+        const meta = getLevelMeta(normalizeLevel(data.level || activeLevel));
+        activeLevel = meta.id;
+        saveLevelPref(activeLevel);
+        quizItems = balanceQuizOptions(data.items || [], `${today}:listening:${meta.id}:${themeObj.id}`);
+        activeThemeObj = themeObj;
         currentRound = 0;
         score = 0;
-        themeSelector.style.display = 'none';
+        setupZone.style.display = 'none';
         loadingDiv.style.display = 'none';
+        resultZone.style.display = 'none';
         listeningZone.style.display = 'block';
         loadQuestion(currentRound);
     }
 
-    async function fetchAndLockEnglishListening(themeEn, displayLabel, forceRefresh = false) {
-        themeSelector.style.display = 'none';
+    (async () => {
+        const locked = await loadDailyLesson('listening').catch(() => null);
+        if (locked && Array.isArray(locked.items) && locked.items.length > 0) {
+            const matchedTheme = themes.find((t) => t.id === locked.themeId) || {
+                id: locked.themeId || 'daily',
+                en: locked.theme || 'Everyday English Conversation',
+                label: locked.themeLabel || locked.theme || 'Listening Harian'
+            };
+            startPack(locked, matchedTheme);
+        } else {
+            showSetup();
+        }
+    })();
+
+    async function fetchListeningPack(themeObj) {
+        activeThemeObj = themeObj;
+        const meta = getLevelMeta(activeLevel);
+        setupZone.style.display = 'none';
+        listeningZone.style.display = 'none';
+        resultZone.style.display = 'none';
         loadingDiv.style.display = 'block';
-        const maxRetries = 2;
+        loadingStatusText.innerText = `⏳ Menyusun audio BARU (${meta.icon} ${meta.title} • ${themeObj.label})...`;
+
+        const history = loadListeningHistory();
+        const excludeSigs = history.map((h) => h?.sig).filter(Boolean);
+
+        const maxRetries = 1;
         let attempt = 0;
         let success = false;
-
         while (attempt <= maxRetries && !success) {
             try {
                 attempt++;
-                if (attempt > 1) {
-                    loadingStatusText.innerText = `⏳ Mencoba menghubungkan ulang ke AI (Percobaan ${attempt}/${maxRetries + 1})...`;
-                } else {
-                    loadingStatusText.innerText = forceRefresh
-                        ? "⏳ Memperbarui paket Listening hari ini ke Bahasa Inggris penuh..."
-                        : "⏳ AI sedang menyusun 10 soal Listening full Bahasa Inggris...";
-                }
-
                 const res = await fetch('/api/listening', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ theme: themeEn, date: today, forceRefresh })
+                    body: JSON.stringify({
+                        themeId: themeObj.id,
+                        theme: themeObj.en,
+                        level: activeLevel,
+                        date: today,
+                        excludeSigs,
+                        history
+                    })
                 });
-
                 const data = await res.json();
-                if (!res.ok) throw new Error(data.error || "Gagal menghubungi AI.");
-
-                if (!Array.isArray(data.items) || data.items.length === 0) {
-                    throw new Error("Materi dari AI tidak lengkap.");
+                if (!res.ok || !Array.isArray(data.items) || data.items.length === 0) {
+                    throw new Error(data.error || 'Materi listening tidak lengkap.');
                 }
 
-                const lockedPayload = {
+                const resolvedTheme = themes.find((t) => t.id === (data.themeId || themeObj.id)) || {
+                    id: data.themeId || themeObj.id,
+                    en: data.theme || themeObj.en,
+                    label: data.themeLabel || themeObj.label
+                };
+                const payload = {
                     date: today,
-                    theme: data.theme || themeEn || displayLabel,
+                    level: normalizeLevel(data.level || activeLevel),
+                    levelLabel: data.levelLabel || `${meta.title} (${meta.cefr})`,
+                    themeId: resolvedTheme.id,
+                    theme: resolvedTheme.en,
+                    themeLabel: resolvedTheme.label,
                     items: data.items
                 };
-                await saveDailyLesson('listening', lockedPayload);
-                startPack(lockedPayload, data.theme || themeEn || displayLabel);
+                recordListeningHistoryLocal(data.items, payload.theme, payload.level);
+                await saveDailyLesson('listening', payload);
+                updateMemoryBadge();
+                startPack(payload, resolvedTheme);
                 success = true;
-
             } catch (err) {
-                console.warn(`[Client Retry Warning] Percobaan ke-${attempt} gagal:`, err.message);
-
                 if (attempt > maxRetries) {
                     loadingDiv.style.display = 'none';
-                    alert(`⚠️ Kendala AI:\n${err.message}\n\nSilakan klik tombol tema sekali lagi.`);
-                    themeSelector.style.display = 'grid';
+                    setupZone.style.display = 'block';
+                    const errEl = document.createElement('p');
+                    errEl.style.cssText = 'color:#c5221f; text-align:center; font-weight:600; margin-top:10px;';
+                    errEl.textContent = `⚠️ Gagal memuat audio: ${err.message}. Silakan coba klik tema lagi.`;
+                    setupZone.prepend(errEl);
+                    setTimeout(() => errEl.remove(), 5000);
                 } else {
-                    await new Promise(resolve => setTimeout(resolve, 1200));
+                    loadingStatusText.innerText = '⏳ Menghubungkan ulang ke AI...';
+                    await new Promise((r) => setTimeout(r, 900));
                 }
             }
         }
     }
 
-    async function initDailyListening() {
-        const locked = await loadDailyLesson('listening');
-        if (locked && Array.isArray(locked.items) && locked.items.length > 0) {
-            if (hasIndonesianLeak(locked)) {
-                console.warn('[Listening] Detected Indonesian text in cached lesson; regenerating full English set...');
-                await fetchAndLockEnglishListening(locked.theme || 'Everyday English Conversation', locked.theme || 'Everyday English Conversation', true);
-                return;
-            }
-            startPack(locked, locked.theme);
-        }
-    }
-    initDailyListening();
-
-    themeButtons.forEach(btn => {
-        btn.addEventListener('click', async (e) => {
-            const themeEn = e.currentTarget.getAttribute('data-theme');
-            const displayLabel = e.currentTarget.getAttribute('data-label') || themeEn;
-            currentThemeLabel = themeEn;
-
-            const locked = await loadDailyLesson('listening');
-            if (locked && Array.isArray(locked.items) && locked.items.length > 0 && !hasIndonesianLeak(locked)) {
-                startPack(locked, locked.theme || themeEn);
-                return;
-            }
-
-            const needRefresh = Boolean(locked && hasIndonesianLeak(locked));
-            await fetchAndLockEnglishListening(themeEn, displayLabel, needRefresh);
+    themeButtons.forEach((btn) => {
+        btn.addEventListener('click', () => {
+            const id = btn.getAttribute('data-id') || 'daily';
+            const en = btn.getAttribute('data-theme') || 'Everyday English Conversation';
+            const label = btn.getAttribute('data-label') || en;
+            fetchListeningPack({ id, en, label });
         });
     });
 
@@ -202,106 +381,125 @@ export function renderListening(container) {
         if ('speechSynthesis' in window) window.speechSynthesis.cancel();
         nextBtn.style.display = 'none';
         const item = quizItems[idx];
+        const meta = getLevelMeta(activeLevel);
+        const typeLabel = QUESTION_TYPE_LABELS[item.type] || '🎧 Listening';
 
-        progressDiv.innerText = `🔒 Listening Hari Ini (${today}) • Soal ${idx + 1}/${quizItems.length} [Skor: ${score}]`;
-        audioStatus.innerText = "Klik tombol di atas untuk mendengarkan audio.";
+        progressDiv.innerText = `${meta.icon} ${meta.title} • ${activeThemeObj.label} • Soal ${idx + 1}/${quizItems.length} [Skor: ${score}]`;
+        audioStatus.innerText = `Klik tombol di atas untuk mendengarkan (kecepatan ${meta.speechRate}x).`;
 
         playAudioBtn.onclick = () => {
             if ('speechSynthesis' in window) {
                 window.speechSynthesis.cancel();
                 const utterance = new SpeechSynthesisUtterance(item.transcript);
                 utterance.lang = 'en-US';
-                utterance.rate = 0.88;
-                
-                utterance.onstart = () => { audioStatus.innerText = "🗣️ AI sedang memutar percakapan..."; };
-                utterance.onend = () => { audioStatus.innerText = "✅ Selesai diputar. Silakan pilih jawaban."; };
-                
+                utterance.rate = meta.speechRate;
+                utterance.onstart = () => { audioStatus.innerText = '🗣️ AI sedang memutar percakapan...'; };
+                utterance.onend = () => { audioStatus.innerText = '✅ Selesai diputar. Silakan pilih jawaban.'; };
                 window.speechSynthesis.speak(utterance);
             } else {
-                alert("Browser tidak mendukung pemutaran suara.");
+                audioStatus.innerText = 'Browser ini tidak mendukung pemutaran suara.';
             }
         };
 
         quizBox.innerHTML = `
-            <p style="font-size:1.1rem; margin-bottom:15px; font-weight:bold; color:#202124;">${item.question}</p>
+            <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:6px; margin-bottom:10px;">
+                <span style="font-size:0.76rem; font-weight:700; color:${meta.color}; background:${meta.bg}; border:1px solid ${meta.border}; padding:2px 9px; border-radius:999px;">${escapeHtml(meta.icon)} ${escapeHtml(meta.title)} (${escapeHtml(meta.cefr)})</span>
+                <span style="font-size:0.74rem; font-weight:700; color:#3c4043; background:#fff; border:1px solid #dadce0; padding:2px 9px; border-radius:999px;">${escapeHtml(typeLabel)}</span>
+            </div>
+            <p style="font-size:1.05rem; margin:0 0 14px 0; font-weight:bold; color:#202124;">${escapeHtml(item.question)}</p>
             <div style="display:flex; flex-direction:column; gap:10px;">
-                ${item.options.map((opt, oIdx) => `
-                    <button class="option-btn listen-opt" data-val="${opt.replace(/"/g, '&quot;')}" style="
-                        text-align:left; padding:12px 15px; width:100%; border:1px solid #ccc; 
-                        border-radius:8px; background:#fff; cursor:pointer; font-size:0.95rem;
-                    "><strong style="color:#1a73e8; margin-right:6px;">${String.fromCharCode(65 + oIdx)}.</strong>${opt}</button>
+                ${(item.options || []).map((opt, oIdx) => `
+                    <button type="button" class="option-btn listen-opt" data-idx="${oIdx}" style="
+                        text-align:left; padding:11px 14px; width:100%; border:1px solid #ccc; 
+                        border-radius:8px; background:#fff; cursor:pointer; font-size:0.94rem; box-sizing:border-box;
+                    "><strong style="color:#1a73e8; margin-right:6px;">${String.fromCharCode(65 + oIdx)}.</strong>${escapeHtml(opt)}</button>
                 `).join('')}
             </div>
-            <div id="quiz-explanation" style="margin-top:20px;"></div>
+            <div id="quiz-explanation" style="margin-top:16px;"></div>
         `;
 
         const optBtns = quizBox.querySelectorAll('.listen-opt');
-        optBtns.forEach(btn => {
+        optBtns.forEach((btn) => {
             btn.onclick = (e) => {
-                optBtns.forEach(b => b.disabled = true);
-                const selected = e.currentTarget.getAttribute('data-val');
+                optBtns.forEach((b, oIdx) => {
+                    b.disabled = true;
+                    if (item.options[oIdx] === item.answer) {
+                        b.style.background = '#e6f4ea';
+                        b.style.borderColor = '#34a853';
+                    }
+                });
+                const pickedIdx = Number(e.currentTarget.getAttribute('data-idx'));
+                const selected = item.options[pickedIdx];
                 const explBox = quizBox.querySelector('#quiz-explanation');
+                const transcriptHtml = `<div style="margin-top:8px; font-size:0.86rem; color:#3c4043; background:#fff; border:1px dashed #dadce0; padding:8px 10px; border-radius:6px;"><strong>📝 Transkrip:</strong> "${escapeHtml(item.transcript)}"</div>`;
 
                 if (selected === item.answer) {
-                    score += 10;
-                    e.currentTarget.style.background = '#e6f4ea';
-                    e.currentTarget.style.borderColor = '#34a853';
+                    score += Math.round(100 / quizItems.length);
                     explBox.innerHTML = `
-                        <div style="border-left:4px solid #34a853; background:#f4faf6; padding:14px; border-radius:8px; color:#137333;">
-                            <strong>🎉 Jawaban Benar!</strong><br>${item.explanation}
+                        <div style="border-left:4px solid #34a853; background:#f4faf6; padding:12px 14px; border-radius:8px; color:#137333;">
+                            <strong>🎉 Jawaban Benar!</strong><br>${escapeHtml(item.explanation)}${transcriptHtml}
                         </div>
                     `;
                 } else {
                     e.currentTarget.style.background = '#fce8e6';
                     e.currentTarget.style.borderColor = '#ea4335';
                     explBox.innerHTML = `
-                        <div style="border-left:4px solid #ea4335; background:#fdf5f5; padding:14px; border-radius:8px; color:#c5221f;">
-                            <strong>📌 Kurang Tepat.</strong><br>Jawaban yang benar: <strong>${item.answer}</strong><br><small style="margin-top:4px; display:block;">Pembahasan: ${item.explanation}</small>
+                        <div style="border-left:4px solid #ea4335; background:#fdf5f5; padding:12px 14px; border-radius:8px; color:#c5221f;">
+                            <strong>📌 Kurang Tepat.</strong><br>Jawaban benar: <strong>${escapeHtml(item.answer)}</strong><br><span style="color:#5f2120; display:block; margin-top:4px;">${escapeHtml(item.explanation)}</span>${transcriptHtml}
                         </div>
                     `;
                 }
 
                 nextBtn.style.display = 'block';
-                if (currentRound >= quizItems.length - 1) {
-                    nextBtn.innerText = "📊 Selesai & Rangkum Skor Akhir";
-                } else {
-                    nextBtn.innerText = "Soal Selanjutnya ➡️";
-                }
+                nextBtn.innerText = currentRound >= quizItems.length - 1
+                    ? '📊 Selesai & Rangkum Skor Akhir'
+                    : 'Soal Selanjutnya ➡️';
             };
         });
     }
 
     nextBtn.onclick = () => {
         if ('speechSynthesis' in window) window.speechSynthesis.cancel();
-        
         currentRound++;
         if (currentRound < quizItems.length) {
             loadQuestion(currentRound);
         } else {
+            const finalScore = Math.min(100, score);
             listeningZone.style.display = 'none';
             resultZone.style.display = 'block';
-
             if (window.updateGlobalScore) {
-                window.updateGlobalScore('listening', score);
+                window.updateGlobalScore('listening', finalScore);
             }
+            const meta = getLevelMeta(activeLevel);
+            const hist = recordListeningHistoryLocal(quizItems, activeThemeObj.en, activeLevel);
+            fetch('/api/listening', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    action: 'recordHistory',
+                    level: activeLevel,
+                    theme: activeThemeObj.en,
+                    items: quizItems,
+                    history: hist
+                })
+            }).catch(() => {});
 
             resultZone.innerHTML = `
-                <div style="font-size:4rem; margin-bottom:10px;">🎓</div>
-                <h3 style="margin:10px 0; color:var(--primary-color, #1a73e8);">Sesi Evaluasi Listening Selesai!</h3>
-                <p style="font-size:1.1rem; margin-bottom:15px; color:#5f6368;">Materi Fokus: <strong>${currentThemeLabel}</strong></p>
-                <div class="score-badge" style="display:inline-block; font-size:1.6rem; padding:12px 35px; margin-bottom:25px; background:#1a73e8; color:#fff; border-radius:30px; font-weight:bold;">
-                    Nilai Anda: ${score} / 100
+                <div style="font-size:3.5rem; margin-bottom:10px;">🎓</div>
+                <h3 style="margin:8px 0; color:var(--primary-color, #1a73e8);">Sesi Listening ${escapeHtml(meta.title)} Selesai!</h3>
+                <p style="font-size:1rem; margin-bottom:14px; color:#5f6368;">Tema: <strong>${escapeHtml(activeThemeObj.label)}</strong></p>
+                <div class="score-badge" style="display:inline-block; font-size:1.5rem; padding:11px 32px; margin-bottom:14px; background:#1a73e8; color:#fff; border-radius:30px; font-weight:bold;">
+                    Nilai Anda: ${finalScore} / 100
                 </div>
-                <br>
-                <button id="btn-restart-listening" class="action-btn" style="width:100%; max-width:350px; padding:12px; border-radius:8px; background:#3c4043; color:white; border:none; cursor:pointer; font-weight:bold;">🔁 Ulangi Listening Hari Ini</button>
+                <p style="font-size:0.84rem; color:#8c6d00; background:#fef7e0; border:1px solid #ffe082; border-radius:8px; padding:8px 12px; max-width:460px; margin:0 auto 18px auto;">
+                    🔒 Audio hari ini dikunci seharian penuh agar bisa diulangi sampai dikuasai. Besok otomatis tersedia pilihan &amp; audio baru (anti-ulang)!
+                </p>
+                <div style="display:flex; gap:10px; justify-content:center; flex-wrap:wrap;">
+                    <button type="button" id="btn-repeat-listening-today" style="padding:11px 20px; border-radius:8px; background:${meta.border}; color:white; border:none; cursor:pointer; font-weight:bold;">🔁 Ulangi Audio Hari Ini</button>
+                </div>
             `;
-
-            container.querySelector('#btn-restart-listening').onclick = () => {
-                resultZone.style.display = 'none';
-                currentRound = 0;
-                score = 0;
-                listeningZone.style.display = 'block';
-                loadQuestion(0);
+            container.querySelector('#btn-repeat-listening-today').onclick = () => {
+                if (lastPackPayload) startPack(lastPackPayload, activeThemeObj);
             };
         }
     };

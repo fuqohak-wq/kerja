@@ -1,5 +1,6 @@
 import crypto from 'crypto';
 import fs from 'fs';
+import { spawn } from 'child_process';
 import { getDailyMotivation } from './handlers/motivation.js';
 import { submitScoreToGoogleSheet } from './handlers/submit-score.js';
 import vocabHandler, {
@@ -1489,7 +1490,96 @@ export async function sendMessage(chatId, text, replyMarkup = null) {
   return telegramApi('sendMessage', payload);
 }
 
-export async function sendAudioBuffer(chatId, buffer, filename = 'reply.wav', caption = '', replyMarkup = null, title = 'Inggrisku AI Reply') {
+export async function deleteMessageSafe(chatId, messageId) {
+  const mid = Number(messageId) || 0;
+  if (!chatId || mid <= 0) return false;
+  try {
+    await telegramApi('deleteMessage', {
+      chat_id: String(chatId),
+      message_id: mid
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function getWavDurationSeconds(wavBuf) {
+  try {
+    if (!Buffer.isBuffer(wavBuf) || wavBuf.length < 44) return 0;
+    if (wavBuf.toString('ascii', 0, 4) !== 'RIFF' || wavBuf.toString('ascii', 8, 12) !== 'WAVE') return 0;
+    let offset = 12;
+    let byteRate = 0;
+    let dataSize = 0;
+    while (offset + 8 <= wavBuf.length) {
+      const chunkId = wavBuf.toString('ascii', offset, offset + 4);
+      const chunkSize = wavBuf.readUInt32LE(offset + 4);
+      if (chunkId === 'fmt ' && chunkSize >= 16 && offset + 24 <= wavBuf.length) {
+        byteRate = wavBuf.readUInt32LE(offset + 16);
+      } else if (chunkId === 'data') {
+        dataSize = Math.min(chunkSize, wavBuf.length - (offset + 8));
+        break;
+      }
+      offset += 8 + chunkSize + (chunkSize % 2);
+    }
+    if (byteRate > 0 && dataSize > 0) {
+      return Math.max(1, Math.round(dataSize / byteRate));
+    }
+    return 0;
+  } catch {
+    return 0;
+  }
+}
+
+function convertWavToOggOpus(wavBuffer, timeoutMs = 8000) {
+  return new Promise((resolve, reject) => {
+    const proc = spawn('ffmpeg', [
+      '-hide_banner',
+      '-loglevel', 'error',
+      '-i', 'pipe:0',
+      '-c:a', 'libopus',
+      '-b:a', '24k',
+      '-vbr', 'on',
+      '-compression_level', '10',
+      '-application', 'voip',
+      '-ar', '16000',
+      '-ac', '1',
+      '-f', 'ogg',
+      'pipe:1'
+    ]);
+    const chunks = [];
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      try { proc.kill('SIGKILL'); } catch {}
+      reject(new Error('ffmpeg opus timeout'));
+    }, timeoutMs);
+
+    proc.stdout.on('data', (chunk) => chunks.push(chunk));
+    proc.on('error', (err) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      reject(err);
+    });
+    proc.on('close', (code) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      const out = Buffer.concat(chunks);
+      if (code === 0 && out.length > 0 && out.slice(0, 4).toString('ascii') === 'OggS') {
+        resolve(out);
+      } else {
+        reject(new Error(`ffmpeg opus failed (code ${code})`));
+      }
+    });
+    proc.stdin.on('error', () => {});
+    proc.stdin.end(wavBuffer);
+  });
+}
+
+export async function sendAudioBuffer(chatId, buffer, filename = 'reply.wav', caption = '', replyMarkup = null, title = 'Inggrisku AI Reply', options = {}) {
   const token = getBotToken();
   if (!token) throw new Error('TELEGRAM_BOT_TOKEN belum disetel.');
 
@@ -1499,6 +1589,7 @@ export async function sendAudioBuffer(chatId, buffer, filename = 'reply.wav', ca
   form.append('performer', 'Inggrisku');
   if (caption) form.append('caption', String(caption).slice(0, 1000));
   if (replyMarkup) form.append('reply_markup', JSON.stringify(replyMarkup));
+  if (options?.protectContent) form.append('protect_content', 'true');
   form.append('audio', new Blob([buffer], { type: 'audio/wav' }), filename);
 
   const res = await fetch(`https://api.telegram.org/bot${token}/sendAudio`, {
@@ -1507,6 +1598,30 @@ export async function sendAudioBuffer(chatId, buffer, filename = 'reply.wav', ca
   });
   const data = await res.json().catch(() => ({ ok: false, description: 'Invalid JSON response' }));
   if (!data.ok) throw new Error(data.description || 'Telegram sendAudio error');
+  return data.result;
+}
+
+export async function sendVoiceBuffer(chatId, wavBuffer, caption = '', replyMarkup = null, options = {}) {
+  const token = getBotToken();
+  if (!token) throw new Error('TELEGRAM_BOT_TOKEN belum disetel.');
+
+  const duration = getWavDurationSeconds(wavBuffer);
+  const oggBuffer = await convertWavToOggOpus(wavBuffer);
+
+  const form = new FormData();
+  form.append('chat_id', String(chatId));
+  if (duration > 0) form.append('duration', String(duration));
+  if (caption) form.append('caption', String(caption).slice(0, 1000));
+  if (replyMarkup) form.append('reply_markup', JSON.stringify(replyMarkup));
+  if (options?.protectContent !== false) form.append('protect_content', 'true');
+  form.append('voice', new Blob([oggBuffer], { type: 'audio/ogg' }), 'listening.ogg');
+
+  const res = await fetch(`https://api.telegram.org/bot${token}/sendVoice`, {
+    method: 'POST',
+    body: form
+  });
+  const data = await res.json().catch(() => ({ ok: false, description: 'Invalid JSON response' }));
+  if (!data.ok) throw new Error(data.description || 'Telegram sendVoice error');
   return data.result;
 }
 
@@ -1519,6 +1634,8 @@ async function downloadTelegramFileBase64(fileId) {
   const arrBuf = await fileRes.arrayBuffer();
   return Buffer.from(arrBuf).toString('base64');
 }
+
+const MENU_HOME_BUTTON = { text: '🏠 Menu Utama', callback_data: 'cmd:menu' };
 
 function mainMenuKeyboard() {
   return {
@@ -1673,6 +1790,7 @@ export function grammarLevelKeyboard(currentLevel = '', currentTopic = '') {
   rows.push([
     { text: '📋 Peta & Centang Topik', callback_data: `gp:${normLv}` }
   ]);
+  rows.push([MENU_HOME_BUTTON]);
   return { inline_keyboard: rows };
 }
 
@@ -1699,8 +1817,11 @@ function buildGrammarTopicMapView(level) {
     { text: '🔥 Lanjut', callback_data: 'gp:lanjut' }
   ]);
   rows.push([
-    { text: `▶️ Mulai Topik Berikutnya (${meta.shortLabel})`.slice(0, 62), callback_data: `gl:${lv}` },
-    { text: '⬅️ Menu Grammar', callback_data: 'cmd:grammar' }
+    { text: `▶️ Mulai Topik Berikutnya (${meta.shortLabel})`.slice(0, 62), callback_data: `gl:${lv}` }
+  ]);
+  rows.push([
+    { text: '⬅️ Menu Grammar', callback_data: 'cmd:grammar' },
+    MENU_HOME_BUTTON
   ]);
   return { text, replyMarkup: { inline_keyboard: rows } };
 }
@@ -1723,6 +1844,7 @@ export function listeningLevelKeyboard(currentLevel = '', currentTheme = '') {
   rows.push([
     { text: '🔥 Sulit (C1)', callback_data: 'll:sulit' }
   ]);
+  rows.push([MENU_HOME_BUTTON]);
   return { inline_keyboard: rows };
 }
 
@@ -1739,7 +1861,8 @@ export function listeningThemeKeyboard(level = 'sedang') {
     rows.push(row);
   }
   rows.push([
-    { text: '⬅️ Ganti Level Listening', callback_data: 'cmd:listening' }
+    { text: '⬅️ Ganti Level Listening', callback_data: 'cmd:listening' },
+    MENU_HOME_BUTTON
   ]);
   return { inline_keyboard: rows };
 }
@@ -1764,6 +1887,7 @@ export function vocabCategoryKeyboard(currentCat = '', currentLevel = '', hasCur
     { text: '💼 Vocab Kerja', callback_data: 'vc:kerja' },
     { text: '🗓️ Evaluasi Mingguan', callback_data: 'cmd:weekly_vocab' }
   ]);
+  rows.push([MENU_HOME_BUTTON]);
   return { inline_keyboard: rows };
 }
 
@@ -1779,7 +1903,8 @@ export function vocabLevelKeyboard(category = 'kampus') {
         { text: '🔥 Sulit (C1)', callback_data: `vl:${cat}:sulit` }
       ],
       [
-        { text: '⬅️ Ganti Kategori Vocab', callback_data: 'cmd:vocab' }
+        { text: '⬅️ Ganti Kategori Vocab', callback_data: 'cmd:vocab' },
+        MENU_HOME_BUTTON
       ]
     ]
   };
@@ -2365,29 +2490,46 @@ async function sendQuizQuestion(chatId, skill) {
       }
     ]);
   }
+  rows.push([MENU_HOME_BUTTON]);
   const keyboard = { inline_keyboard: rows };
   const scoreHint = session.index > 0 ? ` • Benar: ${session.correct}/${session.index}` : '';
 
-  // For Listening: send real spoken English audio (playable even with screen off!) and keep transcript hidden until answered
+  // For Listening: send compact single-question Voice Note (OGG/Opus, NOT music playlist!)
+  // and delete the previous question's audio so nothing piles up on tablet storage or replays in a loop.
   if (skill === 'listening' && q.transcript) {
+    if (session.lastAudioMsgId) {
+      await deleteMessageSafe(chatId, session.lastAudioMsgId);
+      session.lastAudioMsgId = 0;
+    }
     const voice = session.index % 2 === 0 ? 'Kore' : 'Charon';
     const audioCaption = useInlineButtonOptions
-      ? `🎧 Soal ${session.index + 1}/${session.quizzes.length}${scoreHint}\nDengarkan audio di atas, lalu pilih jawaban:\n\n❓ ${q.question}`.slice(0, 1000)
-      : `🎧 Soal ${session.index + 1}/${session.quizzes.length}${scoreHint}\nDengarkan audio di atas, lalu ketuk A/B/C/D:\n\n❓ ${q.question}\n\n${optionsText}`.slice(0, 1000);
+      ? `🎧 Soal ${session.index + 1}/${session.quizzes.length}${scoreHint}\nDengarkan pesan suara di atas, lalu pilih jawaban:\n\n❓ ${q.question}`.slice(0, 1000)
+      : `🎧 Soal ${session.index + 1}/${session.quizzes.length}${scoreHint}\nDengarkan pesan suara di atas, lalu ketuk A/B/C/D:\n\n❓ ${q.question}\n\n${optionsText}`.slice(0, 1000);
     try {
       const { buffer } = await synthesizeSpeechWithGemini({
         text: q.transcript,
         voice,
         timeoutMs: 14000
       });
-      await sendAudioBuffer(
-        chatId,
-        buffer,
-        `listening-${session.index + 1}.wav`,
-        audioCaption,
-        keyboard,
-        `Listening Soal ${session.index + 1}/${session.quizzes.length}`
-      );
+      let sent = null;
+      try {
+        sent = await sendVoiceBuffer(chatId, buffer, audioCaption, keyboard, { protectContent: true });
+      } catch (voiceErr) {
+        console.warn('[Telegram sendVoice fallback to sendAudio]:', voiceErr?.message || voiceErr);
+        sent = await sendAudioBuffer(
+          chatId,
+          buffer,
+          `listening-${session.index + 1}.wav`,
+          audioCaption,
+          keyboard,
+          `Listening Soal ${session.index + 1}/${session.quizzes.length}`,
+          { protectContent: true }
+        );
+      }
+      if (sent?.message_id) {
+        session.lastAudioMsgId = Number(sent.message_id);
+        saveTelegramState();
+      }
       return;
     } catch (err) {
       console.warn('[Telegram Listening TTS fallback to text]:', err?.message || err);
@@ -2444,7 +2586,8 @@ function writingMenuKeyboard() {
       ],
       [
         { text: '🏆 Esai / Topik Harian', callback_data: 'wrt:essay:medium' }
-      ]
+      ],
+      [MENU_HOME_BUTTON]
     ]
   };
 }
@@ -2464,7 +2607,8 @@ function writingTranslationControlsKeyboard(direction, difficulty) {
         { text: '🔁 Kalimat Baru', callback_data: `wrt:${direction}:${difficulty}` }
       ],
       [
-        { text: '✍️ Menu Writing', callback_data: 'cmd:writing' }
+        { text: '✍️ Menu Writing', callback_data: 'cmd:writing' },
+        MENU_HOME_BUTTON
       ]
     ]
   };
@@ -2549,7 +2693,8 @@ async function startTelegramWritingMode(chatId, linkCode, mode, difficulty = 'me
           [
             { text: '🎲 Tantangan Baru', callback_data: `wrt:challenge:${diff}` },
             { text: '✍️ Menu Writing', callback_data: 'cmd:writing' }
-          ]
+          ],
+          [MENU_HOME_BUTTON]
         ]
       }
     );
@@ -2587,7 +2732,8 @@ async function startTelegramWritingMode(chatId, linkCode, mode, difficulty = 'me
         [
           { text: '🇮🇩→🇬🇧 Coba Terjemahan', callback_data: 'wrt:id_to_en:medium' },
           { text: '✍️ Menu Writing', callback_data: 'cmd:writing' }
-        ]
+        ],
+        [MENU_HOME_BUTTON]
       ]
     }
   );
@@ -2609,6 +2755,24 @@ export async function dispatchTelegramAction(chatId, linkCode, action, payload =
     await loadCloudState(targetChatId, todayDateKey, {
       force: action === 'finish' || action === 'progress' || action === 'hourly_motivation'
     });
+  }
+
+  if (action === 'menu') {
+    const existingQuiz = activeQuizByChatId.get(targetChatId);
+    if (existingQuiz?.lastAudioMsgId) {
+      await deleteMessageSafe(targetChatId, existingQuiz.lastAudioMsgId);
+    }
+    const hadPendingWriting = pendingWritingByChatId.delete(targetChatId);
+    const hadActiveQuiz = activeQuizByChatId.delete(targetChatId);
+    if (hadActiveQuiz) {
+      getCloudMeta(targetChatId).lastQuizState = null;
+    }
+    if (hadPendingWriting || hadActiveQuiz) {
+      saveTelegramState();
+      await saveCloudState(targetChatId, todayDateKey, record).catch(() => {});
+    }
+    await sendMessage(targetChatId, 'Pilih latihan atau fitur yang ingin kamu buka:', mainMenuKeyboard());
+    return { sent: true };
   }
 
   if (action === 'semangat') {
@@ -2827,7 +2991,8 @@ export async function dispatchTelegramAction(chatId, linkCode, action, payload =
     }).join('\n');
     await sendMessage(
       targetChatId,
-      `📚 ${pack.categoryIcon} ${pack.categoryLabel} • ${pack.levelIcon} ${pack.levelLabel}\n🔒 Terkunci Hari Ini (${todayDateKey}) — ulangi sampai dikuasai!\n(Anti-Ulang • ${totalBank} kata tersimpan)\n\n${wordLines}\n\nSekarang jawab ${pack.quizzes.length} soal di bawah! Pilihan kategori & level baru terbuka besok. Ketik /review untuk Evaluasi Mingguan. ✅`
+      `📚 ${pack.categoryIcon} ${pack.categoryLabel} • ${pack.levelIcon} ${pack.levelLabel}\n🔒 Terkunci Hari Ini (${todayDateKey}) — ulangi sampai dikuasai!\n(Anti-Ulang • ${totalBank} kata tersimpan)\n\n${wordLines}\n\nSekarang jawab ${pack.quizzes.length} soal di bawah! Pilihan kategori & level baru terbuka besok. Ketik /review untuk Evaluasi Mingguan. ✅`,
+      { inline_keyboard: [[MENU_HOME_BUTTON]] }
     );
     if (pack.quizzes.length > 0) {
       const startedAt = Date.now();
@@ -2985,7 +3150,8 @@ export async function dispatchTelegramAction(chatId, linkCode, action, payload =
       {
         inline_keyboard: [
           [
-            { text: '📋 Lihat Peta 15 Topik', callback_data: `gp:${pack.level}` }
+            { text: '📋 Lihat Peta 15 Topik', callback_data: `gp:${pack.level}` },
+            MENU_HOME_BUTTON
           ]
         ]
       }
@@ -3055,9 +3221,14 @@ export async function dispatchTelegramAction(chatId, linkCode, action, payload =
     });
     await sendMessage(
       targetChatId,
-      `🎧 Listening ${pack.levelIcon} ${pack.levelLabel}\n📌 Tema: ${pack.themeLabel}\n🔒 Terkunci Hari Ini (${todayDateKey}) — ulangi sampai dikuasai!\n\nAda ${pack.quizzes.length} soal audio Bahasa Inggris asli (bisa diputar walau layar HP mati!). Teks transkrip otomatis muncul setelah Anda menjawab! Besok terbuka pilihan & audio baru (anti-ulang). ✅`
+      `🎧 Listening ${pack.levelIcon} ${pack.levelLabel}\n📌 Tema: ${pack.themeLabel}\n🔒 Terkunci Hari Ini (${todayDateKey}) — ulangi sampai dikuasai!\n\nAda ${pack.quizzes.length} soal pesan suara ringkas (hemat memori, tanpa download ke daftar musik & otomatis dihapus saat lanjut ke soal berikutnya agar tidak mengulang audio lama!). Teks transkrip otomatis muncul setelah Anda menjawab! ✅`,
+      { inline_keyboard: [[MENU_HOME_BUTTON]] }
     );
     if (pack.quizzes.length > 0) {
+      const prevSession = activeQuizByChatId.get(targetChatId);
+      if (prevSession?.lastAudioMsgId) {
+        await deleteMessageSafe(targetChatId, prevSession.lastAudioMsgId);
+      }
       const startedAt = Date.now();
       const tsMin = getQuizTimestampMinute(startedAt);
       activeQuizByChatId.set(targetChatId, {
@@ -3069,7 +3240,8 @@ export async function dispatchTelegramAction(chatId, linkCode, action, payload =
         index: 0,
         correct: 0,
         startedAt,
-        tsMin
+        tsMin,
+        lastAudioMsgId: 0
       });
       getCloudMeta(targetChatId).lastQuizState = [SKILL_TO_CODE.listening, 0, 0, tsMin];
       saveTelegramState();
@@ -3347,6 +3519,9 @@ async function finishActiveQuizEarly(chatId, skill, statelessMeta = null) {
     completed: true,
     note: `Kuis ${effectiveSkill} disimpan (${safeCorrect}/${safeAnswered} terjawab${totalCount ? ` dari ${totalCount}` : ''})`
   });
+  if (session?.lastAudioMsgId) {
+    await deleteMessageSafe(key, session.lastAudioMsgId);
+  }
   activeQuizByChatId.delete(key);
   getCloudMeta(key).lastQuizState = null;
   saveTelegramState();
@@ -3447,6 +3622,9 @@ async function handleQuizAnswer(chatId, callbackQueryId, skill, qIndex, choiceId
       completed: true,
       note: `Kuis ${skill} selesai di Telegram (${session.correct}/${session.quizzes.length})`
     });
+    if (session?.lastAudioMsgId) {
+      await deleteMessageSafe(key, session.lastAudioMsgId);
+    }
     activeQuizByChatId.delete(key);
     meta.lastQuizState = null;
     saveTelegramState();
@@ -3535,6 +3713,7 @@ async function sendWeeklyVocabQuestion(chatId) {
         callback_data: `wr:${session.index}:${idx}:${session.correct}`
       }
     ]);
+    rows.push([MENU_HOME_BUTTON]);
     await sendMessage(
       chatId,
       `🗓️ Evaluasi Mingguan • Soal ${session.index + 1}/${session.quizzes.length}\n\n${q.question}`,
@@ -3552,7 +3731,7 @@ async function sendWeeklyVocabQuestion(chatId) {
   await sendMessage(
     chatId,
     `🗓️ Evaluasi Mingguan • Soal ${session.index + 1}/${session.quizzes.length}\n\n${q.question}\n\n${optionsText}\n\nPilih jawaban:`,
-    { inline_keyboard: [answerRow] }
+    { inline_keyboard: [answerRow, [MENU_HOME_BUTTON]] }
   );
 }
 
@@ -3607,7 +3786,11 @@ async function handleWritingReply(chatId, text) {
 
   if (pending.kind === 'translation') {
     if (wordCount < 2) {
-      await sendMessage(chatId, 'Terjemahan terlalu pendek. Tulis minimal 2 kata ya!');
+      await sendMessage(
+        chatId,
+        'Terjemahan terlalu pendek. Tulis minimal 2 kata ya!',
+        { inline_keyboard: [[{ text: '✍️ Menu Writing', callback_data: 'cmd:writing' }, MENU_HOME_BUTTON]] }
+      );
       return true;
     }
     pendingWritingByChatId.delete(key);
@@ -3659,7 +3842,11 @@ async function handleWritingReply(chatId, text) {
   }
 
   if (wordCount < 5) {
-    await sendMessage(chatId, 'Tulisan terlalu pendek. Mohon tulis minimal 5 kata dalam Bahasa Inggris.');
+    await sendMessage(
+      chatId,
+      'Tulisan terlalu pendek. Mohon tulis minimal 5 kata dalam Bahasa Inggris.',
+      { inline_keyboard: [[{ text: '✍️ Menu Writing', callback_data: 'cmd:writing' }, MENU_HOME_BUTTON]] }
+    );
     return true;
   }
 
@@ -4062,7 +4249,7 @@ export async function processTelegramWebhookUpdate(update) {
   const firstWord = textParts[0].toLowerCase().split('@')[0];
   if (cmdMap[firstWord]) {
     if (cmdMap[firstWord] === 'menu') {
-      await sendMessage(chatId, 'Pilih latihan atau fitur yang ingin kamu buka:', mainMenuKeyboard());
+      await dispatchTelegramAction(chatId, linkedCode, 'menu');
       return;
     }
     if (cmdMap[firstWord] === 'grammar' && textParts[1]) {
