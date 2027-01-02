@@ -2,12 +2,23 @@ import {
   SKILLS,
   SKILL_META,
   getSnapshot,
+  getLangSnapshot,
   subscribeStore,
   saveDailyQuote,
   syncFromTelegram,
   sendTelegramAction,
   formatMinutesSeconds
 } from '../services/progressStore.js';
+import {
+  LANGS,
+  ARABIC_DIALECTS,
+  getActiveLang,
+  setActiveLang,
+  getActiveDialect,
+  setActiveDialect,
+  getLangMeta,
+  getDialectMeta
+} from '../config/langConfig.js';
 
 function escapeHtml(value) {
   return String(value ?? '')
@@ -18,23 +29,64 @@ function escapeHtml(value) {
 }
 
 export function renderHome(container, { onNavigate } = {}) {
-  const snap = getSnapshot();
+  const activeLang = getActiveLang();
+  const activeDialect = getActiveDialect();
+  const langMeta = getLangMeta(activeLang);
+  const dialectMeta = getDialectMeta(activeDialect);
+  const enSnap = getSnapshot();
+  const snap = activeLang === 'en' ? enSnap : getLangSnapshot(activeLang, activeDialect);
+
+  const heroGradient = activeLang === 'zh'
+    ? 'linear-gradient(135deg, #dc2626 0%, #991b1b 100%)'
+    : activeLang === 'ar'
+      ? 'linear-gradient(135deg, #059669 0%, #065f46 100%)'
+      : 'linear-gradient(135deg, #1a73e8 0%, #0d47a1 100%)';
+
+  const heroSubText = activeLang === 'en'
+    ? (enSnap.user ? '☁️ Tersinkron lintas perangkat' : '💾 Mode lokal — masuk Google di Settings untuk sinkron Tablet/HP/Laptop')
+    : activeLang === 'zh'
+      ? '🇨🇳 Hub Mandarin (普通话 + Pinyin) • Perbandingan 3 Bahasa Aktif'
+      : `🇸🇦 Hub Arab Suqiyyah (${dialectMeta.flag} ${dialectMeta.label}) • Perbandingan 3 Bahasa Aktif`;
 
   container.innerHTML = `
-    <div class="welcome-section" style="background: linear-gradient(135deg, #1a73e8 0%, #0d47a1 100%); color: white; padding: 18px; border-radius: 16px; margin-bottom: 14px; text-align:left;">
+    <!-- LANGUAGE HUB SWITCHER -->
+    <div class="lang-hub-switcher" id="home-lang-switcher">
+      <div class="lang-hub-tabs">
+        ${LANGS.map((l) => `
+          <button type="button" class="lang-hub-btn ${l.id === activeLang ? `active-${l.id}` : ''}" data-lang-pick="${l.id}">
+            <span>${l.flag} ${l.label}</span>
+            <span class="lang-sub">${l.nativeName}</span>
+          </button>
+        `).join('')}
+      </div>
+      ${activeLang === 'ar' ? `
+        <div class="dialect-pills-row">
+          <span style="font-size:0.72rem; font-weight:700; color:#065f46; padding:0 4px;">Dialek:</span>
+          ${ARABIC_DIALECTS.map((d) => `
+            <button type="button" class="dialect-pill ${d.id === activeDialect ? 'active' : ''}" data-dialect-pick="${d.id}" title="${escapeHtml(d.desc)}">
+              ${d.flag} ${d.label}
+            </button>
+          `).join('')}
+        </div>
+      ` : ''}
+    </div>
+
+    <div class="welcome-section" style="background: ${heroGradient}; color: white; padding: 18px; border-radius: 16px; margin-bottom: 14px; text-align:left;">
       <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:10px; flex-wrap:wrap;">
         <div>
-          <h2 style="margin:0; color: white !important; font-size:1.3rem;">Halo, <span id="home-user-name">${escapeHtml(snap.profile.displayName)}</span>! 👋</h2>
+          <h2 style="margin:0; color: white !important; font-size:1.3rem;">Halo, <span id="home-user-name">${escapeHtml(enSnap.profile.displayName)}</span>! 👋</h2>
           <p id="home-sync-label" style="margin:4px 0 0 0; color:#e8f0fe !important; font-size:0.8rem;">
-            ${snap.user ? '☁️ Tersinkron lintas perangkat' : '💾 Mode lokal — masuk Google di Settings untuk sinkron Tablet/HP/Laptop'}
+            ${heroSubText}
           </p>
         </div>
-        <button id="home-sync-tg-btn" type="button" style="background:rgba(255,255,255,0.2); color:#fff; border:1px solid rgba(255,255,255,0.35); border-radius:20px; padding:6px 12px; font-size:0.75rem; font-weight:600; cursor:pointer;">🔄 Sinkron Telegram</button>
+        ${activeLang === 'en'
+          ? '<button id="home-sync-tg-btn" type="button" style="background:rgba(255,255,255,0.2); color:#fff; border:1px solid rgba(255,255,255,0.35); border-radius:20px; padding:6px 12px; font-size:0.75rem; font-weight:600; cursor:pointer;">🔄 Sinkron Telegram</button>'
+          : `<span style="background:rgba(255,255,255,0.2); color:#fff; border:1px solid rgba(255,255,255,0.35); border-radius:20px; padding:5px 11px; font-size:0.72rem; font-weight:700;">🔁 Banding: AR • EN • ZH</span>`}
       </div>
 
       <div style="margin-top:14px; background:rgba(255,255,255,0.14); border-radius:12px; padding:10px 12px;">
         <div style="display:flex; justify-content:space-between; align-items:center; font-size:0.82rem; font-weight:600; gap:8px; flex-wrap:wrap;">
-          <span>Progres Harian Terakumulasi</span>
+          <span>Progres Harian ${activeLang === 'en' ? 'English' : langMeta.label}</span>
           <span id="home-overall-pct">${snap.summary.overallPct}% (${snap.summary.completedCount}/6 selesai)</span>
         </div>
         <div style="height:8px; background:rgba(255,255,255,0.25); border-radius:999px; overflow:hidden; margin-top:6px;">
@@ -60,7 +112,7 @@ export function renderHome(container, { onNavigate } = {}) {
         </div>
       </div>
       <p id="daily-quote-text" style="margin:0; font-size:0.9rem; color:#4d3b00; line-height:1.45; font-style:italic;">
-        "${escapeHtml(snap.progress.dailyQuote || 'Memuat kata penyemangat harian...')}"
+        "${escapeHtml(enSnap.progress.dailyQuote || 'Memuat kata penyemangat harian...')}"
       </p>
       <div id="quote-feedback" style="font-size:0.75rem; color:#137333; margin-top:6px;"></div>
     </div>
@@ -70,22 +122,25 @@ export function renderHome(container, { onNavigate } = {}) {
       ${SKILLS.map((skill) => {
         const meta = SKILL_META[skill];
         const s = snap.summary.skills[skill];
+        const cardSubLabel = (skill === 'vocab' || skill === 'grammar') && activeLang !== 'en'
+          ? ` <span style="font-size:0.65rem; font-weight:700; color:${langMeta.accent};">🔁 3 Bahasa</span>`
+          : '';
         return `
-          <div class="menu-card" data-skill="${skill}" style="border-left: 5px solid ${meta.color}; cursor:pointer; padding:16px 12px; align-items:stretch; text-align:left;">
+          <div class="menu-card" data-skill="${skill}" style="border-left: 5px solid ${activeLang === 'en' ? meta.color : langMeta.accent}; cursor:pointer; padding:16px 12px; align-items:stretch; text-align:left;">
             <div style="display:flex; justify-content:space-between; align-items:center; width:100%;">
               <span class="menu-icon" style="font-size:1.9rem; margin-bottom:4px;">${meta.icon}</span>
-              <span data-badge="${skill}" style="font-size:0.7rem; font-weight:700; padding:2px 7px; border-radius:999px; background:${s.completed ? '#e6f4ea' : '#e8f0fe'}; color:${s.completed ? '#137333' : '#185abc'};">
+              <span data-badge="${skill}" style="font-size:0.7rem; font-weight:700; padding:2px 7px; border-radius:999px; background:${s.completed ? '#e6f4ea' : langMeta.accentSoft}; color:${s.completed ? '#137333' : langMeta.accentDark};">
                 ${s.completed ? '✅ Selesai' : `${s.effectivePct}%`}
               </span>
             </div>
-            <span class="menu-title" style="font-size:0.98rem;">${meta.label}</span>
+            <span class="menu-title" style="font-size:0.98rem;">${meta.label}${cardSubLabel}</span>
             <div data-time="${skill}" style="font-size:0.76rem; color:#5f6368; margin-top:2px;">
               ${skill === 'speaking'
                 ? `Durasi ${formatMinutesSeconds(s.seconds)} / ${s.targetMinutes}:00 • ⭐ ${s.points || 0} Poin`
                 : `Ketepatan: Skor ${s.score}/100 • ⭐ ${s.points || 0} Poin`}
             </div>
             <div style="height:6px; background:#e8eaed; border-radius:999px; overflow:hidden; margin-top:7px;">
-              <div data-bar="${skill}" style="height:100%; width:${s.effectivePct}%; background:${s.completed ? '#34a853' : meta.color}; transition:width 0.3s ease;"></div>
+              <div data-bar="${skill}" style="height:100%; width:${s.effectivePct}%; background:${s.completed ? '#34a853' : (activeLang === 'en' ? meta.color : langMeta.accent)}; transition:width 0.3s ease;"></div>
             </div>
           </div>
         `;
@@ -100,6 +155,25 @@ export function renderHome(container, { onNavigate } = {}) {
     </div>
   `;
 
+  // Wire language hub switcher
+  container.querySelectorAll('[data-lang-pick]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const target = btn.getAttribute('data-lang-pick');
+      if (target && target !== getActiveLang()) {
+        setActiveLang(target);
+      }
+    });
+  });
+
+  container.querySelectorAll('[data-dialect-pick]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const target = btn.getAttribute('data-dialect-pick');
+      if (target && target !== getActiveDialect()) {
+        setActiveDialect(target);
+      }
+    });
+  });
+
   // Wire menu card navigation
   container.querySelectorAll('.menu-card').forEach((card) => {
     card.addEventListener('click', () => {
@@ -109,7 +183,9 @@ export function renderHome(container, { onNavigate } = {}) {
   });
 
   // Subscribe live store updates
-  const unsub = subscribeStore((cur) => {
+  const unsub = subscribeStore((curEn) => {
+    const langNow = getActiveLang();
+    const cur = langNow === 'en' ? curEn : getLangSnapshot(langNow, getActiveDialect());
     const nameEl = container.querySelector('#home-user-name');
     const syncLabel = container.querySelector('#home-sync-label');
     const pctEl = container.querySelector('#home-overall-pct');
@@ -117,10 +193,10 @@ export function renderHome(container, { onNavigate } = {}) {
     const devRow = container.querySelector('#home-devices-row');
     const quoteEl = container.querySelector('#daily-quote-text');
 
-    if (nameEl) nameEl.textContent = cur.profile.displayName || 'Pelajar';
-    if (syncLabel) {
-      syncLabel.textContent = cur.user
-        ? `☁️ Tersinkron real-time (${cur.user.email || cur.device})`
+    if (nameEl) nameEl.textContent = curEn.profile.displayName || 'Pelajar';
+    if (syncLabel && langNow === 'en') {
+      syncLabel.textContent = curEn.user
+        ? `☁️ Tersinkron real-time (${curEn.user.email || curEn.device})`
         : '💾 Mode lokal — masuk Google di Settings untuk sinkron Tablet/HP/Laptop';
     }
     if (pctEl) pctEl.textContent = `${cur.summary.overallPct}% (${cur.summary.completedCount}/6 selesai)`;
@@ -133,10 +209,11 @@ export function renderHome(container, { onNavigate } = {}) {
       const list = cur.progress.devicesUsed?.length ? cur.progress.devicesUsed : [cur.device];
       devRow.innerHTML = `Total hari ini: <strong>${cur.summary.totalMinutes} menit</strong> • Perangkat: <strong>${escapeHtml(list.join(', '))}</strong>`;
     }
-    if (quoteEl && cur.progress.dailyQuote) {
-      quoteEl.textContent = `"${cur.progress.dailyQuote}"`;
+    if (quoteEl && curEn.progress.dailyQuote) {
+      quoteEl.textContent = `"${curEn.progress.dailyQuote}"`;
     }
 
+    const accentColor = langNow === 'en' ? null : getLangMeta(langNow).accent;
     SKILLS.forEach((skill) => {
       const s = cur.summary.skills[skill];
       const badge = container.querySelector(`[data-badge="${skill}"]`);
@@ -144,8 +221,8 @@ export function renderHome(container, { onNavigate } = {}) {
       const bar = container.querySelector(`[data-bar="${skill}"]`);
       if (badge) {
         badge.textContent = s.completed ? '✅ Selesai' : `${s.effectivePct}%`;
-        badge.style.background = s.completed ? '#e6f4ea' : '#e8f0fe';
-        badge.style.color = s.completed ? '#137333' : '#185abc';
+        badge.style.background = s.completed ? '#e6f4ea' : (accentColor ? getLangMeta(langNow).accentSoft : '#e8f0fe');
+        badge.style.color = s.completed ? '#137333' : (accentColor ? getLangMeta(langNow).accentDark : '#185abc');
       }
       if (time) {
         time.textContent = skill === 'speaking'
@@ -154,7 +231,7 @@ export function renderHome(container, { onNavigate } = {}) {
       }
       if (bar) {
         bar.style.width = `${s.effectivePct}%`;
-        bar.style.background = s.completed ? '#34a853' : SKILL_META[skill].color;
+        bar.style.background = s.completed ? '#34a853' : (accentColor || SKILL_META[skill].color);
       }
     });
   });
@@ -206,17 +283,20 @@ export function renderHome(container, { onNavigate } = {}) {
     }
   };
 
-  container.querySelector('#home-sync-tg-btn').onclick = async (e) => {
-    const btn = e.currentTarget;
-    btn.textContent = '⏳ Menyinkron...';
-    btn.disabled = true;
-    const res = await syncFromTelegram();
-    btn.textContent = res.merged > 0 ? `✅ +${res.merged} dari TG` : '🔄 Sinkron Telegram';
-    btn.disabled = false;
-    setTimeout(() => {
-      if (btn) btn.textContent = '🔄 Sinkron Telegram';
-    }, 2500);
-  };
+  const tgSyncBtn = container.querySelector('#home-sync-tg-btn');
+  if (tgSyncBtn) {
+    tgSyncBtn.onclick = async (e) => {
+      const btn = e.currentTarget;
+      btn.textContent = '⏳ Menyinkron...';
+      btn.disabled = true;
+      const res = await syncFromTelegram();
+      btn.textContent = res.merged > 0 ? `✅ +${res.merged} dari TG` : '🔄 Sinkron Telegram';
+      btn.disabled = false;
+      setTimeout(() => {
+        if (btn) btn.textContent = '🔄 Sinkron Telegram';
+      }, 2500);
+    };
+  }
 
   container.querySelector('#btn-submit-all-sessions').onclick = async (e) => {
     const btn = e.currentTarget;

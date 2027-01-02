@@ -1,5 +1,7 @@
 import { getJakartaDateKey, balanceQuizItems, hasIndonesianListeningLeak } from '../dailyLessonLock.js';
 import { generateTextWithGemini, extractJsonFromText } from '../gemini.js';
+import { normalizeLang, normalizeDialect } from '../langConfig.js';
+import { generateMultilangListeningLesson } from './multilang.js';
 import {
   computeListeningSignature,
   getExcludedListeningSignatures,
@@ -533,6 +535,26 @@ export default async function handler(req, res) {
   const level = normalizeListeningLevel(body.level || req.query?.level);
   const meta = LISTENING_LEVEL_META[level] || LISTENING_LEVEL_META.sedang;
   const resolvedTheme = resolveListeningTheme(body.themeId || body.theme || req.query?.theme);
+  const reqLang = normalizeLang(body.lang || req.query?.lang);
+  const reqDialect = normalizeDialect(body.dialect || req.query?.dialect);
+
+  if (reqLang !== 'en') {
+    const mlListening = await generateMultilangListeningLesson({
+      lang: reqLang,
+      dialect: reqDialect,
+      level,
+      theme: resolvedTheme.id,
+      themeLabel: resolvedTheme.label
+    });
+    return res.status(200).json({
+      ...mlListening,
+      themeId: resolvedTheme.id,
+      themeLabel: resolvedTheme.label,
+      levelLabel: meta.label,
+      speechRate: meta.speechRate
+    });
+  }
+
   const englishTheme = resolvedTheme.en;
   const excludeSigs = Array.isArray(body.excludeSigs) ? body.excludeSigs : [];
   const forceRefresh = Boolean(body.forceRefresh);

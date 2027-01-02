@@ -1,4 +1,13 @@
 import { getTodayKey, loadDailyLesson, saveDailyLesson, balanceQuizOptions } from '../services/progressStore.js';
+import {
+    getActiveLang,
+    getActiveDialect,
+    getLangMeta,
+    getDialectMeta,
+    getActiveLangLabel,
+    isRtlLang,
+    speakTextSmart
+} from '../config/langConfig.js';
 
 const READING_LEVEL_STORAGE_KEY = 'inggrisku_reading_level';
 const READING_LEVELS = [
@@ -51,6 +60,12 @@ export function renderReading(container) {
         { id: 'sains', label: '🚀 Sains & Teknologi' }
     ];
 
+    const activeLang = getActiveLang();
+    const activeDialect = getActiveDialect();
+    const langMeta = getLangMeta(activeLang);
+    const dialectMeta = getDialectMeta(activeDialect);
+    const activeLangLabel = getActiveLangLabel(activeLang, activeDialect);
+    const isRtl = isRtlLang(activeLang);
     const today = getTodayKey();
     let quizzes = [];
     let currentIndex = 0;
@@ -58,11 +73,20 @@ export function renderReading(container) {
     let currentTheme = '';
     let selectedLevel = getSavedReadingLevel();
     let sessionData = null;
+    let showPronunciation = activeLang !== 'en';
+
+    const lockSuffix = activeLang === 'en' ? '' : `_${activeLang}${activeLang === 'ar' ? `_${activeDialect}` : ''}`;
 
     container.innerHTML = `
         <div class="welcome-section">
+            <div style="display:flex; justify-content:center; gap:6px; flex-wrap:wrap; margin-bottom:6px;">
+                <span class="ml-badge">${escapeHtml(activeLangLabel)}</span>
+                ${activeLang === 'ar' ? `<span class="ml-badge" style="background:#f8fafc;color:#334155;border-color:#cbd5e1;">${escapeHtml(dialectMeta.desc)}</span>` : ''}
+            </div>
             <h2>📖 AI Reading &amp; Vocabulary Academy</h2>
-            <p>Pilih tingkat kesulitan dulu (Mudah / Sedang / Sulit), lalu pilih tema. Ketuk kata di teks untuk melihat artinya!</p>
+            <p>${activeLang === 'en'
+                ? 'Pilih tingkat kesulitan dulu (Mudah / Sedang / Sulit), lalu pilih tema. Ketuk kata di teks untuk melihat artinya!'
+                : `Bacaan ${escapeHtml(activeLangLabel)}${activeLang === 'zh' ? ' lengkap dengan Hanzi + Pinyin' : ' gaya Suqiyyah + transliterasi Latin'}. Ketuk kata untuk melihat artinya!`}</p>
         </div>
         <div class="reading-container" style="max-width:800px; margin:0 auto;">
             <div id="reading-picker">
@@ -149,7 +173,7 @@ export function renderReading(container) {
                 }]
                 : [];
         const lv = rawData.level || selectedLevel;
-        return balanceQuizOptions(rawList.slice(0, 5), `${today}:reading:${lv}:${rawData.theme || ''}`);
+        return balanceQuizOptions(rawList.slice(0, 5), `${today}:reading${lockSuffix}:${lv}:${rawData.theme || ''}`);
     }
 
     function openReadingLesson(data) {
@@ -200,8 +224,8 @@ export function renderReading(container) {
     async function initDailyReading() {
         readingPicker.style.display = 'none';
         loadingDiv.style.display = 'block';
-        loadingStatusText.textContent = '⏳ Memeriksa bacaan Reading hari ini...';
-        const locked = await loadDailyLesson('reading');
+        loadingStatusText.textContent = `⏳ Memeriksa bacaan Reading ${activeLangLabel} hari ini...`;
+        const locked = await loadDailyLesson('reading', { lang: activeLang, dialect: activeDialect, compare: false });
         if (locked && locked.paragraph1) {
             openReadingLesson(locked);
         } else {
@@ -220,7 +244,7 @@ export function renderReading(container) {
         quizArticleBox.innerHTML = '';
         progressDiv.textContent = `${meta.icon} ${meta.label} • ${requestedTheme || currentTheme || 'Reading'}`;
 
-        const locked = await loadDailyLesson('reading');
+        const locked = await loadDailyLesson('reading', { lang: activeLang, dialect: activeDialect, compare: false });
         if (locked && locked.paragraph1) {
             openReadingLesson(locked);
             return;
@@ -235,7 +259,7 @@ export function renderReading(container) {
                 attempt++;
                 loadingStatusText.textContent = attempt > 1
                     ? `Menghubungkan ulang ke AI (Percobaan ${attempt}/${maxRetries + 1})...`
-                    : `Menyiapkan artikel ${meta.label} dari AI...`;
+                    : `Menyiapkan artikel ${meta.label} (${activeLangLabel}) dari AI...`;
 
                 const res = await fetch('/api/reading', {
                     method: 'POST',
@@ -243,7 +267,9 @@ export function renderReading(container) {
                     body: JSON.stringify({
                         theme: requestedTheme || currentTheme || '',
                         level: requestedLevel,
-                        date: today
+                        date: today,
+                        lang: activeLang,
+                        dialect: activeDialect
                     })
                 });
 
@@ -253,11 +279,13 @@ export function renderReading(container) {
                 const lockedPayload = {
                     ...data,
                     date: today,
+                    lang: activeLang,
+                    dialect: activeLang === 'ar' ? activeDialect : undefined,
                     level: data.level || requestedLevel,
                     levelLabel: data.levelLabel || meta.full,
                     theme: data.theme || requestedTheme || currentTheme
                 };
-                await saveDailyLesson('reading', lockedPayload);
+                await saveDailyLesson('reading', lockedPayload, { lang: activeLang, dialect: activeDialect, compare: false });
                 openReadingLesson(lockedPayload);
                 success = true;
             } catch (err) {
@@ -318,19 +346,58 @@ export function renderReading(container) {
     }
 
     function renderInteractiveText(data) {
-        const paragraphs = [data.paragraph1, data.paragraph2, data.paragraph3];
+        const paragraphs = [data.paragraph1, data.paragraph2, data.paragraph3].filter(Boolean);
+        const pronParagraphs = Array.isArray(data.pronunciationParagraphs) ? data.pronunciationParagraphs : [];
+        const hasPron = pronParagraphs.some((p) => String(p || '').trim().length > 0);
+        const pairLang = langMeta.pairLang || 'en|id';
 
-        const htmlContent = paragraphs.map((para) => {
-            if (!para) return '';
-            const words = String(para).split(/\s+/);
-            const wrappedWords = words.map((word) => {
-                const cleanWord = word.replace(/[.,\/#!$%\^&\*;:{}=\-_`~()?"']/g, '').toLowerCase();
+        const controlsHtml = `
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:12px;">
+                <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                    <button type="button" id="btn-read-aloud" class="tts-mini-btn">🔊 Bacakan Artikel</button>
+                    ${hasPron ? `<button type="button" id="btn-toggle-pron" class="tts-mini-btn">${showPronunciation ? '🙈 Sembunyikan' : '👀 Tampilkan'} ${activeLang === 'zh' ? 'Pinyin' : 'Transliterasi'}</button>` : ''}
+                </div>
+                ${data.title ? `<span class="${isRtl ? 'rtl-text' : ''}" style="font-size:0.9rem;font-weight:700;color:#1e293b;">${escapeHtml(data.title)}</span>` : ''}
+            </div>
+        `;
+
+        const htmlContent = paragraphs.map((para, idx) => {
+            const rawPara = String(para);
+            const tokens = activeLang === 'zh'
+                ? rawPara.split(/([，。！？；：、\s]+)/).filter(Boolean)
+                : rawPara.split(/\s+/);
+            const wrappedWords = tokens.map((word) => {
+                if (/^[，。！？；：、\s]+$/.test(word)) return escapeHtml(word);
+                const cleanWord = word.replace(/[.,\/#!$%\^&\*;:{}=\-_`~()?"'،؟؛«»。，！？]/g, '').toLowerCase();
                 return `<span class="reading-clickable-word" data-clean="${escapeHtml(cleanWord)}" style="cursor:pointer;">${escapeHtml(word)}</span>`;
-            }).join(' ');
-            return `<p style="margin-bottom:14px; text-align:left;">${wrappedWords}</p>`;
+            }).join(activeLang === 'zh' ? '' : ' ');
+            const pronLine = hasPron && showPronunciation && pronParagraphs[idx]
+                ? `<div style="margin-top:4px;font-size:0.86rem;color:#475569;font-style:italic;background:#f8fafc;border-left:3px solid var(--lang-accent, #2563eb);padding:6px 10px;border-radius:6px;text-align:left;" dir="ltr">${escapeHtml(pronParagraphs[idx])}</div>`
+                : '';
+            return `<div style="margin-bottom:14px;"><p class="${isRtl ? 'rtl-text' : ''}" style="margin:0; text-align:${isRtl ? 'right' : 'left'}; line-height:${isRtl ? '2' : activeLang === 'zh' ? '1.9' : '1.75'};">${wrappedWords}</p>${pronLine}</div>`;
         }).join('');
 
-        textArticleBox.innerHTML = htmlContent;
+        textArticleBox.innerHTML = controlsHtml + htmlContent;
+
+        const btnReadAloud = textArticleBox.querySelector('#btn-read-aloud');
+        if (btnReadAloud) {
+            btnReadAloud.onclick = async () => {
+                const origText = btnReadAloud.textContent;
+                btnReadAloud.disabled = true;
+                btnReadAloud.textContent = '🔊 Memutar...';
+                await speakTextSmart(paragraphs.join(' '), { lang: activeLang, dialect: activeDialect });
+                btnReadAloud.disabled = false;
+                btnReadAloud.textContent = origText;
+            };
+        }
+
+        const btnTogglePron = textArticleBox.querySelector('#btn-toggle-pron');
+        if (btnTogglePron) {
+            btnTogglePron.onclick = () => {
+                showPronunciation = !showPronunciation;
+                renderInteractiveText(data);
+            };
+        }
 
         const wordSpans = textArticleBox.querySelectorAll('.reading-clickable-word');
         wordSpans.forEach((span) => {
@@ -349,7 +416,7 @@ export function renderReading(container) {
                     const keys = Object.keys(data.vocabularyMap);
                     const matchedKey = keys.find((k) => {
                         const lk = k.toLowerCase();
-                        return targetWord === lk || (targetWord.length >= 4 && (targetWord.includes(lk) || lk.includes(targetWord)));
+                        return targetWord === lk || (targetWord.length >= (activeLang === 'zh' ? 1 : 4) && (targetWord.includes(lk) || lk.includes(targetWord)));
                     });
                     if (matchedKey) {
                         translation = data.vocabularyMap[matchedKey];
@@ -359,10 +426,10 @@ export function renderReading(container) {
                 e.currentTarget.classList.add('active-vocab-highlight');
                 const rect = e.currentTarget.getBoundingClientRect();
 
-                if (!translation) {
+                if (!translation && targetWord) {
                     showTooltipAt(rect, '⏳ Menerjemahkan...');
                     try {
-                        const translateRes = await fetch(`https://api.mymemory.translated.net/get?q=${encodeURIComponent(targetWord)}&langpair=en|id`);
+                        const translateRes = await fetch(`https://api.mymemory.translated.net/get?q=${encodeURIComponent(targetWord)}&langpair=${encodeURIComponent(pairLang)}`);
                         if (translateRes.ok) {
                             const translateData = await translateRes.json();
                             const translatedText = translateData.responseData?.translatedText;
@@ -383,7 +450,7 @@ export function renderReading(container) {
             const selection = window.getSelection();
             const selectedText = selection ? selection.toString().trim() : '';
 
-            if (selectedText.length > 0 && selectedText.includes(' ') && selection.anchorNode && textArticleBox.contains(selection.anchorNode)) {
+            if (selectedText.length > 0 && (selectedText.includes(' ') || activeLang === 'zh') && selection.anchorNode && textArticleBox.contains(selection.anchorNode)) {
                 let translation = '';
                 const rects = selection.getRangeAt(0).getClientRects();
                 if (rects.length === 0) return;
@@ -392,8 +459,8 @@ export function renderReading(container) {
                 if (sessionData?.vocabularyMap) {
                     const keys = Object.keys(sessionData.vocabularyMap);
                     const matchedKey = keys.find((k) => {
-                        const cleanKey = k.replace(/[.,\/#!$%\^&\*;:{}=\-_`~()?"']/g, '').toLowerCase();
-                        return cleanKey === selectedText.toLowerCase() || selectedText.toLowerCase().includes(cleanKey);
+                        const cleanKey = k.replace(/[.,\/#!$%\^&\*;:{}=\-_`~()?"'،؟؛«»。，！？]/g, '').toLowerCase();
+                        return cleanKey && (cleanKey === selectedText.toLowerCase() || selectedText.toLowerCase().includes(cleanKey));
                     });
                     if (matchedKey) translation = sessionData.vocabularyMap[matchedKey];
                 }
@@ -401,7 +468,7 @@ export function renderReading(container) {
                 if (!translation) {
                     showTooltipAt(rect, '⏳ Menerjemahkan...');
                     try {
-                        const translateRes = await fetch(`https://api.mymemory.translated.net/get?q=${encodeURIComponent(selectedText)}&langpair=en|id`);
+                        const translateRes = await fetch(`https://api.mymemory.translated.net/get?q=${encodeURIComponent(selectedText)}&langpair=${encodeURIComponent(pairLang)}`);
                         if (translateRes.ok) {
                             const translateData = await translateRes.json();
                             const translatedText = translateData.responseData?.translatedText;

@@ -5,6 +5,18 @@ import {
     balanceQuizOptions,
     loadAllLearnedVocabFromFirestore
 } from '../services/progressStore.js';
+import {
+    getActiveLang,
+    getActiveDialect,
+    getCompareMode,
+    setCompareMode,
+    getLangMeta,
+    getDialectMeta,
+    getLangStorageSuffix,
+    collectSeenEnglishWords,
+    speakTextSmart,
+    isRtlLang
+} from '../config/langConfig.js';
 
 const SEEN_WORDS_KEY = 'inggrisku_seen_vocab';
 const VOCAB_BANK_KEY = 'inggrisku_vocab_bank_v1';
@@ -208,15 +220,39 @@ async function syncFullVocabBank(today) {
 }
 
 export function renderVocab(container) {
+    const activeLang = getActiveLang();
+    const activeDialect = getActiveDialect();
+    const langMeta = getLangMeta(activeLang);
+    const dialectMeta = getDialectMeta(activeDialect);
+    const compareOn = activeLang !== 'en' ? true : getCompareMode('en');
+
+    const subtitle = activeLang === 'zh'
+        ? `Mandarin (${langMeta.nativeName}) + Pinyin • Perbandingan Arab • Inggris • Mandarin`
+        : activeLang === 'ar'
+            ? `Arab Suqiyyah (${dialectMeta.flag} ${dialectMeta.label}) • Perbandingan Arab • Inggris • Mandarin`
+            : 'Pilih kategori & level dulu, lalu taklukkan 20 soal acak (Sinonim, Antonim, Definisi & Kalimat Baru)!';
+
     container.innerHTML = `
         <div class="welcome-section">
-            <h2>📚 Daily Vocabulary Challenge</h2>
-            <p>Pilih kategori &amp; level dulu, lalu taklukkan 20 soal acak (Sinonim, Antonim, Definisi &amp; Kalimat Baru)!</p>
+            <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:4px;">
+                <h2 style="margin:0;">📚 Daily Vocabulary Challenge</h2>
+                <span class="ml-badge">${langMeta.flag} ${escapeHtml(langMeta.label)}${activeLang === 'ar' ? ` (${escapeHtml(dialectMeta.shortLabel)})` : ''}</span>
+            </div>
+            <p>${escapeHtml(subtitle)}</p>
+        </div>
+
+        <div class="compare-toggle-bar" style="max-width:800px; margin:0 auto 12px auto;">
+            <span style="font-size:0.8rem; font-weight:700; color:#1e3a8a;">
+                🔁 Mode Perbandingan 3 Bahasa (Arab Yaman·Saudi·Mesir ↔ EN ↔ ZH)
+            </span>
+            <button id="btn-toggle-vocab-compare" type="button" style="border:1px solid ${compareOn ? '#1a73e8' : '#cbd5e1'}; background:${compareOn ? '#1a73e8' : '#fff'}; color:${compareOn ? '#fff' : '#334155'}; border-radius:999px; padding:5px 12px; font-size:0.76rem; font-weight:700; cursor:pointer;">
+                ${activeLang !== 'en' ? '✅ Aktif (Default)' : (compareOn ? '✅ ON' : 'OFF')}
+            </button>
         </div>
 
         <div style="max-width:800px; margin:0 auto 14px auto; display:flex; gap:8px; justify-content:center; flex-wrap:wrap;">
             <button id="tab-vocab-daily" type="button" style="padding:9px 18px; border-radius:999px; border:1px solid #1a73e8; background:#1a73e8; color:#fff; font-weight:700; cursor:pointer; font-size:0.9rem;">📘 Kosakata Harian</button>
-            <button id="tab-vocab-weekly" type="button" style="padding:9px 18px; border-radius:999px; border:1px solid #dadce0; background:#fff; color:#3c4043; font-weight:700; cursor:pointer; font-size:0.9rem;">🗓️ Evaluasi Mingguan</button>
+            ${activeLang === 'en' && !compareOn ? `<button id="tab-vocab-weekly" type="button" style="padding:9px 18px; border-radius:999px; border:1px solid #dadce0; background:#fff; color:#3c4043; font-weight:700; cursor:pointer; font-size:0.9rem;">🗓️ Evaluasi Mingguan</button>` : ''}
         </div>
 
         <div class="reading-container" style="background:#fff; padding:20px; border-radius:12px; border:1px solid #dadce0; max-width:800px; margin:0 auto;">
@@ -227,33 +263,47 @@ export function renderVocab(container) {
     const vocabContent = container.querySelector('#vocab-content');
     const dailyBtn = container.querySelector('#tab-vocab-daily');
     const weeklyBtn = container.querySelector('#tab-vocab-weekly');
+    const cmpBtn = container.querySelector('#btn-toggle-vocab-compare');
+
+    if (cmpBtn && activeLang === 'en') {
+        cmpBtn.onclick = () => {
+            setCompareMode(!getCompareMode('en'));
+        };
+    }
 
     const setActiveTab = (tab) => {
         const isDaily = tab === 'daily';
         dailyBtn.style.background = isDaily ? '#1a73e8' : '#fff';
         dailyBtn.style.color = isDaily ? '#fff' : '#3c4043';
         dailyBtn.style.borderColor = isDaily ? '#1a73e8' : '#dadce0';
-        weeklyBtn.style.background = !isDaily ? '#137333' : '#fff';
-        weeklyBtn.style.color = !isDaily ? '#fff' : '#3c4043';
-        weeklyBtn.style.borderColor = !isDaily ? '#137333' : '#dadce0';
+        if (weeklyBtn) {
+            weeklyBtn.style.background = !isDaily ? '#137333' : '#fff';
+            weeklyBtn.style.color = !isDaily ? '#fff' : '#3c4043';
+            weeklyBtn.style.borderColor = !isDaily ? '#137333' : '#dadce0';
+        }
     };
 
     dailyBtn.onclick = () => {
         setActiveTab('daily');
         openDailyVocabOrPicker(vocabContent);
     };
-    weeklyBtn.onclick = () => {
-        setActiveTab('weekly');
-        loadWeeklyReviewPanel(vocabContent);
-    };
+    if (weeklyBtn) {
+        weeklyBtn.onclick = () => {
+            setActiveTab('weekly');
+            loadWeeklyReviewPanel(vocabContent);
+        };
+    }
 
     openDailyVocabOrPicker(vocabContent);
 }
 
 async function openDailyVocabOrPicker(vocabContent) {
+    const lang = getActiveLang();
+    const dialect = getActiveDialect();
+    const compare = lang !== 'en' ? true : getCompareMode('en');
     vocabContent.innerHTML = `<p style="color:#1a73e8; font-weight:bold;">⏳ Memeriksa materi Vocab hari ini...</p>`;
-    const locked = await loadDailyLesson('vocab').catch(() => null);
-    if (locked && Array.isArray(locked.words) && locked.words.length >= 5) {
+    const locked = await loadDailyLesson('vocab', { lang, dialect, compare }).catch(() => null);
+    if (locked && Array.isArray(locked.words) && locked.words.length >= 3) {
         loadVocabBatch(vocabContent, {
             category: locked.category || 'kampus',
             level: locked.level || 'sedang',
@@ -345,23 +395,53 @@ async function renderVocabPicker(vocabContent) {
 
 async function loadVocabBatch(vocabContent, { category = 'kampus', level = 'sedang', lockedBatch = null } = {}) {
     const today = getTodayKey();
+    const lang = getActiveLang();
+    const dialect = getActiveDialect();
+    const compare = lang !== 'en' ? true : getCompareMode('en');
+    const isDefaultEn = lang === 'en' && !compare;
     const catMeta = getCatMeta(category);
     const lvMeta = getLvMeta(level);
+    const langMeta = getLangMeta(lang);
+    const dialectMeta = getDialectMeta(dialect);
+    const suffix = getLangStorageSuffix(lang, dialect);
+    const seenNsKey = `inggrisku_seen_vocab${suffix}`;
+
+    const readNsSeen = () => {
+        try {
+            const arr = JSON.parse(localStorage.getItem(seenNsKey) || '[]');
+            return Array.isArray(arr) ? arr : [];
+        } catch {
+            return [];
+        }
+    };
+    const saveNsSeen = (words) => {
+        try {
+            const prev = new Set(readNsSeen().map((x) => String(x || '').trim()));
+            (words || []).forEach((w) => {
+                const text = String(w?.word || w || '').trim();
+                if (text) prev.add(text);
+            });
+            localStorage.setItem(seenNsKey, JSON.stringify(Array.from(prev).slice(-250)));
+        } catch {}
+    };
+
     vocabContent.innerHTML = `<p style="color:#1a73e8; font-weight:bold;">⏳ Menyinkronkan bank kosakata anti-ulang...</p>`;
 
-    let bank = await syncFullVocabBank(today);
-    let localBatch = (lockedBatch && Array.isArray(lockedBatch.words) && lockedBatch.words.length >= 5)
+    let bank = isDefaultEn ? await syncFullVocabBank(today) : [];
+    const excludeEn = collectSeenEnglishWords();
+    let localBatch = (lockedBatch && Array.isArray(lockedBatch.words) && lockedBatch.words.length >= 3)
         ? lockedBatch
-        : await loadDailyLesson('vocab');
+        : await loadDailyLesson('vocab', { lang, dialect, compare });
 
-    if (!(localBatch && Array.isArray(localBatch.words) && localBatch.words.length >= 5)) {
+    if (!(localBatch && Array.isArray(localBatch.words) && localBatch.words.length >= 3)) {
         localBatch = null;
     }
 
     if (!localBatch) {
-        vocabContent.innerHTML = `<p style="color:#1a73e8; font-weight:bold;" id="vocab-status-text">🤖 Meracik 5 kosakata ${catMeta.icon} ${escapeHtml(catMeta.label)} (${escapeHtml(lvMeta.label)}) + 20 soal acak...</p>`;
+        const labelLang = lang === 'en' ? 'English' : lang === 'zh' ? 'Mandarin (中文)' : `Arab (${dialectMeta.shortLabel})`;
+        vocabContent.innerHTML = `<p style="color:${langMeta.accent}; font-weight:bold;" id="vocab-status-text">🤖 Meracik 5 kosakata ${escapeHtml(labelLang)} ${compare ? '+ Perbandingan 3 Bahasa ' : ''}(${escapeHtml(catMeta.label)})...</p>`;
 
-        const excludeNames = bank.map((w) => w.word.toLowerCase());
+        const excludeNames = isDefaultEn ? bank.map((w) => w.word.toLowerCase()) : readNsSeen();
         const maxRetries = 2;
         let attempt = 0;
         let success = false;
@@ -380,8 +460,12 @@ async function loadVocabBatch(vocabContent, { category = 'kampus', level = 'seda
                     body: JSON.stringify({
                         category,
                         level,
+                        lang,
+                        dialect: lang === 'ar' ? dialect : undefined,
+                        compare,
                         exclude: excludeNames,
-                        knownWords: bank,
+                        excludeEn,
+                        knownWords: isDefaultEn ? bank : undefined,
                         date: today
                     })
                 });
@@ -393,18 +477,26 @@ async function loadVocabBatch(vocabContent, { category = 'kampus', level = 'seda
 
                 localBatch = {
                     date: today,
+                    lang,
+                    dialect: lang === 'ar' ? dialect : undefined,
+                    compare,
                     category: data.category || category,
                     categoryLabel: data.categoryLabel || catMeta.label,
                     level: data.level || level,
                     levelLabel: data.levelLabel || lvMeta.full,
+                    dailyTheme: data.dailyTheme || '',
                     words: data.words.slice(0, 5),
                     quizzes: Array.isArray(data.quizzes) ? data.quizzes : []
                 };
-                await saveDailyLesson('vocab', localBatch);
-                bank = saveLocalVocabBank([
-                    ...bank,
-                    ...localBatch.words.map((w) => ({ ...w, date: today }))
-                ]);
+                await saveDailyLesson('vocab', localBatch, { lang, dialect, compare });
+                if (isDefaultEn) {
+                    bank = saveLocalVocabBank([
+                        ...bank,
+                        ...localBatch.words.map((w) => ({ ...w, date: today }))
+                    ]);
+                } else {
+                    saveNsSeen(localBatch.words);
+                }
                 success = true;
             } catch (err) {
                 console.warn(`[Vocab Retry Warning] Percobaan ke-${attempt} gagal:`, err.message);
@@ -423,46 +515,108 @@ async function loadVocabBatch(vocabContent, { category = 'kampus', level = 'seda
                 await new Promise((r) => setTimeout(r, 1000));
             }
         }
-    } else {
+    } else if (isDefaultEn) {
         bank = saveLocalVocabBank([
             ...bank,
             ...localBatch.words.map((w) => ({ ...w, date: w.date || today }))
         ]);
+    } else {
+        saveNsSeen(localBatch.words);
     }
 
     const displayWords = localBatch.words;
     const activeCatMeta = getCatMeta(localBatch.category || category);
     const activeLvMeta = getLvMeta(localBatch.level || level);
-    const displayQuizzes = balanceQuizOptions(localBatch.quizzes || [], `${today}:vocab:${activeCatMeta.id}:${activeLvMeta.id}`);
+    const displayQuizzes = balanceQuizOptions(localBatch.quizzes || [], `${today}:vocab:${lang}:${dialect}:${activeCatMeta.id}:${activeLvMeta.id}`);
+    const seenCount = isDefaultEn ? bank.length : readNsSeen().length;
+    const rtlClass = isRtlLang(lang) ? 'rtl-text' : '';
 
     let html = `<div style="text-align:left; margin-bottom:20px;">`;
     html += `<div style="background:#fef7e0; color:#8c6d00; border:1px solid #ffe082; border-radius:10px; padding:9px 12px; font-size:0.82rem; font-weight:600; margin-bottom:12px;">
-        🔒 <strong>Terkunci Hari Ini (${escapeHtml(today)})</strong> — Materi ini tetap sama seharian penuh di Web &amp; Telegram agar bisa diulangi sampai dikuasai. Pilihan baru terbuka otomatis besok!
+        🔒 <strong>Terkunci Hari Ini (${escapeHtml(today)})</strong> — Materi ${langMeta.flag} ${escapeHtml(langMeta.label)} ini tetap sama seharian penuh agar bisa diulangi sampai dikuasai.${lang !== 'en' ? ' Kata Inggris pembanding dipilih segar (anti-ulang).' : ''}
     </div>`;
     html += `<div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center; justify-content:space-between; margin-bottom:12px;">
         <div style="display:flex; flex-wrap:wrap; gap:6px; align-items:center;">
-            <span style="background:#e8f0fe; color:#185abc; font-size:0.8rem; font-weight:700; padding:5px 10px; border-radius:8px;">${activeCatMeta.icon} ${escapeHtml(activeCatMeta.label)} • ${activeLvMeta.icon} ${escapeHtml(activeLvMeta.label)}</span>
-            <span style="background:#e6f4ea; color:#137333; font-size:0.78rem; font-weight:600; padding:5px 10px; border-radius:999px; border:1px solid #ceead6;">🧠 Anti-Ulang: ${bank.length} kata</span>
+            <span style="background:${langMeta.accentSoft}; color:${langMeta.accentDark}; font-size:0.8rem; font-weight:700; padding:5px 10px; border-radius:8px; border:1px solid ${langMeta.accentBorder};">${langMeta.flag} ${activeCatMeta.icon} ${escapeHtml(localBatch.categoryLabel || activeCatMeta.label)} • ${activeLvMeta.icon} ${escapeHtml(localBatch.levelLabel || activeLvMeta.label)}</span>
+            <span style="background:#e6f4ea; color:#137333; font-size:0.78rem; font-weight:600; padding:5px 10px; border-radius:999px; border:1px solid #ceead6;">🧠 Anti-Ulang: ${seenCount} kata</span>
         </div>
     </div>`;
 
-    html += `<h3 style="color:#1a73e8; margin:0 0 10px 0;">🌟 5 Kosakata Hari Ini (${escapeHtml(activeCatMeta.label)})</h3><ol style="padding-left:20px; line-height:1.75; margin:0;">`;
+    html += `<h3 style="color:${langMeta.accent}; margin:0 0 10px 0;">🌟 5 Kosakata Hari Ini (${escapeHtml(localBatch.dailyTheme || activeCatMeta.label)})</h3><ol style="padding-left:20px; line-height:1.75; margin:0;">`;
 
-    displayWords.forEach((w) => {
+    displayWords.forEach((w, idx) => {
         const pronText = w.pronunciation ? ` <span style="color:#5f6368; font-style:italic; font-weight:normal; font-size:0.88rem;">(${escapeHtml(w.pronunciation)})</span>` : '';
         const synAnt = (w.synonym || w.antonym)
             ? `<br><small style="color:#5f6368;">${w.synonym ? `🔁 Sin: <strong>${escapeHtml(w.synonym)}</strong>` : ''}${w.synonym && w.antonym ? ' &nbsp;•&nbsp; ' : ''}${w.antonym ? `⚖️ Ant: <strong>${escapeHtml(w.antonym)}</strong>` : ''}</small>`
             : '';
-        html += `<li style="margin-bottom:12px;">
-            <strong style="color:#1a73e8; font-size:1.05rem;">${escapeHtml(w.word)}</strong>${pronText}: ${escapeHtml(w.meaning)}
+        const exTrans = w.exampleTranslation ? `<br><small style="color:#475569;">Arti: ${escapeHtml(w.exampleTranslation)}</small>` : '';
+
+        let compareHtml = '';
+        if (w.compare && typeof w.compare === 'object') {
+            const cEn = w.compare.en || {};
+            const cZh = w.compare.zh || {};
+            const cAr = w.compare.ar || {};
+            compareHtml = `
+                <div class="compare-grid-3">
+                    <div class="compare-cell cell-en">
+                        <div class="compare-cell-label" style="display:flex; justify-content:space-between; align-items:center;">
+                            <span>🇬🇧 English</span>
+                            <button type="button" class="tts-mini-btn" data-tts-text="${escapeHtml(cEn.word || '')}" data-tts-lang="en">🔊</button>
+                        </div>
+                        <strong style="color:#1d4ed8;">${escapeHtml(cEn.word || '-')}</strong>
+                        ${cEn.pron ? `<div style="font-size:0.74rem; color:#64748b;">${escapeHtml(cEn.pron)}</div>` : ''}
+                        ${cEn.example ? `<div style="font-size:0.74rem; color:#475569; margin-top:3px;"><em>${escapeHtml(cEn.example)}</em></div>` : ''}
+                    </div>
+                    <div class="compare-cell cell-zh">
+                        <div class="compare-cell-label" style="display:flex; justify-content:space-between; align-items:center;">
+                            <span>🇨🇳 Mandarin</span>
+                            <button type="button" class="tts-mini-btn" data-tts-text="${escapeHtml(cZh.word || '')}" data-tts-lang="zh">🔊</button>
+                        </div>
+                        <strong style="color:#b91c1c; font-size:1.05rem;">${escapeHtml(cZh.word || '-')}</strong>
+                        ${cZh.pinyin ? `<div style="font-size:0.76rem; color:#7f1d1d;">${escapeHtml(cZh.pinyin)}</div>` : ''}
+                        ${cZh.example ? `<div style="font-size:0.73rem; color:#475569; margin-top:3px;">${escapeHtml(cZh.example)}</div>` : ''}
+                    </div>
+                    <div class="compare-cell cell-ar">
+                        <div class="compare-cell-label" style="display:flex; justify-content:space-between; align-items:center;">
+                            <span>🇸🇦 Arab Suqiyyah</span>
+                            <button type="button" class="tts-mini-btn" data-tts-text="${escapeHtml(cAr[dialect] || cAr.yemen || '')}" data-tts-lang="ar" data-tts-dialect="${escapeHtml(dialect)}">🔊</button>
+                        </div>
+                        <div style="font-size:0.78rem; line-height:1.5;">
+                            <div>🇾🇪 <strong>${escapeHtml(cAr.yemen || '-')}</strong> <small style="color:#64748b;">(${escapeHtml(cAr.yemenPron || '')})</small></div>
+                            <div>🇸🇦 <strong>${escapeHtml(cAr.saudi || '-')}</strong> <small style="color:#64748b;">(${escapeHtml(cAr.saudiPron || '')})</small></div>
+                            <div>🇪🇬 <strong>${escapeHtml(cAr.egypt || '-')}</strong> <small style="color:#64748b;">(${escapeHtml(cAr.egyptPron || '')})</small></div>
+                        </div>
+                        ${cAr.fushaNote ? `<div style="font-size:0.7rem; color:#047857; margin-top:3px;">Fusha: ${escapeHtml(cAr.fushaNote)}</div>` : ''}
+                    </div>
+                </div>
+            `;
+        }
+
+        html += `<li style="margin-bottom:14px; padding-bottom:12px; border-bottom:1px solid #f1f5f9;">
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
+                <div>
+                    <strong class="${rtlClass}" style="color:${langMeta.accent}; font-size:1.12rem;">${escapeHtml(w.word)}</strong>${pronText}: <strong>${escapeHtml(w.meaning)}</strong>
+                </div>
+                <button type="button" class="tts-mini-btn" data-tts-text="${escapeHtml(w.word)}" data-tts-lang="${escapeHtml(lang)}" data-tts-dialect="${escapeHtml(dialect)}" data-word-idx="${idx}">🔊 Dengar</button>
+            </div>
             ${synAnt}
-            <br><small style="color:#5f6368;">Contoh: <em>"${escapeHtml(w.example)}"</em></small>
+            <br><small class="${rtlClass}" style="color:#5f6368; display:inline-block; width:100%;">Contoh: <em>"${escapeHtml(w.example)}"</em></small>
+            ${exTrans}
+            ${compareHtml}
         </li>`;
     });
 
     html += `</ol></div><hr style="margin:20px 0; border:0; border-top:1px solid #eee;"><div id="quiz-area"></div>`;
 
     vocabContent.innerHTML = html;
+    vocabContent.querySelectorAll('[data-tts-text]').forEach((btn) => {
+        btn.onclick = () => {
+            const text = btn.getAttribute('data-tts-text') || '';
+            const tLang = btn.getAttribute('data-tts-lang') || lang;
+            const tDialect = btn.getAttribute('data-tts-dialect') || dialect;
+            speakTextSmart(text, { lang: tLang, dialect: tDialect });
+        };
+    });
     renderQuizSystem(displayQuizzes, 'vocab', vocabContent.querySelector('#quiz-area'), { isWeeklyReview: false });
 }
 

@@ -1,4 +1,5 @@
 import { generateTextWithGemini, extractJsonFromText } from '../gemini.js';
+import { normalizeLang, normalizeDialect, getDialectInfo } from '../langConfig.js';
 
 const WRITING_MODELS = ['gemini-3.5-flash-lite', 'gemini-3.5-flash', 'gemini-helium'];
 
@@ -721,6 +722,264 @@ Return STRICTLY valid JSON:
   });
 }
 
+function getTargetWritingMeta(body) {
+  const lang = normalizeLang(body?.lang);
+  const dialect = normalizeDialect(body?.dialect);
+  const dialectInfo = getDialectInfo(dialect);
+  const targetLabel =
+    lang === 'zh'
+      ? 'Mandarin Chinese (普通话, Hanzi + Pinyin bernada)'
+      : lang === 'ar'
+        ? `Arab Suqiyyah dialek ${dialectInfo.label}`
+        : 'English';
+  return { lang, dialect, dialectInfo, targetLabel };
+}
+
+async function handleMultilangWriting(mode, body, res) {
+  const { lang, dialect, dialectInfo, targetLabel } = getTargetWritingMeta(body);
+  const isZh = lang === 'zh';
+
+  if (mode === 'generate_translation') {
+    const direction = body?.direction === 'en_to_id' ? 'en_to_id' : 'id_to_en';
+    const difficulty = ['easy', 'medium', 'hard'].includes(body?.difficulty) ? body.difficulty : 'medium';
+    const dirDesc =
+      direction === 'id_to_en'
+        ? `sourceText dalam Bahasa Indonesia, sampleAnswer dalam ${targetLabel} (${isZh ? 'Hanzi + Pinyin' : 'tulisan Arab + transliterasi Latin'})`
+        : `sourceText dalam ${targetLabel}, sampleAnswer dalam Bahasa Indonesia natural`;
+    const prompt = `Buatkan 1 soal latihan terjemahan untuk pelajar Indonesia yang belajar ${targetLabel}.
+${isZh ? '' : dialectInfo.promptGuide}
+Arah: ${dirDesc}
+Kesulitan: ${difficulty}
+
+Jawab HANYA JSON valid:
+{
+  "topic": "label topik 2-3 kata",
+  "sourceText": "kalimat yang harus diterjemahkan",
+  "contextHint": "petunjuk tata bahasa/kosakata singkat dalam Bahasa Indonesia",
+  "keyVocab": [
+    { "word": "kata kunci ${isZh ? 'Hanzi (Pinyin)' : 'Arab (transliterasi)'}", "meaning": "arti Bahasa Indonesia" }
+  ],
+  "sampleAnswer": "contoh terjemahan natural"
+}`;
+    try {
+      const parsed = await runWritingJson({ input: prompt, timeoutMs: 8500 });
+      if (parsed.sourceText && parsed.sampleAnswer) {
+        return res.status(200).json({
+          lang,
+          dialect: isZh ? undefined : dialect,
+          direction,
+          difficulty,
+          topic: String(parsed.topic || 'Latihan Harian'),
+          sourceText: String(parsed.sourceText).trim(),
+          contextHint: String(parsed.contextHint || '').trim(),
+          keyVocab: Array.isArray(parsed.keyVocab) ? parsed.keyVocab.slice(0, 4) : [],
+          sampleAnswer: String(parsed.sampleAnswer).trim(),
+          usedFallback: false
+        });
+      }
+    } catch (err) {
+      console.warn('[Writing Multilang Translation Fallback]:', err?.message || err);
+    }
+    const fbSource = direction === 'id_to_en'
+      ? 'Saya mau membeli buah segar dan minum teh hangat di pasar pagi hari ini.'
+      : isZh
+        ? '我今天想去早市买新鲜的水果。 (Wǒ jīntiān xiǎng qù zǎoshì mǎi xīnxiān de shuǐguǒ.)'
+        : dialect === 'egypt'
+          ? 'أنا عايز أشتري فاكهة طازة وأشرب شاي سخن النهارده.'
+          : dialect === 'saudi'
+            ? 'أنا أبغى أشتري فواكه طازجة وأشرب شاي حار اليوم.'
+            : 'أنا اشتي أشتري فواكه طازجة وأشرب شاي حار ذلحين.';
+    const fbAnswer = direction === 'id_to_en'
+      ? (isZh
+        ? '我今天想去早市买新鲜的水果，再喝一杯热茶。 (Wǒ jīntiān xiǎng qù zǎoshì mǎi xīnxiān de shuǐguǒ, zài hē yì bēi rè chá.)'
+        : dialect === 'egypt'
+          ? 'أنا عايز أشتري فاكهة طازة وأشرب كوباية شاي سخن النهارده. (Ana ayez ashtiri fakha taza wi ashrab kubbayet shay sukhn in-naharda.)'
+          : dialect === 'saudi'
+            ? 'أبغى أشتري فواكه طازجة وأشرب كاسة شاي حار اليوم. (Abgha ashtiri fawakih tazija wi ashrab kasat shay har al-yawm.)'
+            : 'اشتي أشتري فواكه طازجة وأشرب كاس شاي حار ذلحين. (Ashti ashtiri fawakih tazija wi ashrab kas shay har dhalhin.)')
+      : 'Saya hari ini mau membeli buah segar dan minum teh hangat.';
+    return res.status(200).json({
+      lang,
+      dialect: isZh ? undefined : dialect,
+      direction,
+      difficulty,
+      topic: 'Belanja & Kuliner',
+      sourceText: fbSource,
+      contextHint: isZh ? 'Gunakan 想 (xiǎng) atau 要 (yào) untuk menyatakan keinginan.' : `Gunakan kata "mau" khas ${dialectInfo.shortLabel}.`,
+      keyVocab: isZh
+        ? [{ word: '想 (xiǎng)', meaning: 'ingin' }, { word: '新鲜 (xīnxiān)', meaning: 'segar' }]
+        : [{ word: dialect === 'egypt' ? 'عايز (ayez)' : dialect === 'saudi' ? 'أبغى (abgha)' : 'اشتي (ashti)', meaning: 'mau / ingin' }],
+      sampleAnswer: fbAnswer,
+      usedFallback: true
+    });
+  }
+
+  if (mode === 'evaluate_translation') {
+    const sourceText = String(body?.sourceText || '').trim().slice(0, 800);
+    const userTranslation = String(body?.userTranslation || '').trim().slice(0, 1200);
+    const sampleAnswer = String(body?.sampleAnswer || '').trim().slice(0, 1000);
+    if (!sourceText || !userTranslation) {
+      return res.status(400).json({ error: 'Kalimat sumber dan hasil terjemahan wajib diisi.' });
+    }
+    const prompt = `Nilai hasil terjemahan siswa Indonesia untuk bahasa ${targetLabel}.
+${isZh ? 'Terima Hanzi maupun Pinyin yang benar.' : 'Terima tulisan Arab maupun Arabizi/transliterasi Latin yang akurat.'}
+SUMBER: "${sourceText}"
+TERJEMAHAN SISWA: "${userTranslation}"
+REFERENSI: "${sampleAnswer || 'N/A'}"
+
+Seluruh penjelasan WAJIB dalam Bahasa Indonesia. Jawab HANYA JSON:
+{
+  "score": 84,
+  "accuracyFeedback": "...",
+  "grammarCorrection": "...",
+  "naturalnessFeedback": "...",
+  "improvedVersion": "versi ideal (+ ${isZh ? 'Pinyin' : 'transliterasi Latin'})",
+  "alternativePhrasing": "alternatif lain",
+  "keyTip": "tips singkat"
+}`;
+    try {
+      const parsed = await runWritingJson({ input: prompt, timeoutMs: 8500 });
+      if (parsed.improvedVersion) {
+        return res.status(200).json({
+          score: clampScore(parsed.score, 76),
+          accuracyFeedback: parsed.accuracyFeedback || 'Makna utama sudah tertangkap.',
+          grammarCorrection: parsed.grammarCorrection || 'Struktur sudah cukup baik.',
+          naturalnessFeedback: parsed.naturalnessFeedback || 'Pilihan kata cukup natural.',
+          improvedVersion: String(parsed.improvedVersion).trim(),
+          alternativePhrasing: String(parsed.alternativePhrasing || '').trim(),
+          keyTip: String(parsed.keyTip || 'Latih pengucapan dan pola kalimatnya bersama-sama.').trim(),
+          usedFallback: false
+        });
+      }
+    } catch (err) {
+      console.warn('[Writing Multilang Eval Translation Fallback]:', err?.message || err);
+    }
+    return res.status(200).json({
+      score: 76,
+      accuracyFeedback: 'Terjemahanmu sudah tercatat. Bandingkan langsung dengan contoh referensi di bawah.',
+      grammarCorrection: isZh ? 'Periksa urutan Subjek + Waktu + Kata Kerja + Objek.' : `Pastikan kosakata sesuai dialek ${dialectInfo.shortLabel}.`,
+      naturalnessFeedback: 'Teruskan latihan menerjemahkan secara utuh.',
+      improvedVersion: sampleAnswer || userTranslation,
+      alternativePhrasing: '',
+      keyTip: 'Bandingkan dengan padanan Inggrisnya juga agar makin cepat hafal.',
+      usedFallback: true
+    });
+  }
+
+  if (mode === 'generate_challenge') {
+    const difficulty = ['easy', 'medium', 'hard'].includes(body?.difficulty) ? body.difficulty : 'medium';
+    const prompt = `Buatkan 1 misi menulis praktis untuk pelajar Indonesia dalam bahasa ${targetLabel}.
+${isZh ? '' : dialectInfo.promptGuide}
+Level: ${difficulty}.
+Jawab HANYA JSON valid:
+{
+  "title": "Judul misi Bahasa Indonesia",
+  "category": "Percakapan Harian",
+  "scenario": "Situasi singkat (Bahasa Indonesia)",
+  "instruction": "Instruksi menulis (Bahasa Indonesia)",
+  "targetWords": ${isZh ? 25 : 20},
+  "requiredKeywords": ["kata1", "kata2"],
+  "tone": "Ramah & Natural",
+  "tip": "Tips singkat Bahasa Indonesia",
+  "exampleStarter": "kalimat pembuka singkat dalam ${targetLabel}"
+}`;
+    try {
+      const parsed = await runWritingJson({ input: prompt, timeoutMs: 8500 });
+      if (parsed.title && parsed.instruction) {
+        return res.status(200).json({
+          id: `ml-${lang}-${Date.now()}`,
+          lang,
+          dialect: isZh ? undefined : dialect,
+          difficulty,
+          title: String(parsed.title).trim(),
+          category: String(parsed.category || 'Percakapan Harian').trim(),
+          scenario: String(parsed.scenario || '').trim(),
+          instruction: String(parsed.instruction).trim(),
+          targetWords: Math.max(10, Number(parsed.targetWords) || 20),
+          requiredKeywords: Array.isArray(parsed.requiredKeywords) ? parsed.requiredKeywords.slice(0, 3) : [],
+          tone: String(parsed.tone || 'Ramah & Natural').trim(),
+          tip: String(parsed.tip || '').trim(),
+          exampleStarter: String(parsed.exampleStarter || '').trim(),
+          usedFallback: false
+        });
+      }
+    } catch (err) {
+      console.warn('[Writing Multilang Challenge Fallback]:', err?.message || err);
+    }
+    return res.status(200).json({
+      id: `ml-fb-${lang}-${dialect}`,
+      lang,
+      dialect: isZh ? undefined : dialect,
+      difficulty,
+      title: isZh ? 'Memesan Minuman & Menyapa Penjual' : `Ngobrol Santai di Pasar (${dialectInfo.shortLabel})`,
+      category: 'Percakapan Harian',
+      scenario: isZh ? 'Kamu sedang di kedai kopi di Shanghai dan ingin memesan minuman hangat.' : `Kamu sedang belanja buah di pasar menggunakan dialek ${dialectInfo.label}.`,
+      instruction: isZh ? 'Tulis 2-3 kalimat pendek dalam Mandarin (boleh Hanzi atau Pinyin).' : `Tulis 2-3 kalimat singkat dalam dialek ${dialectInfo.shortLabel} (boleh Arab atau transliterasi Latin).`,
+      targetWords: 20,
+      requiredKeywords: isZh ? ['你好', '想'] : dialect === 'egypt' ? ['عايز', 'بكام'] : dialect === 'saudi' ? ['أبغى', 'بكم'] : ['اشتي', 'كم'],
+      tone: 'Ramah & Sopan',
+      tip: isZh ? 'Awali dengan 你好 dan tutup dengan 谢谢!' : 'Sapa dulu dengan salam hangat sebelum menanyakan harga.',
+      exampleStarter: isZh ? '你好！我想买一杯热茶...' : dialect === 'egypt' ? 'السلام عليكم، لو سمحت عايز...' : dialect === 'saudi' ? 'السلام عليكم، لو سمحت أبغى...' : 'السلام عليكم، لو سمحت اشتي...',
+      usedFallback: true
+    });
+  }
+
+  // evaluate_essay
+  const text = String(body?.text || '').trim().slice(0, 3500);
+  if (!text) return res.status(400).json({ error: 'Teks tulisan tidak boleh kosong.' });
+  const writingTopic = String(body?.prompt || 'General Writing').trim().slice(0, 600);
+  const lengthCount = isZh ? text.replace(/\s+/g, '').length : countWords(text);
+  const prompt = `Nilai tulisan pelajar Indonesia berikut dalam bahasa ${targetLabel}.
+${isZh ? 'Terima Hanzi maupun Pinyin.' : 'Terima tulisan Arab maupun transliterasi Latin/Arabizi.'}
+TOPIK: "${writingTopic}"
+TULISAN SISWA: "${text}"
+
+Seluruh penjelasan WAJIB Bahasa Indonesia. Jawab HANYA JSON valid:
+{
+  "score": 82,
+  "grammarCorrection": "koreksi struktur kalimat (Bahasa Indonesia)",
+  "vocabCorrection": "saran kosakata lebih natural (Bahasa Indonesia)",
+  "naturalExpression": "saran agar terdengar seperti penutur asli (Bahasa Indonesia)",
+  "challengeFeedback": "evaluasi pencapaian topik (Bahasa Indonesia)",
+  "improvedVersion": "versi lebih natural dalam ${targetLabel} (+ ${isZh ? 'Pinyin' : 'transliterasi Latin'})",
+  "indonesianTranslation": "terjemahan Bahasa Indonesia dari improvedVersion"
+}`;
+  try {
+    const parsed = await runWritingJson({ input: prompt, timeoutMs: 9000 });
+    if (parsed.improvedVersion) {
+      const score = clampScore(parsed.score, 76);
+      return res.status(200).json({
+        score,
+        grammarCorrection: parsed.grammarCorrection || 'Struktur kalimat sudah cukup baik.',
+        vocabCorrection: parsed.vocabCorrection || 'Kosakata sudah relevan.',
+        naturalExpression: parsed.naturalExpression || 'Alur kalimat cukup alami.',
+        challengeFeedback: parsed.challengeFeedback || 'Bagus! Pesan utamamu tersampaikan.',
+        improvedVersion: String(parsed.improvedVersion).trim(),
+        indonesianTranslation: String(parsed.indonesianTranslation || '').trim(),
+        challengePassed: score >= 75,
+        keywordHits: [],
+        wordCount: lengthCount,
+        usedFallback: false
+      });
+    }
+  } catch (err) {
+    console.warn('[Writing Multilang Eval Fallback]:', err?.message || err);
+  }
+  return res.status(200).json({
+    score: 76,
+    grammarCorrection: 'Tulisanmu tercatat dengan baik. Perhatikan urutan kalimat dan partikel penting.',
+    vocabCorrection: 'Coba tambahkan kata sapaan dan penanda waktu yang natural.',
+    naturalExpression: 'Latih membaca ulang tulisanmu dengan lantang agar terasa lebih luwes.',
+    challengeFeedback: 'Misi tercatat — teruskan latihan rutin harian!',
+    improvedVersion: text,
+    indonesianTranslation: `(Mode evaluasi cepat aktif — teks tersimpan: "${text.slice(0, 160)}")`,
+    challengePassed: true,
+    keywordHits: [],
+    wordCount: lengthCount,
+    usedFallback: true
+  });
+}
+
 export default async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
@@ -731,8 +990,12 @@ export default async function handler(req, res) {
 
   const body = req.body || {};
   const mode = String(body.mode || 'evaluate_essay').trim();
+  const reqLang = normalizeLang(body.lang || req.query?.lang);
 
   try {
+    if (reqLang !== 'en') {
+      return await handleMultilangWriting(mode, body, res);
+    }
     if (mode === 'generate_translation') {
       return await handleGenerateTranslation(body, res);
     }

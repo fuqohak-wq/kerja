@@ -1,4 +1,15 @@
 import { getTodayKey, loadDailyLesson, saveDailyLesson, balanceQuizOptions, getSnapshot } from '../services/progressStore.js';
+import {
+    getActiveLang,
+    getActiveDialect,
+    getCompareMode,
+    setCompareMode,
+    getLangMeta,
+    getDialectMeta,
+    collectSeenEnglishGrammarTopics,
+    speakTextSmart,
+    isRtlLang
+} from '../config/langConfig.js';
 
 const GRAMMAR_LEVEL_PREF_KEY = 'inggrisku_grammar_level_v1';
 const GRAMMAR_HISTORY_KEY = 'inggrisku_grammar_history_v1';
@@ -355,24 +366,52 @@ function saveLevelCachedLesson(today, levelId, payload) {
 
 export function renderGrammar(container) {
     let activeLevel = getInitialGrammarLevel();
+    const activeLang = getActiveLang();
+    const activeDialect = getActiveDialect();
+    const langMeta = getLangMeta(activeLang);
+    const dialectMeta = getDialectMeta(activeDialect);
+    const compareOn = activeLang !== 'en' ? true : getCompareMode('en');
+
+    const subtitle = activeLang === 'zh'
+        ? `Tata Bahasa Mandarin (${langMeta.nativeName} + Pinyin) — dibandingkan dengan Arab & Inggris`
+        : activeLang === 'ar'
+            ? `Pola Arab Suqiyyah (${dialectMeta.flag} ${dialectMeta.label}) — dibandingkan dengan Inggris & Mandarin`
+            : 'Materi berjenjang anti-mengulang — dikunci seharian penuh agar bisa diulangi sampai dikuasai';
 
     container.innerHTML = `
         <div class="welcome-section">
-            <h2>⚙️ Intensive Grammar Academy</h2>
-            <p>Materi berjenjang anti-mengulang — dikunci seharian penuh agar bisa diulangi sampai dikuasai</p>
+            <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:4px;">
+                <h2 style="margin:0;">⚙️ Intensive Grammar Academy</h2>
+                <span class="ml-badge">${langMeta.flag} ${escapeHtml(langMeta.label)}${activeLang === 'ar' ? ` (${escapeHtml(dialectMeta.shortLabel)})` : ''}</span>
+            </div>
+            <p>${escapeHtml(subtitle)}</p>
+        </div>
+
+        <div class="compare-toggle-bar" style="max-width:850px; margin:0 auto 12px auto;">
+            <span style="font-size:0.8rem; font-weight:700; color:#1e3a8a;">
+                🔁 Perbandingan Pola 3 Bahasa (Arab Yaman·Saudi·Mesir ↔ EN ↔ ZH)
+            </span>
+            <button id="btn-toggle-grammar-compare" type="button" style="border:1px solid ${compareOn ? '#1a73e8' : '#cbd5e1'}; background:${compareOn ? '#1a73e8' : '#fff'}; color:${compareOn ? '#fff' : '#334155'}; border-radius:999px; padding:5px 12px; font-size:0.76rem; font-weight:700; cursor:pointer;">
+                ${activeLang !== 'en' ? '✅ Aktif (Default)' : (compareOn ? '✅ ON' : 'OFF')}
+            </button>
         </div>
 
         <div class="reading-container" style="background:#fff; padding:25px; border-radius:12px; border:1px solid #dadce0; max-width:850px; margin:0 auto; box-shadow:0 2px 6px rgba(0,0,0,0.04);">
             <div id="grammar-level-picker-wrap" style="margin-bottom:18px; display:none;">
                 <p style="margin:0 0 10px 0; font-size:0.88rem; font-weight:600; color:#3c4043;">🎚️ Pilih Tingkat Kesulitan Grammar Hari Ini:</p>
                 <div id="grammar-level-picker" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(175px, 1fr)); gap:10px;"></div>
-                <p style="margin:10px 0 0 0; font-size:0.78rem; color:#5f6368;">🔒 Materi pertama yang dipilih hari ini akan dikunci seharian penuh di Web &amp; Telegram. Besok otomatis lanjut ke topik berikutnya!</p>
+                <p style="margin:10px 0 0 0; font-size:0.78rem; color:#5f6368;">🔒 Materi pertama yang dipilih hari ini akan dikunci seharian penuh. Besok otomatis lanjut ke topik berikutnya!</p>
             </div>
             <div id="grammar-content" style="text-align:center; padding:10px;">
                 <p>⏳ Memeriksa materi grammar hari ini...</p>
             </div>
         </div>
     `;
+
+    const cmpBtn = container.querySelector('#btn-toggle-grammar-compare');
+    if (cmpBtn && activeLang === 'en') {
+        cmpBtn.onclick = () => setCompareMode(!getCompareMode('en'));
+    }
 
     const pickerWrap = container.querySelector('#grammar-level-picker-wrap');
     const pickerEl = container.querySelector('#grammar-level-picker');
@@ -423,7 +462,10 @@ export function renderGrammar(container) {
     }
 
     (async () => {
-        const locked = await loadDailyLesson('grammar').catch(() => null);
+        const langNow = getActiveLang();
+        const dialectNow = getActiveDialect();
+        const compareNow = langNow !== 'en' ? true : getCompareMode('en');
+        const locked = await loadDailyLesson('grammar', { lang: langNow, dialect: dialectNow, compare: compareNow }).catch(() => null);
         if (locked && locked.topic && Array.isArray(locked.quizzes) && locked.quizzes.length > 0) {
             activeLevel = normalizeLevel(locked.level) || activeLevel;
             persistGrammarLevelPref(activeLevel);
@@ -443,25 +485,29 @@ export function renderGrammar(container) {
 
 async function loadGrammarBatch(grammarContent, levelId, requestId, getCurrentRequestId, opts = {}) {
     const today = getTodayKey();
+    const lang = getActiveLang();
+    const dialect = getActiveDialect();
+    const compare = lang !== 'en' ? true : getCompareMode('en');
+    const isDefaultEn = lang === 'en' && !compare;
+    const langMeta = getLangMeta(lang);
     const meta = getLevelMeta(levelId);
-    const forceRefresh = Boolean(opts.forceRefresh);
     const requestedTopic = String(opts.requestedTopic || '').trim();
     const onNavigateNext = typeof opts.onNavigateNext === 'function' ? opts.onNavigateNext : () => {};
     const onProgressUpdated = typeof opts.onProgressUpdated === 'function' ? opts.onProgressUpdated : () => {};
 
-    // Strict all-day lock: keep today's exact locked lesson active even after quiz completion so user can repeat it!
-    let localData = opts.lockedLesson || await loadDailyLesson('grammar');
+    let localData = opts.lockedLesson || await loadDailyLesson('grammar', { lang, dialect, compare });
     if (requestId !== getCurrentRequestId()) return;
     if (!(localData && localData.topic && Array.isArray(localData.quizzes) && localData.quizzes.length > 0)) {
         localData = null;
     }
 
     if (!localData) {
-        const loadingMsg = `🤖 Menyiapkan modul Grammar ${escapeHtml(meta.icon)} ${escapeHtml(meta.title)} (${escapeHtml(meta.cefr)})...`;
-        grammarContent.innerHTML = `<p style="color:${meta.color}; font-weight:bold;" id="grammar-status-text">${loadingMsg}</p>`;
+        const loadingMsg = `🤖 Menyiapkan modul Grammar ${langMeta.flag} ${escapeHtml(langMeta.label)} · ${escapeHtml(meta.title)} (${escapeHtml(meta.cefr)})...`;
+        grammarContent.innerHTML = `<p style="color:${langMeta.accent}; font-weight:bold;" id="grammar-status-text">${loadingMsg}</p>`;
 
-        const excludeTopics = getLearnedTopicNames(levelId);
-        const historyPayload = loadGrammarHistory();
+        const excludeTopics = isDefaultEn ? getLearnedTopicNames(levelId) : [];
+        const excludeEnTopics = collectSeenEnglishGrammarTopics();
+        const historyPayload = isDefaultEn ? loadGrammarHistory() : undefined;
         const maxRetries = 2;
         let attempt = 0;
         let success = false;
@@ -480,8 +526,12 @@ async function loadGrammarBatch(grammarContent, levelId, requestId, getCurrentRe
                     body: JSON.stringify({
                         date: today,
                         level: levelId,
+                        lang,
+                        dialect: lang === 'ar' ? dialect : undefined,
+                        compare,
                         topic: requestedTopic || undefined,
                         excludeTopics,
+                        excludeEnTopics,
                         history: historyPayload
                     })
                 });
@@ -495,11 +545,15 @@ async function loadGrammarBatch(grammarContent, levelId, requestId, getCurrentRe
 
                 localData = {
                     date: today,
+                    lang,
+                    dialect: lang === 'ar' ? dialect : undefined,
                     level: normalizeLevel(data.level) || levelId,
                     levelLabel: data.levelLabel || `${meta.title} (${meta.cefr})`,
                     ...data
                 };
-                saveLevelCachedLesson(today, levelId, localData);
+                if (isDefaultEn) {
+                    saveLevelCachedLesson(today, levelId, localData);
+                }
                 success = true;
             } catch (err) {
                 if (requestId !== getCurrentRequestId()) return;
@@ -526,70 +580,124 @@ async function loadGrammarBatch(grammarContent, levelId, requestId, getCurrentRe
 
     if (requestId !== getCurrentRequestId() || !localData) return;
 
-    // Sync active chosen level so Telegram stays aligned with Web
-    saveDailyLesson('grammar', localData);
+    saveDailyLesson('grammar', localData, { lang, dialect, compare });
 
     const activeMeta = getLevelMeta(normalizeLevel(localData.level) || levelId);
     const levelLabel = localData.levelLabel || `${activeMeta.title} (${activeMeta.cefr})`;
     const totalTopics = Number(localData.totalTopics) || 15;
-    const completedCount = Math.max(Number(localData.completedCount) || 0, getLearnedTopicNames(activeMeta.id).length);
+    const completedCount = isDefaultEn
+        ? Math.max(Number(localData.completedCount) || 0, getLearnedTopicNames(activeMeta.id).length)
+        : 0;
     const topicIndex = Number(localData.topicIndex) || Math.min(completedCount + 1, totalTopics);
     const nextRecTopic = String(localData.nextRecommendedTopic || '').trim();
     const nextRecLevel = normalizeLevel(localData.nextRecommendedLevel) || activeMeta.id;
     const nextRecLevelLabel = String(localData.nextRecommendedLevelLabel || '').trim();
     const isLevelUpgrade = Boolean(localData.levelCompleted && nextRecLevel !== activeMeta.id);
+    const rtlClass = isRtlLang(lang) ? 'rtl-text' : '';
 
     const examplesHtml = (localData.examples || []).map((ex) => {
-        const en = typeof ex === 'string' ? ex : (ex?.en || '');
-        const idText = typeof ex === 'object' && ex ? (ex.id || '') : '';
+        const primary = typeof ex === 'string' ? ex : (ex?.target || ex?.en || '');
+        const pron = typeof ex === 'object' && ex ? (ex.pron || '') : '';
+        const idText = typeof ex === 'object' && ex ? (ex.translation || ex.id || '') : '';
         return `
             <li style="margin-bottom:10px;">
-                <strong style="color:#1a73e8;">"${escapeHtml(en)}"</strong>
-                ${idText ? `<br><span style="color:#5f6368; font-size:0.9rem;">Arti: <em>${escapeHtml(idText)}</em></span>` : ''}
+                <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+                    <strong class="${rtlClass}" style="color:${langMeta.accent};">${escapeHtml(primary)}</strong>
+                    <button type="button" class="tts-mini-btn" data-g-tts="${escapeHtml(primary)}" data-g-lang="${escapeHtml(lang)}" data-g-dialect="${escapeHtml(dialect)}">🔊</button>
+                </div>
+                ${pron ? `<div style="color:#475569; font-size:0.84rem; font-style:italic;">${escapeHtml(pron)}</div>` : ''}
+                ${idText ? `<span style="color:#5f6368; font-size:0.9rem;">Arti: <em>${escapeHtml(idText)}</em></span>` : ''}
             </li>
         `;
     }).join('');
 
+    const cmpObj = localData.compare && typeof localData.compare === 'object' ? localData.compare : null;
+    const compareBlockHtml = cmpObj ? `
+        <div style="background:#f8fafc; border:1px solid #cbd5e1; border-radius:12px; padding:14px; margin-bottom:20px;">
+            <h4 style="margin:0 0 8px 0; color:#1e3a8a;">🔁 Perbandingan Pola 3 Bahasa (Arab • Inggris • Mandarin)</h4>
+            <div class="compare-grid-3">
+                ${cmpObj.en ? `
+                    <div class="compare-cell cell-en">
+                        <div class="compare-cell-label" style="display:flex; justify-content:space-between; align-items:center;">
+                            <span>🇬🇧 English</span>
+                            <button type="button" class="tts-mini-btn" data-g-tts="${escapeHtml(cmpObj.en.example || '')}" data-g-lang="en">🔊</button>
+                        </div>
+                        <div style="font-weight:700; color:#1d4ed8; font-size:0.8rem;">${escapeHtml(cmpObj.en.pattern || '')}</div>
+                        <div style="margin-top:4px; font-style:italic;">${escapeHtml(cmpObj.en.example || '')}</div>
+                        ${cmpObj.en.note ? `<div style="font-size:0.73rem; color:#475569; margin-top:4px;">💡 ${escapeHtml(cmpObj.en.note)}</div>` : ''}
+                    </div>
+                ` : ''}
+                ${cmpObj.zh ? `
+                    <div class="compare-cell cell-zh">
+                        <div class="compare-cell-label" style="display:flex; justify-content:space-between; align-items:center;">
+                            <span>🇨🇳 Mandarin</span>
+                            <button type="button" class="tts-mini-btn" data-g-tts="${escapeHtml(cmpObj.zh.example || '')}" data-g-lang="zh">🔊</button>
+                        </div>
+                        <div style="font-weight:700; color:#b91c1c; font-size:0.8rem;">${escapeHtml(cmpObj.zh.pattern || '')}</div>
+                        <div style="margin-top:4px;">${escapeHtml(cmpObj.zh.example || '')}</div>
+                        ${cmpObj.zh.note ? `<div style="font-size:0.73rem; color:#475569; margin-top:4px;">💡 ${escapeHtml(cmpObj.zh.note)}</div>` : ''}
+                    </div>
+                ` : ''}
+                ${cmpObj.ar ? `
+                    <div class="compare-cell cell-ar">
+                        <div class="compare-cell-label">🇸🇦 Arab Suqiyyah (3 Dialek)</div>
+                        <div style="font-weight:700; color:#047857; font-size:0.78rem; margin-bottom:4px;">${escapeHtml(cmpObj.ar.pattern || '')}</div>
+                        <div style="font-size:0.78rem; line-height:1.55;">
+                            <div>🇾🇪 <strong>Yaman:</strong> ${escapeHtml(cmpObj.ar.yemen || '-')}</div>
+                            <div>🇸🇦 <strong>Saudi:</strong> ${escapeHtml(cmpObj.ar.saudi || '-')}</div>
+                            <div>🇪🇬 <strong>Mesir:</strong> ${escapeHtml(cmpObj.ar.egypt || '-')}</div>
+                        </div>
+                        ${cmpObj.ar.note ? `<div style="font-size:0.73rem; color:#475569; margin-top:4px;">💡 ${escapeHtml(cmpObj.ar.note)}</div>` : ''}
+                    </div>
+                ` : ''}
+            </div>
+        </div>
+    ` : '';
+
+    const noteText = localData.usageNotes || localData.commonMistake || '';
+
     const html = `
         <div style="text-align:left; margin-bottom:25px;">
             <div style="background:#fef7e0; color:#8c6d00; border:1px solid #ffe082; border-radius:10px; padding:9px 12px; font-size:0.82rem; font-weight:600; margin-bottom:12px;">
-                🔒 <strong>Terkunci Hari Ini (${escapeHtml(today)})</strong> — Materi ini tetap sama seharian penuh di Web &amp; Telegram agar bisa diulangi sampai dikuasai. Topik berikutnya otomatis terbuka besok!
+                🔒 <strong>Terkunci Hari Ini (${escapeHtml(today)})</strong> — Materi ${langMeta.flag} ${escapeHtml(langMeta.label)} tetap sama seharian penuh agar bisa diulangi sampai dikuasai.
             </div>
             <div style="background:${activeMeta.bg}; color:${activeMeta.color}; font-size:0.8rem; font-weight:600; padding:8px 12px; border-radius:8px; margin-bottom:12px; border:1px solid ${activeMeta.border}; display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px;">
-                <span>${activeMeta.icon} Level Hari Ini: <strong>${escapeHtml(levelLabel)}</strong> · Topik ${topicIndex}/${totalTopics}</span>
+                <span>${activeMeta.icon} Level Hari Ini: <strong>${escapeHtml(levelLabel)}</strong>${localData.topicCode ? ` · ${escapeHtml(localData.topicCode)}` : ` · Topik ${topicIndex}/${totalTopics}`}</span>
                 <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
-                    <span style="font-weight:500;">✅ ${Math.min(completedCount, totalTopics)}/${totalTopics} selesai</span>
+                    ${isDefaultEn ? `<span style="font-weight:500;">✅ ${Math.min(completedCount, totalTopics)}/${totalTopics} selesai</span>` : ''}
                     <button type="button" id="btn-toggle-topic-map" style="background:#fff; color:${activeMeta.color}; border:1px solid ${activeMeta.border}; border-radius:6px; padding:4px 9px; font-size:0.75rem; font-weight:700; cursor:pointer;">📋 Peta 15 Topik</button>
                 </div>
             </div>
             <div id="grammar-topic-map-panel" style="display:none; background:#f8f9fa; border:1px solid #dadce0; border-radius:10px; padding:12px 14px; margin-bottom:14px;"></div>
-            <div style="background:#e6f4ea; padding:15px 20px; border-radius:10px; border-left:5px solid ${activeMeta.border}; margin-bottom:20px;">
-                <span style="font-weight:bold; color:${activeMeta.color}; font-size:0.82rem; text-transform:uppercase; letter-spacing:0.5px;">Materi #${topicIndex} · ${escapeHtml(activeMeta.title)} (${escapeHtml(activeMeta.cefr)})</span>
-                <h3 style="margin:5px 0 0 0; color:#137333; font-size:1.3rem;">📖 ${escapeHtml(localData.topic)}</h3>
+            <div style="background:${langMeta.accentSoft}; padding:15px 20px; border-radius:10px; border-left:5px solid ${langMeta.accent}; margin-bottom:20px;">
+                <span style="font-weight:bold; color:${langMeta.accentDark}; font-size:0.82rem; text-transform:uppercase; letter-spacing:0.5px;">${langMeta.flag} ${escapeHtml(langMeta.label)} · ${escapeHtml(activeMeta.title)} (${escapeHtml(activeMeta.cefr)})</span>
+                <h3 style="margin:5px 0 0 0; color:${langMeta.accentDark}; font-size:1.3rem;">📖 ${escapeHtml(localData.topic)}</h3>
             </div>
 
             <div style="line-height:1.7; color:#202124; font-size:1rem; margin-bottom:20px;">
-                <h4 style="color:#137333; margin-bottom:8px;">💡 Penjelasan Konsep:</h4>
+                <h4 style="color:${langMeta.accentDark}; margin-bottom:8px;">💡 Penjelasan Konsep:</h4>
                 <p style="margin-top:0; background:#f8f9fa; padding:12px; border-radius:8px; border:1px solid #eee;">${escapeHtml(localData.explanation)}</p>
             </div>
 
             <div style="margin-bottom:20px;">
-                <h4 style="color:#137333; margin-bottom:8px;">📌 Pola / Rumus Kalimat:</h4>
-                <div style="background:#f4faf6; padding:12px 15px; border-radius:8px; border:1px dashed #34a853; font-family:monospace; font-size:1rem; color:#137333; font-weight:bold;">
+                <h4 style="color:${langMeta.accentDark}; margin-bottom:8px;">📌 Pola / Rumus Kalimat:</h4>
+                <div style="background:#f4faf6; padding:12px 15px; border-radius:8px; border:1px dashed ${langMeta.accent}; font-family:monospace; font-size:0.96rem; color:${langMeta.accentDark}; font-weight:bold;">
                     ${escapeHtml(localData.formula || '-')}
                 </div>
             </div>
 
+            ${compareBlockHtml}
+
             <div style="margin-bottom:20px;">
-                <h4 style="color:#137333; margin-bottom:8px;">📝 Contoh Kalimat Praktis:</h4>
+                <h4 style="color:${langMeta.accentDark}; margin-bottom:8px;">📝 Contoh Kalimat Praktis:</h4>
                 <ul style="padding-left:20px; margin:0;">
                     ${examplesHtml}
                 </ul>
             </div>
 
-            ${localData.usageNotes ? `
+            ${noteText ? `
                 <div style="background:#fff8e1; border:1px solid #ffe082; padding:12px 15px; border-radius:8px; color:#8c6d00; font-size:0.9rem; margin-bottom:16px;">
-                    <strong>⚠️ Catatan Penting:</strong> ${escapeHtml(localData.usageNotes)}
+                    <strong>⚠️ Catatan Penting:</strong> ${escapeHtml(noteText)}
                 </div>
             ` : ''}
 
@@ -605,11 +713,35 @@ async function loadGrammarBatch(grammarContent, levelId, requestId, getCurrentRe
     `;
 
     grammarContent.innerHTML = html;
+    grammarContent.querySelectorAll('[data-g-tts]').forEach((btn) => {
+        btn.onclick = () => {
+            speakTextSmart(btn.getAttribute('data-g-tts') || '', {
+                lang: btn.getAttribute('data-g-lang') || lang,
+                dialect: btn.getAttribute('data-g-dialect') || dialect
+            });
+        };
+    });
 
     const mapPanel = grammarContent.querySelector('#grammar-topic-map-panel');
     const btnToggleMap = grammarContent.querySelector('#btn-toggle-topic-map');
     function renderTopicMapPanel() {
         if (!mapPanel) return;
+        const mlList = Array.isArray(localData.topicList) ? localData.topicList : null;
+        if (lang !== 'en' && mlList && mlList.length > 0) {
+            mapPanel.innerHTML = `
+                <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:6px; margin-bottom:8px;">
+                    <strong style="font-size:0.86rem; color:#202124;">📋 Peta ${mlList.length} Topik ${langMeta.flag} ${escapeHtml(langMeta.label)} (${escapeHtml(activeMeta.title)})</strong>
+                </div>
+                <div style="display:flex; flex-direction:column; gap:6px; max-height:290px; overflow-y:auto;">
+                    ${mlList.map((it, i) => `
+                        <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; padding:6px 9px; border-radius:8px; background:#fff; border:1px solid #e0e0e0;">
+                            <span style="flex:1; font-size:0.83rem; color:#202124; text-align:left;"><strong>${escapeHtml(it.code || `${i + 1}.`)}</strong> ${escapeHtml(it.topic)}</span>
+                        </div>
+                    `).join('')}
+                </div>
+            `;
+            return;
+        }
         const themes = GRAMMAR_THEMES_BY_LEVEL[activeMeta.id] || [];
         const doneCountLocal = themes.filter((t) => isTopicDoneLocally(activeMeta.id, t)).length;
         mapPanel.innerHTML = `
@@ -808,45 +940,48 @@ function renderQuizSystem(quizzes, scoreKey, levelMeta, lessonData, container, c
                     window.updateGlobalScore(scoreKey, score);
                 }
                 const today = getTodayKey();
-                const hist = recordLocalGrammarTopic(levelMeta.id, lessonData.topic, score);
-                onProgressUpdated();
+                const isDefaultEnNow = getActiveLang() === 'en' && !getCompareMode('en');
+                if (isDefaultEnNow) {
+                    const hist = recordLocalGrammarTopic(levelMeta.id, lessonData.topic, score);
+                    onProgressUpdated();
 
-                let nextTopic = String(lessonData.nextRecommendedTopic || '').trim();
-                let nextLevel = normalizeLevel(lessonData.nextRecommendedLevel) || levelMeta.id;
-                let nextLevelLabel = String(lessonData.nextRecommendedLevelLabel || '').trim();
-                let isUpgrade = Boolean(lessonData.levelCompleted && nextLevel !== levelMeta.id);
-
-                // Sync completion to server & cloud archive so Telegram never repeats this topic
-                fetch('/api/grammar', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({
-                        action: 'markCompleted',
-                        level: levelMeta.id,
-                        topic: lessonData.topic,
-                        score,
-                        date: today,
-                        history: hist
+                    // Sync completion to server & cloud archive so Telegram never repeats this topic
+                    fetch('/api/grammar', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            action: 'markCompleted',
+                            level: levelMeta.id,
+                            topic: lessonData.topic,
+                            score,
+                            date: today,
+                            history: hist
+                        })
                     })
-                })
-                    .then((r) => r.json())
-                    .then((resData) => {
-                        if (resData?.history) mergeServerGrammarHistory(resData.history);
-                        if (resData?.roadmap?.nextRecommendedTopic) {
-                            nextTopic = resData.roadmap.nextRecommendedTopic;
-                            nextLevel = normalizeLevel(resData.roadmap.nextRecommendedLevel) || levelMeta.id;
-                            nextLevelLabel = resData.roadmap.nextRecommendedLevelLabel || '';
-                            isUpgrade = Boolean(resData.roadmap.levelCompleted && nextLevel !== levelMeta.id);
-                            const recEl = container.querySelector('#grammar-done-rec-topic');
-                            if (recEl) {
-                                recEl.textContent = isUpgrade && nextLevelLabel
-                                    ? `Naik level ke ${nextLevelLabel}: ${nextTopic}`
-                                    : nextTopic;
+                        .then((r) => r.json())
+                        .then((resData) => {
+                            if (resData?.history) mergeServerGrammarHistory(resData.history);
+                            if (resData?.roadmap?.nextRecommendedTopic) {
+                                const recEl = container.querySelector('#grammar-done-rec-topic');
+                                if (recEl) {
+                                    const nt = resData.roadmap.nextRecommendedTopic;
+                                    const nl = normalizeLevel(resData.roadmap.nextRecommendedLevel) || levelMeta.id;
+                                    const nll = resData.roadmap.nextRecommendedLevelLabel || '';
+                                    const upg = Boolean(resData.roadmap.levelCompleted && nl !== levelMeta.id);
+                                    recEl.textContent = upg && nll ? `Naik level ke ${nll}: ${nt}` : nt;
+                                }
                             }
-                        }
-                        onProgressUpdated();
-                    })
-                    .catch(() => {});
+                            onProgressUpdated();
+                        })
+                        .catch(() => {});
+                } else {
+                    onProgressUpdated();
+                }
+
+                const nextTopic = String(lessonData.nextRecommendedTopic || '').trim();
+                const nextLevel = normalizeLevel(lessonData.nextRecommendedLevel) || levelMeta.id;
+                const nextLevelLabel = String(lessonData.nextRecommendedLevelLabel || '').trim();
+                const isUpgrade = Boolean(lessonData.levelCompleted && nextLevel !== levelMeta.id);
 
                 container.innerHTML = `
                     <div style="text-align:center; padding:25px; background:#e6f4ea; border-radius:12px; color:#137333; border:1px solid #a8dab5;">

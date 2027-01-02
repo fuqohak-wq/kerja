@@ -10,6 +10,8 @@ import {
   mergeGrammarHistory,
   getGrammarHistory
 } from '../grammarHistory.js';
+import { normalizeLang, normalizeDialect, isCompareEnabled } from '../langConfig.js';
+import { generateMultilangGrammarLesson, getMultilangGrammarRoadmap } from './multilang.js';
 
 export const GRAMMAR_LEVEL_META = {
   dasar: {
@@ -218,6 +220,19 @@ export default async function handler(req, res) {
     });
   }
 
+  const reqLang = normalizeLang(body.lang || req.query?.lang);
+  const reqDialect = normalizeDialect(body.dialect || req.query?.dialect);
+  const reqCompare = isCompareEnabled(body.compare ?? req.query?.compare);
+
+  if (body.action === 'getRoadmap' && reqLang !== 'en') {
+    const topicLists = {
+      dasar: getMultilangGrammarRoadmap(reqLang, 'dasar').map((t, idx) => ({ index: idx, code: t.code, topic: t.title, completed: false })),
+      menengah: getMultilangGrammarRoadmap(reqLang, 'menengah').map((t, idx) => ({ index: idx, code: t.code, topic: t.title, completed: false })),
+      lanjut: getMultilangGrammarRoadmap(reqLang, 'lanjut').map((t, idx) => ({ index: idx, code: t.code, topic: t.title, completed: false }))
+    };
+    return res.status(200).json({ ok: true, lang: reqLang, topicLists });
+  }
+
   if (body.action === 'getRoadmap') {
     const roadmaps = {
       dasar: pickNextGrammarTopic('dasar'),
@@ -241,6 +256,30 @@ export default async function handler(req, res) {
   const meta = GRAMMAR_LEVEL_META[level];
   const excludeTopics = Array.isArray(body.excludeTopics) ? body.excludeTopics.filter(Boolean) : [];
   const requestedTopic = String(body.topic || '').trim();
+
+  if (reqLang !== 'en' || reqCompare) {
+    const roadmapList = reqLang !== 'en' ? getMultilangGrammarRoadmap(reqLang, level) : [];
+    const chosenTopicObj = requestedTopic
+      ? roadmapList.find((t) => t.title === requestedTopic || t.code === requestedTopic) || { code: 'CUSTOM', title: requestedTopic }
+      : roadmapList.find((t) => !excludeTopics.includes(t.title) && !excludeTopics.includes(t.code)) || roadmapList[0] || null;
+    const enLearned = getGrammarHistory();
+    const excludeEnTopics = Array.isArray(body.excludeEnTopics) && body.excludeEnTopics.length > 0
+      ? body.excludeEnTopics
+      : Object.values(enLearned || {}).flatMap((v) => Array.isArray(v?.completed) ? v.completed : []);
+    const payload = await generateMultilangGrammarLesson({
+      lang: reqLang,
+      dialect: reqDialect,
+      compare: true,
+      level,
+      topic: chosenTopicObj,
+      excludeEnTopics
+    });
+    return res.status(200).json({
+      ...payload,
+      levelLabel: meta.label,
+      topicList: roadmapList.map((t, idx) => ({ index: idx, code: t.code, topic: t.title }))
+    });
+  }
 
   const roadmap = pickNextGrammarTopic(level, { excludeTopics, requestedTopic });
   const activeTheme = roadmap.topic;

@@ -14,6 +14,8 @@ import {
   buildFallbackVocabBatch,
   buildLocalWeeklyReviewQuizzes
 } from '../vocabBank.js';
+import { normalizeLang, normalizeDialect, isCompareEnabled } from '../langConfig.js';
+import { generateMultilangVocabBatch } from './multilang.js';
 
 export {
   VOCAB_CATEGORY_META,
@@ -254,6 +256,28 @@ export default async function handler(req, res) {
       todayKey
     });
     return res.status(200).json(result);
+  }
+
+  // Multilingual / Comparative Vocab (Mandarin, Arab Suqiyyah Yaman/Saudi/Mesir, or EN comparative mode)
+  const reqLang = normalizeLang(body.lang || req.query?.lang);
+  const reqDialect = normalizeDialect(body.dialect || req.query?.dialect);
+  const reqCompare = isCompareEnabled(body.compare ?? req.query?.compare);
+  if (reqLang !== 'en' || reqCompare) {
+    const clientExclude = Array.isArray(body.exclude) ? body.exclude : [];
+    const clientExcludeEn = Array.isArray(body.excludeEn) ? body.excludeEn : [];
+    const excludeEnMerged = getExcludedWordNames(clientExcludeEn);
+    const payload = await generateMultilangVocabBatch({
+      lang: reqLang,
+      dialect: reqDialect,
+      compare: true,
+      category,
+      categoryLabel: catMeta.label,
+      level,
+      levelLabel: lvMeta.label,
+      exclude: clientExclude,
+      excludeEn: excludeEnMerged
+    });
+    return res.status(200).json(payload);
   }
 
   // Daily Vocab Generation (strict anti-repeat + chosen category & level + diverse 6-type quiz!)

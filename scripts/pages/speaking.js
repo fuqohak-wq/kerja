@@ -8,6 +8,14 @@ import {
   sendTelegramAction
 } from '../services/progressStore.js';
 import { acquireWakeLock } from '../services/wakeLock.js';
+import {
+  getActiveLang,
+  getActiveDialect,
+  getDialectMeta,
+  getActiveLangLabel,
+  getBcp47Lang,
+  getSpeechRecognitionLang
+} from '../config/langConfig.js';
 
 function escapeHtml(value) {
   return String(value ?? '')
@@ -18,22 +26,52 @@ function escapeHtml(value) {
 }
 
 export function renderSpeaking(container) {
-  const roles = [
-    'Guru Bahasa Inggris',
-    'Teman',
-    'Barista',
-    'Kasir',
-    'Guru Agama',
-    'Kitab Salaf'
-  ];
+  const activeLang = getActiveLang();
+  const activeDialect = getActiveDialect();
+  const dialectMeta = getDialectMeta(activeDialect);
+  const activeLangLabel = getActiveLangLabel(activeLang, activeDialect);
+  const activeBcp47 = getBcp47Lang(activeLang, activeDialect);
+  const activeSpeechLang = getSpeechRecognitionLang(activeLang, activeDialect);
+  const activeLangPromptName = activeLang === 'zh'
+    ? 'Mandarin Chinese (普通话)'
+    : activeLang === 'ar'
+      ? `colloquial ${dialectMeta.label} Arabic (Arab Suqiyyah - ${dialectMeta.desc})`
+      : 'English';
+  const activeLangDisplayName = activeLang === 'zh'
+    ? 'Bahasa Mandarin'
+    : activeLang === 'ar'
+      ? `Arab Suqiyyah (${dialectMeta.label})`
+      : 'Bahasa Inggris';
+
+  const roles = activeLang === 'en'
+    ? [
+      'Guru Bahasa Inggris',
+      'Teman',
+      'Barista',
+      'Kasir',
+      'Guru Agama',
+      'Kitab Salaf'
+    ]
+    : [
+      activeLang === 'zh' ? 'Guru Mandarin' : `Guru Arab (${dialectMeta.label})`,
+      'Teman',
+      'Barista',
+      'Kasir',
+      'Guru Agama',
+      'Kitab Salaf'
+    ];
 
   const initSnap = getSnapshot();
   const initSpk = initSnap.summary.skills.speaking;
 
   container.innerHTML = `
     <div class="welcome-section" style="text-align:center; margin-bottom:12px;">
+      <div style="display:flex; justify-content:center; gap:6px; flex-wrap:wrap; margin-bottom:6px;">
+        <span class="ml-badge">${escapeHtml(activeLangLabel)}</span>
+        ${activeLang === 'ar' ? `<span class="ml-badge" style="background:#f8fafc;color:#334155;border-color:#cbd5e1;">${escapeHtml(dialectMeta.desc)}</span>` : ''}
+      </div>
       <h2 style="margin-bottom:4px;">🎤 AI Speaking</h2>
-      <p style="color:var(--text-muted, #5f6368); font-size:0.88rem; margin:0;">Latihan bicara langsung seperti telepon.</p>
+      <p style="color:var(--text-muted, #5f6368); font-size:0.88rem; margin:0;">Latihan bicara ${escapeHtml(activeLangDisplayName)} langsung seperti telepon.</p>
     </div>
 
     <div class="reading-container" style="max-width:520px; margin:0 auto; text-align:center;">
@@ -142,7 +180,7 @@ export function renderSpeaking(container) {
           <div style="margin-top:10px;">
             <div id="call-transcript" style="max-height:150px; overflow-y:auto; text-align:left; background:#fff; border:1px solid #e2e8f0; border-radius:8px; padding:10px; margin-bottom:8px; font-size:0.82rem;"></div>
             <form id="manual-speak-form" style="display:flex; gap:6px; margin-bottom:8px;">
-              <input id="manual-speak-input" type="text" placeholder="Ketik balasan Inggris..." style="flex:1; padding:9px 10px; border:1px solid #cbd5e1; border-radius:8px; font-size:0.86rem;">
+              <input id="manual-speak-input" ${activeLang === 'ar' ? 'dir="rtl"' : ''} type="text" placeholder="Ketik balasan ${escapeHtml(activeLangDisplayName)}..." style="flex:1; padding:9px 10px; border:1px solid #cbd5e1; border-radius:8px; font-size:0.86rem;">
               <button type="submit" style="background:#1a73e8; color:#fff; border:none; padding:9px 12px; border-radius:8px; font-weight:600; cursor:pointer; font-size:0.85rem;">Kirim</button>
             </form>
             <label style="display:block; font-size:0.75rem; font-weight:600; color:#475569; margin-bottom:4px;">Mesin Mikrofon</label>
@@ -232,7 +270,7 @@ export function renderSpeaking(container) {
   };
   let chatHistory = [];
   let recognition = null;
-  let currentRole = 'Guru Bahasa Inggris';
+  let currentRole = roles[0];
   let chosenVoice = voiceSelectEl?.value || 'Zephyr';
   let chosenGender = MALE_VOICE_SET.has(chosenVoice) ? 'male' : 'female';
   let lastAiReply = '';
@@ -908,7 +946,7 @@ registerProcessor('inggrisku-jitter-player', InggriskuJitterPlayer);
     const recap = recent
       .map((m) => `${m.role === 'user' ? 'Student' : currentRole}: "${String(m.text).replace(/\s+/g, ' ').slice(0, 140)}"`)
       .join(' | ');
-    return `Our live English phone call briefly reconnected. Do NOT restart the greeting. Recent conversation context: ${recap}. Briefly say you're back on the line in a few natural words as ${currentRole} and smoothly continue the conversation with one short question.`;
+    return `Our live ${activeLangPromptName} phone call briefly reconnected. Do NOT restart the greeting. Recent conversation context: ${recap}. Briefly say you're back on the line in a few natural words in ${activeLangPromptName} as ${currentRole} and smoothly continue the conversation with one short question.`;
   }
 
   function startLiveHealthWatchdog() {
@@ -1067,6 +1105,8 @@ registerProcessor('inggrisku-jitter-player', InggriskuJitterPlayer);
           body: JSON.stringify({
             action: 'liveToken',
             roleplay: currentRole,
+            lang: activeLang,
+            dialect: activeDialect,
             level: getSnapshot().profile.level || 'B1',
             gender: chosenGender,
             voice: chosenVoice,
@@ -1192,7 +1232,7 @@ registerProcessor('inggrisku-jitter-player', InggriskuJitterPlayer);
               clientContent: {
                 turns: [{
                   role: 'user',
-                  parts: [{ text: `Start the live phone call warmly in character as ${currentRole}. Greet me in 1 short sentence and ask a simple opening question.` }]
+                  parts: [{ text: `Start the live phone call warmly in character as ${currentRole}. Speak strictly in ${activeLangPromptName}. Greet me in 1 short sentence and ask a simple opening question.` }]
                 }],
                 turnComplete: true
               }
@@ -1367,6 +1407,8 @@ registerProcessor('inggrisku-jitter-player', InggriskuJitterPlayer);
           body: JSON.stringify({
             action: 'liveToken',
             roleplay: currentRole,
+            lang: activeLang,
+            dialect: activeDialect,
             level: getSnapshot().profile.level || 'B1',
             gender: chosenGender,
             voice: chosenVoice
@@ -1635,16 +1677,77 @@ registerProcessor('inggrisku-jitter-player', InggriskuJitterPlayer);
   const SEGMENT_HARD_MS = 26000;       // hard safety flush per audio chunk (keeps WAV tiny & fast)
   const VAD_TARGET_SAMPLE_RATE = 12000;
 
-  const INSTANT_OPENERS = {
-    'Guru Bahasa Inggris': 'Hello! Welcome to our English call today. What would you like to talk about or practice right now?',
-    'Teman': 'Hey! So good to hear from you! What have you been up to today?',
-    'Barista': 'Welcome to Morning Brew Cafe! What can I get started for you today?',
-    'Kasir': 'Hello! Did you find everything you were looking for today?',
-    'Guru Agama': 'Assalamu alaikum! It is great to talk with you today. Which value or topic would you like to discuss?',
-    'Kitab Salaf': 'Assalamu alaikum! Which classical book or concept would you like to explore in English today?'
-  };
+  const INSTANT_OPENERS = activeLang === 'zh'
+    ? {
+      'Guru Mandarin': '你好！欢迎今天的中文口语练习。今天你想聊什么？(Nǐ hǎo! Huānyíng jīntiān de Zhōngwén kǒuyǔ liànxí. Jīntiān nǐ xiǎng liáo shénme?)',
+      'Teman': '嗨！今天过得怎么样？(Hāi! Jīntiān guò de zěnmeyàng?)',
+      'Barista': '欢迎光临！请问您想喝点什么？(Huānyíng guānglín! Qǐngwèn nín xiǎng hē diǎn shénme?)',
+      'Kasir': '您好！一共需要买些什么呢？(Nín hǎo! Yígòng xūyào mǎi xiē shénme ne?)',
+      'Guru Agama': '你好！很高兴和你交流。今天你想讨论什么话题？(Nǐ hǎo! Hěn gāoxìng hé nǐ jiāoliú.)',
+      'Kitab Salaf': '你好！今天想一起学习哪个经典概念？(Nǐ hǎo! Jīntiān xiǎng yìqǐ xuéxí nǎge jīngdiǎn gàiniàn?)'
+    }
+    : activeLang === 'ar'
+      ? activeDialect === 'egypt'
+        ? {
+          [`Guru Arab (${dialectMeta.label})`]: 'أهلاً بيك! إزيك النهاردة؟ تحب نتكلم في إيه؟ (Ahlan bīk! Izzayyak en-naharda? Teḥibb netkallem fi ēh?)',
+          'Teman': 'إزيك يا صاحبي؟ عامل إيه النهاردة؟ (Izzayyak ya ṣāḥbi? ʿĀmel ēh en-naharda?)',
+          'Barista': 'أهلاً بيك في الكافيه! تحب تشرب إيه النهاردة؟ (Ahlan bīk fil-kāfēh! Teḥibb teshrab ēh?)',
+          'Kasir': 'أهلاً يا فندم! لقيت كل حاجة محتاجها؟ (Ahlan ya fandem! Laʾēt kull ḥāga meḥtagha?)',
+          'Guru Agama': 'السلام عليكم! أهلاً بيك. حابب نتناقش في موضوع إيه النهاردة؟',
+          'Kitab Salaf': 'السلام عليكم! إيه الكتاب أو المفهوم اللي تحب نشرحه النهاردة؟'
+        }
+        : activeDialect === 'saudi'
+          ? {
+            [`Guru Arab (${dialectMeta.label})`]: 'يا هلا! كيف حالك اليوم؟ عن إيش تحب نتكلم؟ (Yā halā! Kēf ḥālak al-yōm? ʿAn ēsh teḥibb netkallam?)',
+            'Teman': 'هلا والله! وش أخبارك اليوم؟ (Halā wallah! Wish akhbārak al-yōm?)',
+            'Barista': 'أهلاً وسهلاً! وش حاب تطلب اليوم؟ (Ahlan wa sahlan! Wish ḥābb teṭlub al-yōm?)',
+            'Kasir': 'يا هلا فيك! لقيت كل اللي تحتاجه؟ (Yā halā fīk! Laqēt kull illi teḥtājuh?)',
+            'Guru Agama': 'السلام عليكم! حياك الله. وش الموضوع اللي تحب نناقشه؟',
+            'Kitab Salaf': 'السلام عليكم! أي كتاب أو مسألة تحب نراجعها اليوم؟'
+          }
+          : {
+            [`Guru Arab (${dialectMeta.label})`]: 'أهلاً وسهلاً! كيف حالك اليوم؟ في إيش تشتي نتكلم؟ (Ahlan wa sahlan! Kēf ḥālak al-yōm? Fi ēsh tishti natakallam?)',
+            'Teman': 'يا هلا! كيفك اليوم؟ إيش الأخبار؟ (Yā halā! Kēfak al-yōm? Ēsh al-akhbār?)',
+            'Barista': 'أهلاً بك! إيش تشتي تشرب اليوم؟ (Ahlan bik! Ēsh tishti tishrab al-yōm?)',
+            'Kasir': 'حياك الله! لقيت كل حاجة تدور عليها؟ (Ḥayyāk Allāh! Laqēt kull ḥāga tidawwir ʿalēhā?)',
+            'Guru Agama': 'السلام عليكم! حياك الله. أي موضوع تشتي نتكلم فيه؟',
+            'Kitab Salaf': 'السلام عليكم! أي كتاب أو مفهوم تشتي ندرسه اليوم؟'
+          }
+      : {
+        'Guru Bahasa Inggris': 'Hello! Welcome to our English call today. What would you like to talk about or practice right now?',
+        'Teman': 'Hey! So good to hear from you! What have you been up to today?',
+        'Barista': 'Welcome to Morning Brew Cafe! What can I get started for you today?',
+        'Kasir': 'Hello! Did you find everything you were looking for today?',
+        'Guru Agama': 'Assalamu alaikum! It is great to talk with you today. Which value or topic would you like to discuss?',
+        'Kitab Salaf': 'Assalamu alaikum! Which classical book or concept would you like to explore in English today?'
+      };
 
   function buildClientFallback(userText, turnIdx) {
+    if (activeLang === 'zh') {
+      const pool = [
+        '很好！你可以再多说一点吗？(Hěn hǎo! Nǐ kěyǐ zài duō shuō yìdiǎn ma?)',
+        '明白了！你为什么这么想呢？(Míngbai le! Nǐ wèishénme zhème xiǎng ne?)',
+        '太棒了，你的中文很清楚！接下来呢？(Tài bàng le, nǐ de Zhōngwén hěn qīngchu! Jiēxiàlái ne?)'
+      ];
+      return pool[Math.abs(turnIdx) % pool.length];
+    }
+    if (activeLang === 'ar') {
+      const pool = activeDialect === 'egypt'
+        ? [
+          'تمام أوي! ممكن تحكيلي أكتر؟ (Tamām awi! Mumkin teḥkīli aktar?)',
+          'فهمتك! وإيه رأيك في الموضوع ده؟ (Fehimtak! We ēh raʾyak fil-mawḍūʿ da?)'
+        ]
+        : activeDialect === 'saudi'
+          ? [
+            'تمام والله! تقدر تقول لي أكثر؟ (Tamām wallah! Teqdar teqūl li aktar?)',
+            'فهمتك! وش رأيك في الموضوع؟ (Fehimtak! Wish raʾyak fil-mawḍūʿ?)'
+          ]
+          : [
+            'تمام قوي! ممكن تحكي لي أكثر؟ (Tamām qawi! Mumkin tiḥki li aktar?)',
+            'فهمتك! إيش رأيك في هذا الموضوع؟ (Fihimtak! Ēsh raʾyak fi hādhā al-mawḍūʿ?)'
+          ];
+      return pool[Math.abs(turnIdx) % pool.length];
+    }
     const t = String(userText || '').toLowerCase();
     const pick = (arr) => {
       const filtered = arr.filter((x) => x !== lastAiReply);
@@ -1980,14 +2083,14 @@ registerProcessor('inggrisku-jitter-player', InggriskuJitterPlayer);
     if (!SpeechObj) return null;
     const rec = new SpeechObj();
     rec.continuous = true;
-    rec.lang = 'en-US';
+    rec.lang = activeSpeechLang;
     rec.interimResults = false;
 
     rec.onstart = () => {
       isListening = true;
       toggleMicBtn.textContent = '🟢 Mic Aktif (Mendengarkan)';
       if (!isAISpeaking && !isRequestInFlight) {
-        statusTxt.textContent = '🎙️ Mendengarkan... Silakan bicara dalam Bahasa Inggris.';
+        statusTxt.textContent = `🎙️ Mendengarkan... Silakan bicara dalam ${activeLangDisplayName}.`;
       }
     };
 
@@ -2300,6 +2403,8 @@ registerProcessor('inggrisku-jitter-player', InggriskuJitterPlayer);
             audioMimeType: blob.type || 'audio/wav',
             history: chatHistory.slice(-8),
             roleplay: currentRole,
+            lang: activeLang,
+            dialect: activeDialect,
             level: getSnapshot().profile.level || 'B1',
             isFinalReport: false,
             turnIndex: userTurnCount + 1,
@@ -2385,7 +2490,9 @@ registerProcessor('inggrisku-jitter-player', InggriskuJitterPlayer);
           body: JSON.stringify({
             audioBase64: base64Audio,
             audioMimeType: wavBlob.type || 'audio/wav',
-            transcribeOnly: true
+            transcribeOnly: true,
+            lang: activeLang,
+            dialect: activeDialect
           }),
           signal: controller.signal
         });
@@ -2995,14 +3102,15 @@ registerProcessor('inggrisku-jitter-player', InggriskuJitterPlayer);
     let bestVoice = null;
     let bestScore = -999;
 
+    const targetPrefix = activeBcp47.split('-')[0].toLowerCase();
     for (const v of voices) {
       const lang = String(v.lang || '').toLowerCase();
-      if (!lang.startsWith('en')) continue;
+      if (!lang.startsWith(targetPrefix)) continue;
       const name = String(v.name || '').toLowerCase();
       let score = 0;
 
-      if (lang === 'en-us') score += 12;
-      else if (lang === 'en-gb' || lang === 'en-au') score += 8;
+      if (lang === activeBcp47.toLowerCase()) score += 14;
+      else if (activeLang === 'en' && (lang === 'en-gb' || lang === 'en-au')) score += 8;
       else score += 4;
 
       // Strongly prefer neural / natural / online voices (clear & human-like)
@@ -3045,14 +3153,14 @@ registerProcessor('inggrisku-jitter-player', InggriskuJitterPlayer);
     }
 
     const utterance = new SpeechSynthesisUtterance(text);
-    utterance.lang = 'en-US';
-    utterance.rate = 0.96;
+    utterance.lang = activeBcp47;
+    utterance.rate = activeLang === 'en' ? 0.96 : 0.88;
     utterance.pitch = chosenGender === 'male' ? 0.94 : 1.03;
 
     const selectedVoice = pickBestEnglishVoice(chosenGender);
     if (selectedVoice) {
       utterance.voice = selectedVoice;
-      utterance.lang = selectedVoice.lang || 'en-US';
+      utterance.lang = selectedVoice.lang || activeBcp47;
     }
 
     let started = false;
@@ -3187,7 +3295,7 @@ registerProcessor('inggrisku-jitter-player', InggriskuJitterPlayer);
   }
 
   async function fetchAndPlayGeminiTts(cleanText, myGen, finishSpeaking, preloadedAudio = null) {
-    const cacheKey = `${chosenVoice}:${cleanText}`;
+    const cacheKey = `${activeLang}:${activeDialect}:${chosenVoice}:${cleanText}`;
     let audioBuf = null;
     let audioMime = 'audio/wav';
 
@@ -3209,7 +3317,7 @@ registerProcessor('inggrisku-jitter-player', InggriskuJitterPlayer);
           const res = await fetch('/api/speaking', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ ttsOnly: true, text: cleanText, gender: chosenGender, voice: chosenVoice }),
+            body: JSON.stringify({ ttsOnly: true, text: cleanText, gender: chosenGender, voice: chosenVoice, lang: activeLang, dialect: activeDialect }),
             signal: controller.signal
           });
           if (res.ok) {
@@ -3276,14 +3384,14 @@ registerProcessor('inggrisku-jitter-player', InggriskuJitterPlayer);
         echoGuardTimer = null;
         if (!isCallActive || myGen !== ttsPlaybackGen) return;
         isAISpeaking = false;
-        statusTxt.textContent = `🎙️ Giliranmu! Jawab ${currentRole} dalam Bahasa Inggris.`;
+        statusTxt.textContent = `🎙️ Giliranmu! Jawab ${currentRole} dalam ${activeLangDisplayName}.`;
         updatePocketVisual('Giliranmu bicara...', '#1a5c38');
         playChime('your_turn');
         startListeningSafely();
       }, 350);
     };
 
-    const cacheKey = `${chosenVoice}:${cleanText}`;
+    const cacheKey = `${activeLang}:${activeDialect}:${chosenVoice}:${cleanText}`;
     const hasReadyCloudAudio = Boolean(preloadedAudio?.base64) || ttsAudioCache.has(cacheKey);
 
     // 1. Play immediately if cloud audio is already delivered with the text (zero wait!)
@@ -3348,6 +3456,8 @@ registerProcessor('inggrisku-jitter-player', InggriskuJitterPlayer);
             message: userText,
             history: chatHistory.slice(-8),
             roleplay: currentRole,
+            lang: activeLang,
+            dialect: activeDialect,
             level: getSnapshot().profile.level || 'B1',
             isFinalReport: false,
             turnIndex: userTurnCount,
@@ -3504,6 +3614,8 @@ registerProcessor('inggrisku-jitter-player', InggriskuJitterPlayer);
         body: JSON.stringify({
           history: chatHistory,
           roleplay: currentRole,
+          lang: activeLang,
+          dialect: activeDialect,
           level: snapAfter.profile.level || 'B1',
           isFinalReport: true
         }),

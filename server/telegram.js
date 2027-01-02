@@ -1444,14 +1444,23 @@ export async function handleDailyLessonLookup(req, res) {
   const todayKey = /^\d{4}-\d{2}-\d{2}$/.test(req.query?.date || '')
     ? req.query.date
     : getJakartaDateKey();
-  let cached = getCachedDailyLesson(skill, todayKey, 'default');
-  if (!isValidDailyLesson(skill, cached)) {
+  const rawLang = String(req.query?.lang || 'en').toLowerCase().trim();
+  const lang = rawLang === 'zh' || rawLang === 'mandarin' ? 'zh' : rawLang === 'ar' || rawLang === 'arab' ? 'ar' : 'en';
+  const rawDialect = String(req.query?.dialect || 'yemen').toLowerCase().trim();
+  const dialect = rawDialect === 'saudi' ? 'saudi' : rawDialect === 'egypt' || rawDialect === 'mesir' ? 'egypt' : 'yemen';
+  const compare = req.query?.compare === '1' || req.query?.compare === 'true';
+  const variant =
+    lang === 'en' && !compare
+      ? 'default'
+      : `${lang}${lang === 'ar' ? `_${dialect}` : ''}${compare ? '_cmp' : ''}`;
+  let cached = getCachedDailyLesson(skill, todayKey, variant);
+  if (!isValidDailyLesson(skill, cached) && variant === 'default') {
     cached = await ensureDailyLessonLoadedFromCloud(skill, todayKey).catch(() => null);
   }
   if (isValidDailyLesson(skill, cached)) {
-    return res.json({ ok: true, locked: true, skill, date: todayKey, lesson: cached });
+    return res.json({ ok: true, locked: true, skill, date: todayKey, variant, lesson: cached });
   }
-  return res.json({ ok: true, locked: false, skill, date: todayKey, lesson: null });
+  return res.json({ ok: true, locked: false, skill, date: todayKey, variant, lesson: null });
 }
 
 export async function persistDailyLessonToCloud(skill, payload, todayKey = getJakartaDateKey()) {
@@ -2067,7 +2076,8 @@ function hasEnoughQuizzes(skill, payload) {
 
 export function isValidDailyLesson(skill, payload) {
   if (!DAILY_LESSON_SKILLS.has(skill) || !payload || typeof payload !== 'object') return false;
-  if (skill === 'listening' && hasIndonesianListeningLeak(payload)) return false;
+  const isEnglish = !payload.lang || String(payload.lang).toLowerCase() === 'en';
+  if (skill === 'listening' && isEnglish && hasIndonesianListeningLeak(payload)) return false;
   return hasEnoughQuizzes(skill, payload);
 }
 

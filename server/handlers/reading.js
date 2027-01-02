@@ -1,5 +1,7 @@
 import { getJakartaDateKey, balanceQuizItems } from '../dailyLessonLock.js';
 import { generateTextWithGemini, extractJsonFromText } from '../gemini.js';
+import { normalizeLang, normalizeDialect } from '../langConfig.js';
+import { generateMultilangReadingLesson } from './multilang.js';
 
 const READING_SCHEMA = {
     type: 'object',
@@ -303,6 +305,21 @@ export default async function handler(req, res) {
 
     const level = normalizeReadingLevel(bodyData.level || req.query?.level);
     const meta = READING_LEVEL_META[level];
+    const reqLang = normalizeLang(bodyData.lang || req.query?.lang);
+    const reqDialect = normalizeDialect(bodyData.dialect || req.query?.dialect);
+
+    if (reqLang !== 'en') {
+        const mlReading = await generateMultilangReadingLesson({
+            lang: reqLang,
+            dialect: reqDialect,
+            level,
+            theme: String(bodyData.theme || '').trim()
+        });
+        return res.status(200).json({
+            ...mlReading,
+            levelLabel: meta.label
+        });
+    }
 
     const availableThemes = [
         "Space Exploration & Mars Rovers",

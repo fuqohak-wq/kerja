@@ -28,6 +28,13 @@ import {
   setCachedDailyLesson,
   hasIndonesianListeningLeak
 } from '../server/dailyLessonLock.js';
+import {
+  normalizeLang,
+  normalizeDialect,
+  isCompareEnabled,
+  buildDailyVariant,
+  isDefaultEnglishRequest
+} from '../server/langConfig.js';
 
 const DAILY_LOCKED_SKILLS = new Set(['vocab', 'grammar', 'reading', 'listening']);
 
@@ -253,24 +260,34 @@ export default async function handler(req, res) {
 
     if (isDailyLockedRoute) {
       const todayKey = getJakartaDateKey();
-      // Strict all-day lock: if a valid default lesson already exists today (local or Telegram cloud archive),
-      // ALWAYS serve that exact lesson regardless of forceRefresh or requested level/category/theme!
-      let cached = getCachedDailyLesson(routeKey, todayKey, 'default');
-      if (!isValidDailyLesson(routeKey, cached)) {
-        cached = await ensureDailyLessonLoadedFromCloud(routeKey, todayKey).catch(() => null);
-      }
-      if (isValidDailyLesson(routeKey, cached)) {
-        const cachedVariant = getVariantKeyFromPayload(cached);
-        if (isLeveledSkill && cachedVariant) {
-          setCachedDailyLesson(routeKey, cached, todayKey, cachedVariant);
+      const reqLang = normalizeLang(req.body?.lang || req.query?.lang);
+      const reqDialect = normalizeDialect(req.body?.dialect || req.query?.dialect);
+      const reqCompare = isCompareEnabled(req.body?.compare ?? req.query?.compare);
+      const isDefaultEn = isDefaultEnglishRequest({ lang: reqLang, compare: reqCompare });
+      const langLockVariant = buildDailyVariant({ lang: reqLang, dialect: reqDialect, compare: reqCompare });
+      const forceRefresh = Boolean(req.body?.forceRefresh);
+
+      // Strict all-day lock for default English (syncs with Telegram cloud archive).
+      // For Mandarin / Arab Suqiyyah / Comparative mode, cache under its own variant key
+      // so English 'default' lock is NEVER overwritten and learners can switch dialects freely.
+      if (!(forceRefresh && !isDefaultEn)) {
+        let cached = getCachedDailyLesson(routeKey, todayKey, langLockVariant);
+        if (!isValidDailyLesson(routeKey, cached) && isDefaultEn) {
+          cached = await ensureDailyLessonLoadedFromCloud(routeKey, todayKey).catch(() => null);
         }
-        return res.status(200).json({ ...cached, dailyLocked: true, dailyDate: todayKey });
+        if (isValidDailyLesson(routeKey, cached)) {
+          const cachedVariant = getVariantKeyFromPayload(cached);
+          if (isDefaultEn && isLeveledSkill && cachedVariant) {
+            setCachedDailyLesson(routeKey, cached, todayKey, cachedVariant);
+          }
+          return res.status(200).json({ ...cached, dailyLocked: true, dailyDate: todayKey });
+        }
       }
 
       const originalJson = res.json.bind(res);
       res.json = (payload) => {
         const statusCode = res.statusCode || 200;
-        const badListening = routeKey === 'listening' && hasIndonesianListeningLeak(payload);
+        const badListening = isDefaultEn && routeKey === 'listening' && hasIndonesianListeningLeak(payload);
         if (
           statusCode >= 200 &&
           statusCode < 300 &&
@@ -280,10 +297,12 @@ export default async function handler(req, res) {
           !badListening &&
           isValidDailyLesson(routeKey, payload)
         ) {
-          const savedVariant = getVariantKeyFromPayload(payload) || levelVariant;
-          setCachedDailyLesson(routeKey, payload, todayKey, savedVariant);
-          setCachedDailyLesson(routeKey, payload, todayKey, 'default');
-          persistDailyLessonToCloud(routeKey, payload, todayKey).catch(() => {});
+          setCachedDailyLesson(routeKey, payload, todayKey, langLockVariant);
+          if (isDefaultEn) {
+            const savedVariant = getVariantKeyFromPayload(payload) || levelVariant;
+            setCachedDailyLesson(routeKey, payload, todayKey, savedVariant);
+            persistDailyLessonToCloud(routeKey, payload, todayKey).catch(() => {});
+          }
           return originalJson({ ...payload, dailyLocked: true, dailyDate: todayKey });
         }
         return originalJson(payload);

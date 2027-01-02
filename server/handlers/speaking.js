@@ -6,6 +6,7 @@ import {
   synthesizeSpeechWithGemini,
   createLiveEphemeralToken
 } from '../gemini.js';
+import { normalizeLang, normalizeDialect, getDialectInfo, getTtsLangCode, LANG_META } from '../langConfig.js';
 
 const ALLOWED_VOICES = new Set(['Zephyr', 'Aoede', 'Kore', 'Puck', 'Charon', 'Orus']);
 
@@ -15,28 +16,34 @@ function resolveTtsVoice(gender, voiceName = '') {
   return String(gender || '').toLowerCase() === 'male' ? 'Puck' : 'Zephyr';
 }
 
-async function trySynthesizeTts(text, gender, totalBudgetMs = 5500, voiceName = '') {
+async function trySynthesizeTts(text, gender, totalBudgetMs = 5500, voiceName = '', lang = 'en', dialect = 'yemen') {
   const clean = String(text || '').trim();
   if (!clean) return null;
   const preferredVoice = resolveTtsVoice(gender, voiceName);
+  const ttsLang = getTtsLangCode(lang, dialect);
+  const styleNote = LANG_META[normalizeLang(lang)]?.styleNote || LANG_META.en.styleNote;
   const deadline = Date.now() + totalBudgetMs;
   try {
     const out = await synthesizeSpeechWithGemini({
       text: clean,
       voice: preferredVoice,
+      language: ttsLang,
+      style: styleNote,
       timeoutMs: Math.min(totalBudgetMs, 4800),
       totalTimeoutMs: totalBudgetMs,
       targetSampleRate: 16000
     });
     if (out?.buffer?.length > 100) return out;
   } catch (err) {
-    console.warn(`[Speaking TTS Retry] (${preferredVoice}):`, err?.message || err);
+    console.warn(`[Speaking TTS Retry] (${preferredVoice}/${ttsLang}):`, err?.message || err);
     const remaining = deadline - Date.now();
     if (preferredVoice !== 'Kore' && remaining >= 1800) {
       try {
         const outFallback = await synthesizeSpeechWithGemini({
           text: clean,
           voice: 'Kore',
+          language: ttsLang,
+          style: styleNote,
           timeoutMs: remaining,
           totalTimeoutMs: remaining,
           targetSampleRate: 16000
@@ -265,15 +272,35 @@ export default async function handler(req, res) {
   if (req.method !== 'POST') return res.status(405).json({ error: 'Metode tidak diizinkan.' });
 
   const { action, message, history, roleplay, level, isFinalReport, turnIndex, ttsOnly, text: ttsText, gender, voice: requestedVoice, wantAudio } = req.body || {};
+  const reqLang = normalizeLang(req.body?.lang || req.query?.lang);
+  const reqDialect = normalizeDialect(req.body?.dialect || req.query?.dialect);
+  const dialectInfo = getDialectInfo(reqDialect);
+  const targetLangName =
+    reqLang === 'zh'
+      ? 'Mandarin Chinese (Putonghua, simplified characters)'
+      : reqLang === 'ar'
+        ? `${dialectInfo.label} colloquial Arabic (Suqiyyah)`
+        : 'English';
   const cleanRoleplay = String(roleplay || 'Guru Bahasa Inggris').trim().slice(0, 80);
   const cleanLevel = ['A1', 'A2', 'B1', 'B2', 'C1'].includes(level) ? level : 'B1';
   const profile = getRoleProfile(cleanRoleplay);
+
+  const nonEnOpeners = reqLang === 'zh'
+    ? '你好！今天过得怎么样？我们来用中文聊聊天吧。'
+    : reqLang === 'ar'
+      ? (reqDialect === 'egypt'
+        ? 'أهلاً بيك! إزيك النهارده؟ يلا نتكلم شوية بالمصري!'
+        : reqDialect === 'saudi'
+          ? 'هلا والله! كيف حالك اليوم؟ يلا نسولف شوية!'
+          : 'حياك الله! كيف حالك اليوم؟ يلا نهدر شوية!')
+      : profile.openers[0];
 
   // ==========================================
   // -1. REAL-TIME GEMINI 4 LIVE EPHEMERAL TOKEN (0.5s phone-call latency!)
   // ==========================================
   if (action === 'liveToken') {
-    const liveSystemInstruction = `You are roleplaying as ${profile.persona} on a warm, friendly live English phone call.
+    const liveSystemInstruction = reqLang === 'en'
+      ? `You are roleplaying as ${profile.persona} on a warm, friendly live English phone call.
 Student CEFR level: ${cleanLevel}.
 Voice & speaking style:
 - Sound genuinely human, warm, relaxed, and expressive — like a real friend or tutor speaking naturally on a phone call.
@@ -283,7 +310,14 @@ Conversation rules:
 1. Stay naturally in character as "${cleanRoleplay}" the entire time.
 2. Speak ONLY in clear, natural English.
 3. Keep each turn concise and conversational: 1-2 short sentences, ending with one warm follow-up question.
-4. Be patient and encouraging — let the student finish thinking without lecturing.`;
+4. Be patient and encouraging — let the student finish thinking without lecturing.`
+      : `You are roleplaying as "${cleanRoleplay}" on a warm, friendly live ${targetLangName} phone call with an Indonesian learner (level ${cleanLevel}).
+${reqLang === 'ar' ? dialectInfo.promptGuide : 'Speak natural everyday Mandarin (Putonghua) with clear tones.'}
+Conversation rules:
+1. Stay naturally in character as "${cleanRoleplay}".
+2. Speak ONLY in natural ${targetLangName}.
+3. Keep each turn concise (1-2 short sentences), ending with one warm follow-up question.
+4. Be warm, patient, and encouraging.`;
     try {
       const voice = resolveTtsVoice(gender, requestedVoice);
       const resumeHandle = typeof req.body?.resumeHandle === 'string' ? req.body.resumeHandle.trim().slice(0, 1024) : '';
@@ -315,7 +349,7 @@ Conversation rules:
     if (!cleanTtsText) {
       return res.status(400).json({ error: 'Teks suara kosong.' });
     }
-    const audio = await trySynthesizeTts(cleanTtsText, gender, 6000, requestedVoice);
+    const audio = await trySynthesizeTts(cleanTtsText, gender, 6000, requestedVoice, reqLang, reqDialect);
     if (audio?.buffer) {
       res.setHeader('Content-Type', audio.mimeType || 'audio/wav');
       res.setHeader('Content-Length', String(audio.buffer.length));
@@ -337,8 +371,8 @@ Conversation rules:
     try {
       const raw = await generateTextWithGemini({
         systemInstruction:
-          'You are a kind, accurate English speaking coach evaluating an Indonesian learner. Output ONLY valid JSON.',
-        input: `Evaluate this ${cleanRoleplay} roleplay conversation (Target CEFR: ${cleanLevel}):\n\n${transcript}\n\nProvide JSON matching the schema with explanations in Indonesian.`,
+          `You are a kind, accurate ${targetLangName} speaking coach evaluating an Indonesian learner. Output ONLY valid JSON.`,
+        input: `Evaluate this ${cleanRoleplay} roleplay conversation in ${targetLangName} (Target Level: ${cleanLevel}):\n\n${transcript}\n\nProvide JSON matching the schema with explanations in Bahasa Indonesia.`,
         expectJson: true,
         jsonSchema: {
           type: 'object',
@@ -396,14 +430,22 @@ Conversation rules:
   let transcribedFromAudio = '';
   const { audioBase64, audioMimeType, transcribeOnly } = req.body || {};
 
-  const systemInstruction = `You are roleplaying as ${profile.persona}.
+  const systemInstruction = reqLang === 'en'
+    ? `You are roleplaying as ${profile.persona}.
 Student CEFR level: ${cleanLevel}.
 Rules:
 1. Stay naturally in character as "${cleanRoleplay}" the entire time.
 2. FIRST, directly answer the student's question or react specifically to their opinion/details — NEVER give a generic filler reply.
 3. Reply ONLY in natural, clear English (no Indonesian, no markdown, no asterisks, no emojis, no speaker labels).
 4. Keep each reply fast and phone-call friendly: 1-2 short, crisp sentences (max ~22 words).
-5. End with one natural, specific follow-up question tied to what the student just said.`;
+5. End with one natural, specific follow-up question tied to what the student just said.`
+    : `You are roleplaying as "${cleanRoleplay}" in ${targetLangName} for an Indonesian learner (level ${cleanLevel}).
+${reqLang === 'ar' ? dialectInfo.promptGuide : 'Include Pinyin briefly in parentheses if helpful for the learner, or keep pure natural Mandarin.'}
+Rules:
+1. Stay naturally in character as "${cleanRoleplay}".
+2. Directly answer or react to what the student just said.
+3. Reply ONLY in natural ${targetLangName} (no Indonesian commentary, no markdown, no emojis).
+4. Keep each reply concise: 1-2 short sentences ending with one friendly follow-up question.`;
 
   if (!currentMessage && audioBase64 && typeof audioBase64 === 'string') {
     const cleanB64 = audioBase64.replace(/^data:[^;]+;base64,/, '').trim();
@@ -417,6 +459,7 @@ Rules:
           const text = (await transcribeAudioWithGemini({
             base64Audio: cleanB64,
             mimeType: mime,
+            languageLabel: targetLangName,
             timeoutMs: 6500
           })).trim();
           return res.status(200).json({
@@ -448,6 +491,7 @@ Rules:
           systemInstruction,
           conversationHistory: convPreview,
           roleplay: cleanRoleplay,
+          languageLabel: targetLangName,
           timeoutMs: 5500
         });
         const cleanTranscript = String(fast.transcript || '').trim();
@@ -469,7 +513,7 @@ Rules:
         if (cleanReply) {
           let audioPayload = {};
           if (wantAudio) {
-            const tts = await trySynthesizeTts(cleanReply, gender, 4500, requestedVoice);
+            const tts = await trySynthesizeTts(cleanReply, gender, 4500, requestedVoice, reqLang, reqDialect);
             if (tts?.buffer) {
               audioPayload = {
                 audioBase64: tts.buffer.toString('base64'),
@@ -495,6 +539,7 @@ Rules:
           transcribedFromAudio = (await transcribeAudioWithGemini({
             base64Audio: cleanB64,
             mimeType: mime,
+            languageLabel: targetLangName,
             timeoutMs: 4800
           })).trim();
           currentMessage = transcribedFromAudio.slice(0, 1000);
@@ -537,7 +582,7 @@ Rules:
       });
     }
     return res.status(200).json({
-      reply: profile.openers[0],
+      reply: nonEnOpeners,
       fallback: true
     });
   }
@@ -554,8 +599,8 @@ Rules:
   ];
 
   const prompt = isOpening
-    ? `Start the phone call warmly in character as ${cleanRoleplay}. Say hello and ask a friendly opening question.`
-    : `Conversation so far:\n${transcript}\n\nReply directly to the Student's latest line as ${cleanRoleplay}.`;
+    ? `Start the phone call warmly in character as ${cleanRoleplay} in ${targetLangName}. Say hello and ask a friendly opening question.`
+    : `Conversation so far:\n${transcript}\n\nReply directly to the Student's latest line as ${cleanRoleplay} in ${targetLangName}.`;
 
   for (const cfg of modelChain) {
     try {
@@ -577,7 +622,7 @@ Rules:
       if (cleanedReply) {
         let audioPayload = {};
         if (wantAudio) {
-          const tts = await trySynthesizeTts(cleanedReply, gender, 4500, requestedVoice);
+          const tts = await trySynthesizeTts(cleanedReply, gender, 4500, requestedVoice, reqLang, reqDialect);
           if (tts?.buffer) {
             audioPayload = {
               audioBase64: tts.buffer.toString('base64'),
@@ -601,8 +646,16 @@ Rules:
   // Context-aware anti-fail fallback so phone calls NEVER freeze or repeat robotic lines
   const idx = Math.abs(Number(turnIndex) || (Array.isArray(history) ? history.length : 0));
   const fallbackReply = isOpening
-    ? profile.openers[idx % profile.openers.length]
-    : buildSmartFallback(cleanRoleplay, currentMessage, history, idx);
+    ? (reqLang === 'en' ? profile.openers[idx % profile.openers.length] : nonEnOpeners)
+    : reqLang !== 'en'
+      ? (reqLang === 'zh'
+        ? '很有意思！你可以再多说一点吗？'
+        : reqDialect === 'egypt'
+          ? 'حلو قوي! ممكن تحكيلي أكتر عن الموضوع ده؟'
+          : reqDialect === 'saudi'
+            ? 'والله جميل! ممكن تحكيلي أكثر عن هذا الموضوع؟'
+            : 'والله ممتاز! تقدر تحكيلي أكثر عن ذا الموضوع؟')
+      : buildSmartFallback(cleanRoleplay, currentMessage, history, idx);
   return res.status(200).json({
     reply: fallbackReply,
     transcript: transcribedFromAudio || undefined,

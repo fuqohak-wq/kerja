@@ -14,8 +14,18 @@ import {
   subscribeStore
 } from './services/progressStore.js';
 import { initGlobalWakeLock, subscribeWakeLock } from './services/wakeLock.js';
+import {
+  applyThemeVars,
+  getActiveLang,
+  getActiveDialect,
+  getLangMeta,
+  getDialectMeta,
+  subscribeLang
+} from './config/langConfig.js';
+import { getLangSnapshot } from './services/progressStore.js';
 
 let currentCleanup = null;
+let currentPage = 'home';
 
 function setActiveNav(page) {
   const navTarget = ['home', 'progress', 'settings'].includes(page) ? page : 'home';
@@ -25,6 +35,7 @@ function setActiveNav(page) {
 }
 
 function router(page) {
+  currentPage = page;
   if (typeof currentCleanup === 'function') {
     try { currentCleanup(); } catch {}
     currentCleanup = null;
@@ -115,18 +126,48 @@ function initHeaderIndicators() {
     }
   });
 
-  const streakEl = badgeContainer.querySelector('.streak-fire');
-  subscribeStore((snap) => {
-    if (streakEl) {
-      streakEl.textContent = `⭐ ${snap.summary.totalPoints || 0} Poin • 🎯 ${snap.summary.overallPct}%`;
+  const logoEl = document.querySelector('.logo');
+  const paintHeaderBrand = () => {
+    const lang = getActiveLang();
+    const dialect = getActiveDialect();
+    const meta = getLangMeta(lang);
+    applyThemeVars(lang);
+    if (logoEl) {
+      const dialectTag = lang === 'ar'
+        ? ` <small style="font-size:0.65rem; font-weight:700; color:#059669; vertical-align:middle;">${getDialectMeta(dialect).shortLabel}</small>`
+        : lang === 'zh'
+          ? ` <small style="font-size:0.65rem; font-weight:700; color:#dc2626; vertical-align:middle;">中文</small>`
+          : '';
+      logoEl.innerHTML = `${meta.brandTitle}<span style="color:${meta.accent};">${meta.brandAccent}</span>${dialectTag}`;
+      logoEl.style.cursor = 'pointer';
+      logoEl.onclick = () => router('home');
     }
+  };
+  paintHeaderBrand();
+
+  const streakEl = badgeContainer.querySelector('.streak-fire');
+  const paintHeaderScore = (enSnap) => {
+    if (!streakEl) return;
+    const lang = getActiveLang();
+    const activeSnap = lang === 'en' ? enSnap : getLangSnapshot(lang, getActiveDialect());
+    streakEl.textContent = `⭐ ${activeSnap.summary.totalPoints || 0} Poin • 🎯 ${activeSnap.summary.overallPct}%`;
+  };
+  subscribeStore(paintHeaderScore);
+  subscribeLang(() => {
+    paintHeaderBrand();
+    paintHeaderScore(getLangSnapshot('en'));
   });
 }
 
 document.addEventListener('DOMContentLoaded', () => {
+  applyThemeVars(getActiveLang());
   initGlobalWakeLock();
   initProgressStore();
   initHeaderIndicators();
   initNavListeners();
+  subscribeLang(() => {
+    // Re-render current route cleanly when language/dialect changes
+    router(currentPage);
+  });
   router('home');
 });

@@ -2,11 +2,23 @@ import {
   SKILLS,
   SKILL_META,
   getSnapshot,
+  getLangSnapshot,
   subscribeStore,
   syncFromTelegram,
   resetTodayProgress,
+  resetLangTodayProgress,
   formatMinutesSeconds
 } from '../services/progressStore.js';
+import {
+  LANGS,
+  ARABIC_DIALECTS,
+  getActiveLang,
+  setActiveLang,
+  getActiveDialect,
+  setActiveDialect,
+  getLangMeta,
+  getDialectMeta
+} from '../config/langConfig.js';
 
 function escapeHtml(value) {
   return String(value ?? '')
@@ -17,13 +29,45 @@ function escapeHtml(value) {
 }
 
 export function renderProgress(container) {
-  const snap = getSnapshot();
+  const activeLang = getActiveLang();
+  const activeDialect = getActiveDialect();
+  const langMeta = getLangMeta(activeLang);
+  const dialectMeta = getDialectMeta(activeDialect);
+  const snap = activeLang === 'en' ? getSnapshot() : getLangSnapshot(activeLang, activeDialect);
+  const heroGradient = activeLang === 'zh'
+    ? 'linear-gradient(135deg, #dc2626 0%, #991b1b 100%)'
+    : activeLang === 'ar'
+      ? 'linear-gradient(135deg, #059669 0%, #065f46 100%)'
+      : 'linear-gradient(135deg, #1a73e8 0%, #0d47a1 100%)';
 
   container.innerHTML = `
     <div style="max-width: 800px; margin: 0 auto;">
-      <div style="background: linear-gradient(135deg, #1a73e8 0%, #0d47a1 100%); color: white; padding: 18px; border-radius: 16px; margin-bottom: 16px; text-align:center;">
-        <h2 style="margin:0; color:white !important;">📊 Dashboard Progress</h2>
-        <p style="margin:4px 0 0 0; color:#e8f0fe !important; font-size:0.85rem;">Akumulasi otomatis dari Tablet, HP, Laptop, dan Telegram.</p>
+      <div class="lang-hub-switcher">
+        <div class="lang-hub-tabs">
+          ${LANGS.map((l) => `
+            <button type="button" class="lang-hub-btn ${l.id === activeLang ? `active-${l.id}` : ''}" data-prog-lang="${l.id}">
+              <span>${l.flag} ${l.label}</span>
+              <span class="lang-sub">${l.nativeName}</span>
+            </button>
+          `).join('')}
+        </div>
+        ${activeLang === 'ar' ? `
+          <div class="dialect-pills-row">
+            <span style="font-size:0.72rem; font-weight:700; color:#065f46; padding:0 4px;">Dialek:</span>
+            ${ARABIC_DIALECTS.map((d) => `
+              <button type="button" class="dialect-pill ${d.id === activeDialect ? 'active' : ''}" data-prog-dialect="${d.id}">
+                ${d.flag} ${d.label}
+              </button>
+            `).join('')}
+          </div>
+        ` : ''}
+      </div>
+
+      <div style="background: ${heroGradient}; color: white; padding: 18px; border-radius: 16px; margin-bottom: 16px; text-align:center;">
+        <h2 style="margin:0; color:white !important;">📊 Dashboard Progress — ${langMeta.flag} ${langMeta.label}${activeLang === 'ar' ? ` (${dialectMeta.shortLabel})` : ''}</h2>
+        <p style="margin:4px 0 0 0; color:#e8f0fe !important; font-size:0.85rem;">
+          ${activeLang === 'en' ? 'Akumulasi otomatis dari Tablet, HP, Laptop, dan Telegram.' : 'Tersimpan terpisah di perangkat ini tanpa mengubah progres English.'}
+        </p>
       </div>
 
       <div style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 12px;">
@@ -146,7 +190,25 @@ export function renderProgress(container) {
     }
   }
 
-  const unsub = subscribeStore(paint);
+  const unsub = subscribeStore((enCur) => {
+    const langNow = getActiveLang();
+    const cur = langNow === 'en' ? enCur : getLangSnapshot(langNow, getActiveDialect());
+    paint(cur);
+  });
+
+  container.querySelectorAll('[data-prog-lang]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const target = btn.getAttribute('data-prog-lang');
+      if (target && target !== getActiveLang()) setActiveLang(target);
+    });
+  });
+
+  container.querySelectorAll('[data-prog-dialect]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const target = btn.getAttribute('data-prog-dialect');
+      if (target && target !== getActiveDialect()) setActiveDialect(target);
+    });
+  });
 
   container.querySelector('#btn-prog-sync-tg').onclick = async (e) => {
     const btn = e.currentTarget;
@@ -161,8 +223,14 @@ export function renderProgress(container) {
   };
 
   container.querySelector('#btn-reset-scores').onclick = async () => {
-    if (window.confirm('Apakah Anda yakin ingin mereset seluruh progres belajar hari ini menjadi 0?')) {
-      await resetTodayProgress();
+    const langNow = getActiveLang();
+    const dNow = getActiveDialect();
+    if (window.confirm(`Apakah Anda yakin ingin mereset seluruh progres ${langNow === 'en' ? 'English' : getLangMeta(langNow).label} hari ini menjadi 0?`)) {
+      if (langNow === 'en') {
+        await resetTodayProgress();
+      } else {
+        resetLangTodayProgress(langNow, dNow);
+      }
     }
   };
 

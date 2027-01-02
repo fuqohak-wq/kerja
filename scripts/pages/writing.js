@@ -1,4 +1,13 @@
 import { getTodayKey } from '../services/progressStore.js';
+import {
+  getActiveLang,
+  getActiveDialect,
+  getDialectMeta,
+  getActiveLangLabel,
+  getLangStorageSuffix,
+  isRtlLang,
+  speakTextSmart
+} from '../config/langConfig.js';
 
 const STORAGE_KEY = 'inggrisku_writing_mastery_v1';
 const UNLOCK_THRESHOLD = 90;
@@ -154,9 +163,22 @@ function keywordMatched(text, keyword) {
   return new RegExp(`\\b${escaped}\\w*`, 'i').test(String(text || '').toLowerCase());
 }
 
+function getMasteryStorageKey() {
+  return `${STORAGE_KEY}${getLangStorageSuffix()}`;
+}
+
+function countChars(text) {
+  return String(text || '').replace(/\s+/g, '').length;
+}
+
+function countUnits(text, lang) {
+  if (lang === 'zh') return countChars(text);
+  return countWords(text);
+}
+
 function loadMastery() {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = localStorage.getItem(getMasteryStorageKey());
     if (!raw) {
       return { bestScores: {}, translationCount: 0, challengeCount: 0, recentTranslations: [], recentChallenges: [] };
     }
@@ -175,7 +197,7 @@ function loadMastery() {
 
 function saveMastery(state) {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    localStorage.setItem(getMasteryStorageKey(), JSON.stringify(state));
   } catch {
     // ignore storage quota errors
   }
@@ -195,17 +217,12 @@ function getUnlockedCount(bestScores) {
   return count;
 }
 
-function speakEnglish(text) {
-  if (!text || typeof window === 'undefined' || !('speechSynthesis' in window)) return;
-  try {
-    window.speechSynthesis.cancel();
-    const utter = new SpeechSynthesisUtterance(String(text));
-    utter.lang = 'en-US';
-    utter.rate = 0.94;
-    window.speechSynthesis.speak(utter);
-  } catch {
-    // ignore speech synthesis errors
-  }
+function speakTargetLang(text) {
+  if (!text) return;
+  speakTextSmart(String(text), {
+    lang: getActiveLang(),
+    dialect: getActiveDialect()
+  }).catch(() => {});
 }
 
 function scoreColor(score) {
@@ -222,6 +239,16 @@ function notifyScore(score) {
 }
 
 export function renderWriting(container) {
+  const activeLang = getActiveLang();
+  const activeDialect = getActiveDialect();
+  const dialectMeta = getDialectMeta(activeDialect);
+  const activeLangLabel = getActiveLangLabel(activeLang, activeDialect);
+  const isRtl = isRtlLang(activeLang);
+  const targetName = activeLang === 'zh' ? 'Mandarin (中文)' : activeLang === 'ar' ? `Arab Suqiyyah (${dialectMeta.label})` : 'Inggris';
+  const targetShort = activeLang === 'zh' ? '中文' : activeLang === 'ar' ? 'عربي' : 'EN';
+  const targetFlag = activeLang === 'zh' ? '🇨🇳' : activeLang === 'ar' ? dialectMeta.flag : '🇬🇧';
+  const unitLabel = activeLang === 'zh' ? 'karakter' : 'kata';
+
   const mastery = loadMastery();
   let activeTab = 'levels'; // 'levels' | 'translate' | 'challenge'
   let noticeMsg = '';
@@ -290,17 +317,19 @@ export function renderWriting(container) {
   function renderLiveWordAndKeywordBar(prefix, text, minWords, keywords) {
     const wcEl = container.querySelector(`#${prefix}-word-count`);
     const kwWrap = container.querySelector(`#${prefix}-keyword-chips`);
-    const words = countWords(text);
+    const units = countUnits(text, activeLang);
     if (wcEl) {
-      const done = minWords > 0 && words >= minWords;
-      wcEl.textContent = minWords > 0 ? `${words} / ${minWords} kata ${done ? '✓' : ''}` : `${words} kata`;
+      const done = minWords > 0 && units >= minWords;
+      wcEl.textContent = minWords > 0 ? `${units} / ${minWords} ${unitLabel} ${done ? '✓' : ''}` : `${units} ${unitLabel}`;
       wcEl.style.color = done ? '#137333' : '#5f6368';
       wcEl.style.fontWeight = done ? '700' : '600';
     }
     if (kwWrap && Array.isArray(keywords)) {
       kwWrap.innerHTML = keywords
         .map((kw) => {
-          const hit = keywordMatched(text, kw);
+          const hit = activeLang === 'en'
+            ? keywordMatched(text, kw)
+            : String(text || '').toLowerCase().includes(String(kw || '').toLowerCase());
           return `<span style="display:inline-flex;align-items:center;gap:4px;padding:4px 10px;border-radius:999px;font-size:0.78rem;font-weight:600;border:1px solid ${hit ? '#34a853' : '#dadce0'};background:${hit ? '#e6f4ea' : '#f8f9fa'};color:${hit ? '#137333' : '#3c4043'};">${hit ? '✅' : '○'} ${escapeHtml(kw)}</span>`;
         })
         .join('');
@@ -321,7 +350,9 @@ export function renderWriting(container) {
           mode: 'generate_translation',
           direction: transDirection,
           difficulty: transDifficulty,
-          exclude: mastery.recentTranslations
+          exclude: mastery.recentTranslations,
+          lang: activeLang,
+          dialect: activeDialect
         })
       });
       const data = await res.json();
@@ -352,7 +383,9 @@ export function renderWriting(container) {
         body: JSON.stringify({
           mode: 'generate_challenge',
           difficulty: chalDifficulty,
-          exclude: mastery.recentChallenges
+          exclude: mastery.recentChallenges,
+          lang: activeLang,
+          dialect: activeDialect
         })
       });
       const data = await res.json();
@@ -374,9 +407,9 @@ export function renderWriting(container) {
     // targetMode: 'levels' or 'challenge'
     const isChallenge = targetMode === 'challenge';
     const text = (isChallenge ? chalDraft : essayDraft).trim();
-    const minRequired = 5;
-    if (countWords(text) < minRequired) {
-      setNotice('Tulisan masih terlalu pendek. Tulis minimal 5 kata bahasa Inggris dulu ya.', 'warn');
+    const minRequired = activeLang === 'zh' ? 4 : 4;
+    if (countUnits(text, activeLang) < minRequired) {
+      setNotice(`Tulisan masih terlalu pendek. Tulis minimal ${minRequired} ${unitLabel} bahasa ${targetName} dulu ya.`, 'warn');
       return;
     }
     noticeMsg = '';
@@ -428,7 +461,7 @@ export function renderWriting(container) {
       const res = await fetch('/api/writing', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload)
+        body: JSON.stringify({ ...payload, lang: activeLang, dialect: activeDialect })
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Gagal memeriksa tulisan.');
@@ -465,8 +498,8 @@ export function renderWriting(container) {
 
   async function submitTranslationEvaluation() {
     const userTranslation = transDraft.trim();
-    if (!transCurrent || countWords(userTranslation) < 2) {
-      setNotice('Tulis hasil terjemahan Anda terlebih dahulu (minimal 2 kata).', 'warn');
+    if (!transCurrent || countUnits(userTranslation, (transCurrent.direction || transDirection) === 'en_to_id' ? 'en' : activeLang) < 2) {
+      setNotice(`Tulis hasil terjemahan Anda terlebih dahulu (minimal 2 ${activeLang === 'zh' && (transCurrent?.direction || transDirection) === 'id_to_en' ? 'karakter' : 'kata'}).`, 'warn');
       return;
     }
     noticeMsg = '';
@@ -483,7 +516,9 @@ export function renderWriting(container) {
           direction: transCurrent.direction || transDirection,
           sourceText: transCurrent.sourceText,
           userTranslation,
-          sampleAnswer: transCurrent.sampleAnswer || ''
+          sampleAnswer: transCurrent.sampleAnswer || '',
+          lang: activeLang,
+          dialect: activeDialect
         })
       });
       const data = await res.json();
@@ -563,7 +598,8 @@ export function renderWriting(container) {
               <div style="font-weight:700;font-size:0.88rem;color:#137333;">✨ Versi Lebih Alami (Native)</div>
               <button type="button" class="btn-speak-text" data-speak="${escapeHtml(speakText)}" style="background:#fff;border:1px solid #34a853;color:#137333;border-radius:8px;padding:4px 10px;font-size:0.78rem;font-weight:600;cursor:pointer;">🔊 Dengarkan</button>
             </div>
-            <div style="font-style:italic;color:#137333;font-size:0.95rem;line-height:1.6;">"${escapeHtml(speakText)}"</div>
+            <div class="${isRtl ? 'rtl-text' : ''}" style="font-style:italic;color:#137333;font-size:0.95rem;line-height:1.6;">"${escapeHtml(speakText)}"</div>
+            ${resData.pronunciation ? `<div style="font-size:0.82rem;color:#475569;margin-top:4px;" dir="ltr">Pelafalan: <em>${escapeHtml(resData.pronunciation)}</em></div>` : ''}
           </div>
           ${resData.indonesianTranslation ? `
             <div style="background:#e8f0fe;padding:12px 14px;border-radius:10px;border-left:4px solid #1a73e8;">
@@ -650,10 +686,10 @@ export function renderWriting(container) {
 
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:8px;">
         <div id="essay-keyword-chips" style="display:flex;flex-wrap:wrap;gap:6px;"></div>
-        <span id="essay-word-count" style="font-size:0.82rem;color:#5f6368;font-weight:600;">0 / ${activeData.minWords || 25} kata</span>
+        <span id="essay-word-count" style="font-size:0.82rem;color:#5f6368;font-weight:600;">0 / ${activeData.minWords || 25} ${unitLabel}</span>
       </div>
 
-      <textarea id="essay-input" ${essayLoading ? 'disabled' : ''} placeholder="Tulis paragraf bahasa Inggris Anda di sini..." style="width:100%;min-height:155px;padding:13px;border-radius:12px;border:1.5px solid #dadce0;font-size:0.98rem;font-family:inherit;line-height:1.55;box-sizing:border-box;margin-bottom:12px;resize:vertical;">${escapeHtml(essayDraft)}</textarea>
+      <textarea id="essay-input" ${isRtl ? 'dir="rtl"' : ''} ${essayLoading ? 'disabled' : ''} placeholder="Tulis paragraf bahasa ${escapeHtml(targetName)} Anda di sini..." style="width:100%;min-height:155px;padding:13px;border-radius:12px;border:1.5px solid #dadce0;font-size:0.98rem;font-family:inherit;line-height:1.55;box-sizing:border-box;margin-bottom:12px;resize:vertical;${isRtl ? 'text-align:right;' : ''}">${escapeHtml(essayDraft)}</textarea>
 
       <button type="button" id="btn-submit-essay" ${essayLoading ? 'disabled' : ''} style="width:100%;padding:13px;background:#1a73e8;color:#fff;border:none;border-radius:10px;font-size:0.98rem;font-weight:700;cursor:pointer;opacity:${essayLoading ? '0.7' : '1'};">
         ${essayLoading ? '⏳ AI sedang mengoreksi tulisan Anda...' : 'Kirim & Nilai dengan AI 🚀'}
@@ -671,8 +707,8 @@ export function renderWriting(container) {
 
   function renderTranslateTab() {
     const dirBtns = [
-      { id: 'id_to_en', label: '🇮🇩 → 🇬🇧 Indonesia ke Inggris' },
-      { id: 'en_to_id', label: '🇬🇧 → 🇮🇩 Inggris ke Indonesia' }
+      { id: 'id_to_en', label: `🇮🇩 → ${targetFlag} Indonesia ke ${targetName}` },
+      { id: 'en_to_id', label: `${targetFlag} → 🇮🇩 ${targetName} ke Indonesia` }
     ];
     const diffs = [
       { id: 'easy', label: 'Dasar' },
@@ -716,11 +752,12 @@ export function renderWriting(container) {
         <div style="background:#e8f0fe;border-left:5px solid #1a73e8;border-radius:12px;padding:15px;margin-bottom:14px;">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px;">
             <small style="color:#185abc;font-weight:700;">
-              ${isSourceEn ? '🇬🇧 TERJEMAHKAN KE BAHASA INDONESIA' : '🇮🇩 TERJEMAHKAN KE BAHASA INGGRIS'} • ${escapeHtml(transCurrent.topic || 'Umum')}
+              ${isSourceEn ? `${targetFlag} TERJEMAHKAN KE BAHASA INDONESIA` : `🇮🇩 TERJEMAHKAN KE BAHASA ${escapeHtml(targetName.toUpperCase())}`} • ${escapeHtml(transCurrent.topic || 'Umum')}
             </small>
             ${isSourceEn ? `<button type="button" class="btn-speak-text" data-speak="${escapeHtml(transCurrent.sourceText)}" style="background:#fff;border:1px solid #1a73e8;color:#1a73e8;border-radius:8px;padding:3px 9px;font-size:0.76rem;font-weight:600;cursor:pointer;">🔊 Dengar</button>` : ''}
           </div>
-          <div style="font-size:1.08rem;font-weight:700;color:#174ea6;line-height:1.5;">"${escapeHtml(transCurrent.sourceText)}"</div>
+          <div class="${isSourceEn && isRtl ? 'rtl-text' : ''}" style="font-size:1.08rem;font-weight:700;color:#174ea6;line-height:1.5;">"${escapeHtml(transCurrent.sourceText)}"</div>
+          ${transCurrent.sourcePronunciation ? `<div style="font-size:0.82rem;color:#475569;margin-top:4px;font-style:italic;" dir="ltr">${escapeHtml(transCurrent.sourcePronunciation)}</div>` : ''}
           ${transCurrent.contextHint ? `<div style="font-size:0.83rem;color:#3c4043;margin-top:6px;">💡 ${escapeHtml(transCurrent.contextHint)}</div>` : ''}
           ${Array.isArray(transCurrent.keyVocab) && transCurrent.keyVocab.length > 0 ? `
             <details style="margin-top:8px;">
@@ -732,7 +769,7 @@ export function renderWriting(container) {
           ` : ''}
         </div>
 
-        <textarea id="trans-input" ${transGrading ? 'disabled' : ''} placeholder="${isSourceEn ? 'Tulis terjemahan bahasa Indonesia yang luwes di sini...' : 'Tulis terjemahan bahasa Inggris yang alami di sini...'}" style="width:100%;min-height:110px;padding:13px;border-radius:12px;border:1.5px solid #dadce0;font-size:0.98rem;font-family:inherit;line-height:1.5;box-sizing:border-box;margin-bottom:12px;resize:vertical;">${escapeHtml(transDraft)}</textarea>
+        <textarea id="trans-input" ${!isSourceEn && isRtl ? 'dir="rtl"' : ''} ${transGrading ? 'disabled' : ''} placeholder="${isSourceEn ? 'Tulis terjemahan bahasa Indonesia yang luwes di sini...' : `Tulis terjemahan bahasa ${escapeHtml(targetName)} yang alami di sini...`}" style="width:100%;min-height:110px;padding:13px;border-radius:12px;border:1.5px solid #dadce0;font-size:0.98rem;font-family:inherit;line-height:1.5;box-sizing:border-box;margin-bottom:12px;resize:vertical;${!isSourceEn && isRtl ? 'text-align:right;' : ''}">${escapeHtml(transDraft)}</textarea>
 
         <button type="button" id="btn-submit-translation" ${transGrading ? 'disabled' : ''} style="width:100%;padding:13px;background:#1a73e8;color:#fff;border:none;border-radius:10px;font-size:0.98rem;font-weight:700;cursor:pointer;opacity:${transGrading ? '0.7' : '1'};">
           ${transGrading ? '⏳ AI sedang menilai terjemahan Anda...' : 'Periksa Terjemahan 🚀'}
@@ -753,7 +790,8 @@ export function renderWriting(container) {
                   <div style="font-weight:700;font-size:0.86rem;color:#137333;">✨ Terjemahan Ideal Paling Alami</div>
                   ${!isSourceEn ? `<button type="button" class="btn-speak-text" data-speak="${escapeHtml(transResult.improvedVersion)}" style="background:#fff;border:1px solid #34a853;color:#137333;border-radius:8px;padding:3px 9px;font-size:0.76rem;font-weight:600;cursor:pointer;">🔊 Dengar</button>` : ''}
                 </div>
-                <div style="font-weight:600;color:#137333;font-size:0.97rem;line-height:1.5;">"${escapeHtml(transResult.improvedVersion)}"</div>
+                <div class="${!isSourceEn && isRtl ? 'rtl-text' : ''}" style="font-weight:600;color:#137333;font-size:0.97rem;line-height:1.5;">"${escapeHtml(transResult.improvedVersion)}"</div>
+                ${transResult.pronunciation ? `<div style="font-size:0.82rem;color:#475569;margin-top:4px;" dir="ltr">Pelafalan: <em>${escapeHtml(transResult.pronunciation)}</em></div>` : ''}
                 ${transResult.alternativePhrasing ? `<div style="font-size:0.83rem;color:#1e8e3e;margin-top:5px;">Alternatif lain: <em>"${escapeHtml(transResult.alternativePhrasing)}"</em></div>` : ''}
               </div>
               <div style="background:#f8f9fa;padding:11px 14px;border-radius:10px;border:1px solid #e8eaed;font-size:0.89rem;color:#202124;line-height:1.55;">
@@ -830,10 +868,10 @@ export function renderWriting(container) {
 
         <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:8px;">
           <div id="chal-keyword-chips" style="display:flex;flex-wrap:wrap;gap:6px;"></div>
-          <span id="chal-word-count" style="font-size:0.82rem;color:#5f6368;font-weight:600;">0 / ${chalCurrent.targetWords || 35} kata</span>
+          <span id="chal-word-count" style="font-size:0.82rem;color:#5f6368;font-weight:600;">0 / ${chalCurrent.targetWords || 35} ${unitLabel}</span>
         </div>
 
-        <textarea id="chal-input" ${chalGrading ? 'disabled' : ''} placeholder="Tulis jawaban misi Anda dalam bahasa Inggris di sini..." style="width:100%;min-height:150px;padding:13px;border-radius:12px;border:1.5px solid #dadce0;font-size:0.98rem;font-family:inherit;line-height:1.55;box-sizing:border-box;margin-bottom:12px;resize:vertical;">${escapeHtml(chalDraft)}</textarea>
+        <textarea id="chal-input" ${isRtl ? 'dir="rtl"' : ''} ${chalGrading ? 'disabled' : ''} placeholder="Tulis jawaban misi Anda dalam bahasa ${escapeHtml(targetName)} di sini..." style="width:100%;min-height:150px;padding:13px;border-radius:12px;border:1.5px solid #dadce0;font-size:0.98rem;font-family:inherit;line-height:1.55;box-sizing:border-box;margin-bottom:12px;resize:vertical;${isRtl ? 'text-align:right;' : ''}">${escapeHtml(chalDraft)}</textarea>
 
         <button type="button" id="btn-submit-challenge" ${chalGrading ? 'disabled' : ''} style="width:100%;padding:13px;background:#7b1fa2;color:#fff;border:none;border-radius:10px;font-size:0.98rem;font-weight:700;cursor:pointer;opacity:${chalGrading ? '0.7' : '1'};">
           ${chalGrading ? '⏳ AI sedang mengecek misi Anda...' : 'Kirim Misi & Nilai AI 🚀'}
@@ -861,7 +899,7 @@ export function renderWriting(container) {
     });
 
     container.querySelectorAll('.btn-speak-text').forEach((btn) => {
-      btn.addEventListener('click', () => speakEnglish(btn.getAttribute('data-speak') || ''));
+      btn.addEventListener('click', () => speakTargetLang(btn.getAttribute('data-speak') || ''));
     });
 
     // Mode 1 bindings
@@ -1025,14 +1063,18 @@ export function renderWriting(container) {
     const unlockedCount = getUnlockedCount(mastery.bestScores);
     const tabs = [
       { id: 'levels', label: '🏆 Level Tema', sub: `${unlockedCount}/${WRITING_STAGES.length} terbuka` },
-      { id: 'translate', label: '🔄 Terjemahan', sub: 'ID ⇄ EN' },
+      { id: 'translate', label: '🔄 Terjemahan', sub: `ID ⇄ ${targetShort}` },
       { id: 'challenge', label: '🎯 Tantangan', sub: 'Misi seru' }
     ];
 
     container.innerHTML = `
       <div class="welcome-section" style="margin-bottom:12px;">
+        <div style="display:flex; justify-content:center; gap:6px; flex-wrap:wrap; margin-bottom:6px;">
+          <span class="ml-badge">${escapeHtml(activeLangLabel)}</span>
+          ${activeLang === 'ar' ? `<span class="ml-badge" style="background:#f8fafc;color:#334155;border-color:#cbd5e1;">${escapeHtml(dialectMeta.desc)}</span>` : ''}
+        </div>
         <h2>✍️ Writing Studio</h2>
-        <p style="margin:4px 0 0;">Pilih mode latihan menulis: buka level tema (≥ ${UNLOCK_THRESHOLD}), terjemahan 2 arah, atau misi menulis seru.</p>
+        <p style="margin:4px 0 0;">Latihan menulis ${escapeHtml(targetName)}: level bertingkat (≥ ${UNLOCK_THRESHOLD}), terjemahan 2 arah (ID ⇄ ${escapeHtml(targetShort)}), atau misi menulis seru.</p>
       </div>
 
       <div style="max-width:780px;margin:0 auto;padding:0 6px 24px;">

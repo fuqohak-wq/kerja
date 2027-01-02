@@ -204,6 +204,7 @@ let preferredTranscribeCfg = null;
 export async function transcribeAudioWithGemini({
   base64Audio,
   mimeType = 'audio/wav',
+  languageLabel = 'English',
   timeoutMs = 15000
 }) {
   const keys = getGeminiKeys();
@@ -250,7 +251,7 @@ export async function transcribeAudioWithGemini({
               },
               {
                 type: 'text',
-                text: 'Transcribe the spoken English words in this audio clip accurately. Output ONLY the transcribed words, with no labels, quotes, or commentary. If there is only silence or noise with no speech, output exactly: [NO_SPEECH]'
+                text: `Transcribe the spoken ${languageLabel} words in this audio clip accurately. Output ONLY the transcribed words, with no labels, quotes, or commentary. If there is only silence or noise with no speech, output exactly: [NO_SPEECH]`
               }
             ],
             store: false
@@ -292,6 +293,7 @@ export async function transcribeAndReplyWithGemini({
   systemInstruction = '',
   conversationHistory = '',
   roleplay = 'Guru Bahasa Inggris',
+  languageLabel = 'English',
   timeoutMs = 9500
 }) {
   const keys = getGeminiKeys();
@@ -323,16 +325,16 @@ export async function transcribeAndReplyWithGemini({
 
   const compactRules = systemInstruction
     ? `${systemInstruction}\n`
-    : `Roleplay as ${roleplay}. Reply ONLY in 1-2 short natural English sentences (max 30 words), ending with one follow-up question.\n`;
+    : `Roleplay as ${roleplay}. Reply ONLY in 1-2 short natural ${languageLabel} sentences (max 30 words), ending with one follow-up question.\n`;
 
   const promptText = `${compactRules}Roleplay character: ${roleplay}
 ${conversationHistory ? `Conversation so far:\n${conversationHistory}\n` : ''}Listen to the student's spoken audio and output EXACTLY two lines with no extra commentary:
-If there is only silence or background noise with no clear English words, output:
+If there is only silence or background noise with no clear ${languageLabel} words, output:
 TRANSCRIPT: [NO_SPEECH]
 REPLY:
 
 Otherwise, output:
-TRANSCRIPT: <exact English words spoken by the student>
+TRANSCRIPT: <exact ${languageLabel} words spoken by the student>
 REPLY: <your direct, natural in-character reply in 1-2 short sentences, no markdown or emojis>`;
 
   for (const key of keys) {
@@ -494,6 +496,8 @@ function downsamplePcm16Wav(wavBuf, targetSampleRate = 16000) {
 export async function synthesizeSpeechWithGemini({
   text,
   voice = 'Kore',
+  language = 'en-US',
+  style = 'Warm, clear, friendly English conversation partner',
   timeoutMs = 5500,
   totalTimeoutMs = 0,
   targetSampleRate = 16000
@@ -524,7 +528,7 @@ export async function synthesizeSpeechWithGemini({
               annotations: [
                 {
                   type: 'speech_metadata',
-                  style: 'Warm, clear, friendly English conversation partner'
+                  style
                 }
               ]
             }
@@ -533,7 +537,7 @@ export async function synthesizeSpeechWithGemini({
           generation_config: {
             speech_config: [
               {
-                language: 'en-US',
+                language,
                 voice
               }
             ]

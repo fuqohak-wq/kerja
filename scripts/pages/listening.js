@@ -1,4 +1,13 @@
 import { getTodayKey, loadDailyLesson, saveDailyLesson, balanceQuizOptions } from '../services/progressStore.js';
+import {
+    getActiveLang,
+    getActiveDialect,
+    getDialectMeta,
+    getActiveLangLabel,
+    getLangStorageSuffix,
+    isRtlLang,
+    speakTextSmart
+} from '../config/langConfig.js';
 
 const LISTENING_LEVEL_PREF_KEY = 'inggrisku_listening_level_v1';
 const LISTENING_HISTORY_KEY = 'inggrisku_listening_history_v1';
@@ -83,9 +92,13 @@ function saveLevelPref(id) {
     } catch {}
 }
 
+function getHistoryKey() {
+    return `${LISTENING_HISTORY_KEY}${getLangStorageSuffix()}`;
+}
+
 function loadListeningHistory() {
     try {
-        const raw = localStorage.getItem(LISTENING_HISTORY_KEY);
+        const raw = localStorage.getItem(getHistoryKey());
         if (!raw) return [];
         const parsed = JSON.parse(raw);
         return Array.isArray(parsed) ? parsed.slice(-160) : [];
@@ -113,7 +126,7 @@ function recordListeningHistoryLocal(items, themeEn, levelId) {
     }
     const trimmed = list.slice(-160);
     try {
-        localStorage.setItem(LISTENING_HISTORY_KEY, JSON.stringify(trimmed));
+        localStorage.setItem(getHistoryKey(), JSON.stringify(trimmed));
     } catch {}
     return trimmed;
 }
@@ -140,6 +153,13 @@ export function renderListening(container) {
         { id: 'tajwid', label: '🎵 Seni Qira\'ah & Tajwid', en: 'Recitation Arts and Vocal Discipline' }
     ];
 
+    const activeLang = getActiveLang();
+    const activeDialect = getActiveDialect();
+    const dialectMeta = getDialectMeta(activeDialect);
+    const activeLangLabel = getActiveLangLabel(activeLang, activeDialect);
+    const isRtl = isRtlLang(activeLang);
+    const lockSuffix = activeLang === 'en' ? '' : `_${activeLang}${activeLang === 'ar' ? `_${activeDialect}` : ''}`;
+
     const today = getTodayKey();
     let activeLevel = loadSavedLevel();
     let activeThemeObj = themes[0];
@@ -149,8 +169,14 @@ export function renderListening(container) {
 
     container.innerHTML = `
         <div class="welcome-section" style="text-align:center; margin-bottom:16px;">
+            <div style="display:flex; justify-content:center; gap:6px; flex-wrap:wrap; margin-bottom:6px;">
+                <span class="ml-badge">${escapeHtml(activeLangLabel)}</span>
+                ${activeLang === 'ar' ? `<span class="ml-badge" style="background:#f8fafc;color:#334155;border-color:#cbd5e1;">${escapeHtml(dialectMeta.desc)}</span>` : ''}
+            </div>
             <h2>🎧 AI Listening Academy</h2>
-            <p style="color:var(--text-muted, #5f6368);">Pilihan pertama hari ini dikunci seharian penuh di Web &amp; Telegram agar bisa diulangi sampai dikuasai. Besok otomatis tersedia audio baru (anti-ulang)!</p>
+            <p style="color:var(--text-muted, #5f6368);">${activeLang === 'en'
+                ? 'Pilihan pertama hari ini dikunci seharian penuh di Web & Telegram agar bisa diulangi sampai dikuasai. Besok otomatis tersedia audio baru (anti-ulang)!'
+                : `Latihan audio ${escapeHtml(activeLangLabel)} terkunci harian. Transkrip${activeLang === 'zh' ? ' + Pinyin' : ' + transliterasi Latin'} tampil setelah Anda menjawab!`}</p>
         </div>
 
         <div class="listening-container" style="max-width:850px; margin:0 auto; padding:10px;">
@@ -272,7 +298,7 @@ export function renderListening(container) {
         const meta = getLevelMeta(normalizeLevel(data.level || activeLevel));
         activeLevel = meta.id;
         saveLevelPref(activeLevel);
-        quizItems = balanceQuizOptions(data.items || [], `${today}:listening:${meta.id}:${themeObj.id}`);
+        quizItems = balanceQuizOptions(data.items || [], `${today}:listening${lockSuffix}:${meta.id}:${themeObj.id}`);
         activeThemeObj = themeObj;
         currentRound = 0;
         score = 0;
@@ -284,11 +310,11 @@ export function renderListening(container) {
     }
 
     (async () => {
-        const locked = await loadDailyLesson('listening').catch(() => null);
+        const locked = await loadDailyLesson('listening', { lang: activeLang, dialect: activeDialect, compare: false }).catch(() => null);
         if (locked && Array.isArray(locked.items) && locked.items.length > 0) {
             const matchedTheme = themes.find((t) => t.id === locked.themeId) || {
                 id: locked.themeId || 'daily',
-                en: locked.theme || 'Everyday English Conversation',
+                en: locked.theme || 'Everyday Conversation',
                 label: locked.themeLabel || locked.theme || 'Listening Harian'
             };
             startPack(locked, matchedTheme);
@@ -323,6 +349,8 @@ export function renderListening(container) {
                         theme: themeObj.en,
                         level: activeLevel,
                         date: today,
+                        lang: activeLang,
+                        dialect: activeDialect,
                         excludeSigs,
                         history
                     })
@@ -339,6 +367,8 @@ export function renderListening(container) {
                 };
                 const payload = {
                     date: today,
+                    lang: activeLang,
+                    dialect: activeLang === 'ar' ? activeDialect : undefined,
                     level: normalizeLevel(data.level || activeLevel),
                     levelLabel: data.levelLabel || `${meta.title} (${meta.cefr})`,
                     themeId: resolvedTheme.id,
@@ -347,7 +377,7 @@ export function renderListening(container) {
                     items: data.items
                 };
                 recordListeningHistoryLocal(data.items, payload.theme, payload.level);
-                await saveDailyLesson('listening', payload);
+                await saveDailyLesson('listening', payload, { lang: activeLang, dialect: activeDialect, compare: false });
                 updateMemoryBadge();
                 startPack(payload, resolvedTheme);
                 success = true;
@@ -387,8 +417,9 @@ export function renderListening(container) {
         progressDiv.innerText = `${meta.icon} ${meta.title} • ${activeThemeObj.label} • Soal ${idx + 1}/${quizItems.length} [Skor: ${score}]`;
         audioStatus.innerText = `Klik tombol di atas untuk mendengarkan (kecepatan ${meta.speechRate}x).`;
 
-        playAudioBtn.onclick = () => {
-            if ('speechSynthesis' in window) {
+        playAudioBtn.onclick = async () => {
+            audioStatus.innerText = '🗣️ AI sedang memutar percakapan...';
+            if (activeLang === 'en' && 'speechSynthesis' in window) {
                 window.speechSynthesis.cancel();
                 const utterance = new SpeechSynthesisUtterance(item.transcript);
                 utterance.lang = 'en-US';
@@ -397,7 +428,14 @@ export function renderListening(container) {
                 utterance.onend = () => { audioStatus.innerText = '✅ Selesai diputar. Silakan pilih jawaban.'; };
                 window.speechSynthesis.speak(utterance);
             } else {
-                audioStatus.innerText = 'Browser ini tidak mendukung pemutaran suara.';
+                const ok = await speakTextSmart(item.transcript, {
+                    lang: activeLang,
+                    dialect: activeDialect,
+                    rate: meta.speechRate
+                });
+                audioStatus.innerText = ok
+                    ? '✅ Selesai diputar. Silakan pilih jawaban.'
+                    : '⚠️ Suara belum tersedia di perangkat ini.';
             }
         };
 
@@ -431,7 +469,10 @@ export function renderListening(container) {
                 const pickedIdx = Number(e.currentTarget.getAttribute('data-idx'));
                 const selected = item.options[pickedIdx];
                 const explBox = quizBox.querySelector('#quiz-explanation');
-                const transcriptHtml = `<div style="margin-top:8px; font-size:0.86rem; color:#3c4043; background:#fff; border:1px dashed #dadce0; padding:8px 10px; border-radius:6px;"><strong>📝 Transkrip:</strong> "${escapeHtml(item.transcript)}"</div>`;
+                const translitLine = item.transliteration
+                    ? `<div style="margin-top:4px;font-size:0.82rem;color:#475569;font-style:italic;" dir="ltr">${escapeHtml(item.transliteration)}</div>`
+                    : '';
+                const transcriptHtml = `<div style="margin-top:8px; font-size:0.86rem; color:#3c4043; background:#fff; border:1px dashed #dadce0; padding:8px 10px; border-radius:6px;"><strong>📝 Transkrip:</strong> <span class="${isRtl ? 'rtl-text' : ''}">"${escapeHtml(item.transcript)}"</span>${translitLine}</div>`;
 
                 if (selected === item.answer) {
                     score += Math.round(100 / quizItems.length);
@@ -472,17 +513,19 @@ export function renderListening(container) {
             }
             const meta = getLevelMeta(activeLevel);
             const hist = recordListeningHistoryLocal(quizItems, activeThemeObj.en, activeLevel);
-            fetch('/api/listening', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    action: 'recordHistory',
-                    level: activeLevel,
-                    theme: activeThemeObj.en,
-                    items: quizItems,
-                    history: hist
-                })
-            }).catch(() => {});
+            if (activeLang === 'en') {
+                fetch('/api/listening', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        action: 'recordHistory',
+                        level: activeLevel,
+                        theme: activeThemeObj.en,
+                        items: quizItems,
+                        history: hist
+                    })
+                }).catch(() => {});
+            }
 
             resultZone.innerHTML = `
                 <div style="font-size:3.5rem; margin-bottom:10px;">🎓</div>

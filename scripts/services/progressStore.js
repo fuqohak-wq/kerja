@@ -21,6 +21,13 @@ import {
   arrayUnion,
   serverTimestamp
 } from './firebaseClient.js';
+import {
+  getActiveLang,
+  getActiveDialect,
+  getCompareMode,
+  getLangStorageSuffix,
+  getDailyLockKey
+} from '../config/langConfig.js';
 
 export const SKILLS = ['speaking', 'listening', 'reading', 'writing', 'vocab', 'grammar'];
 
@@ -692,10 +699,123 @@ function maybeNotifyPointsGain({ reason, force = false, previousTotalPoints = 0 
   });
 }
 
+function getLangProgressKey(lang, dialect) {
+  const suffix = getLangStorageSuffix(lang, dialect);
+  return `inggrisku_daily_progress_v2${suffix}`;
+}
+
+function getLangSessionsKey(lang, dialect) {
+  const suffix = getLangStorageSuffix(lang, dialect);
+  return `inggrisku_sessions_v2${suffix}`;
+}
+
+function loadNamespacedProgress(lang = getActiveLang(), dialect = getActiveDialect()) {
+  const today = getTodayKey();
+  if (lang === 'en') return state.progress;
+  try {
+    const raw = localStorage.getItem(getLangProgressKey(lang, dialect));
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed.date === today) {
+        return { ...createEmptyProgress(today, ''), ...parsed };
+      }
+    }
+  } catch {}
+  return createEmptyProgress(today, '');
+}
+
+function saveNamespacedProgress(prog, lang, dialect) {
+  if (lang === 'en') {
+    state.progress = prog;
+    saveLocalProgress(prog);
+    return;
+  }
+  try {
+    localStorage.setItem(getLangProgressKey(lang, dialect), JSON.stringify(prog));
+  } catch {}
+}
+
+function loadNamespacedSessions(lang = getActiveLang(), dialect = getActiveDialect()) {
+  const today = getTodayKey();
+  if (lang === 'en') return state.sessions;
+  try {
+    const raw = localStorage.getItem(getLangSessionsKey(lang, dialect));
+    if (raw) {
+      const arr = JSON.parse(raw);
+      if (Array.isArray(arr)) return arr.filter((s) => s.date === today).slice(0, 50);
+    }
+  } catch {}
+  return [];
+}
+
+function saveNamespacedSessions(sessions, lang, dialect) {
+  if (lang === 'en') {
+    state.sessions = sessions;
+    saveLocalSessions(sessions);
+    return;
+  }
+  try {
+    localStorage.setItem(getLangSessionsKey(lang, dialect), JSON.stringify(sessions.slice(0, 50)));
+  } catch {}
+}
+
+export function getLangSnapshot(lang = getActiveLang(), dialect = getActiveDialect()) {
+  if (lang === 'en') return getSnapshot();
+  const progress = loadNamespacedProgress(lang, dialect);
+  const sessions = loadNamespacedSessions(lang, dialect);
+  return {
+    lang,
+    dialect,
+    profile: state.profile,
+    progress,
+    sessions,
+    device: detectDeviceLabel(),
+    summary: computeDailySummary(progress, state.profile.dailyTargets)
+  };
+}
+
+export function resetLangTodayProgress(lang = getActiveLang(), dialect = getActiveDialect()) {
+  if (lang === 'en') return resetTodayProgress();
+  const today = getTodayKey();
+  saveNamespacedProgress(createEmptyProgress(today, ''), lang, dialect);
+  saveNamespacedSessions([], lang, dialect);
+  notify();
+}
+
 export async function addStudySeconds(skill, deltaSeconds, options = {}) {
   if (!SKILLS.includes(skill)) return;
   const delta = Math.max(0, Math.min(3600, Math.round(Number(deltaSeconds) || 0)));
   if (delta <= 0) return;
+
+  const targetLang = options.forceEnglish ? 'en' : (options.lang || getActiveLang());
+  const targetDialect = options.dialect || getActiveDialect();
+  if (targetLang !== 'en') {
+    const prog = loadNamespacedProgress(targetLang, targetDialect);
+    const secKey = `${skill}Seconds`;
+    const targetSeconds = Math.max(1, Number(state.profile.dailyTargets?.[skill] || SKILL_META[skill].defaultTargetMin)) * 60;
+    prog[secKey] = Math.min(86400, (Number(prog[secKey]) || 0) + delta);
+    if (skill === 'speaking' && prog[secKey] >= targetSeconds) {
+      prog.speakingCompleted = true;
+    }
+    const device = String(options.device || detectDeviceLabel()).slice(0, 40);
+    prog.devicesUsed = Array.from(new Set([...(prog.devicesUsed || []), device])).slice(0, 10);
+    saveNamespacedProgress(prog, targetLang, targetDialect);
+    if (options.logSession !== false) {
+      const sessions = loadNamespacedSessions(targetLang, targetDialect);
+      sessions.unshift({
+        date: getTodayKey(),
+        skill,
+        device,
+        source: 'web',
+        seconds: delta,
+        score: Math.min(100, Math.max(0, Number(options.score || 0))),
+        note: String(options.note || `Belajar ${SKILL_META[skill].label} (${targetLang.toUpperCase()})`).slice(0, 200)
+      });
+      saveNamespacedSessions(sessions, targetLang, targetDialect);
+    }
+    notify();
+    return;
+  }
 
   const today = getTodayKey();
   if (state.progress.date !== today) {
@@ -782,6 +902,33 @@ export async function addStudySeconds(skill, deltaSeconds, options = {}) {
 
 export async function recordSkillScore(skill, scoreValue, options = {}) {
   if (!SKILLS.includes(skill)) return;
+  const targetLang = options.forceEnglish ? 'en' : (options.lang || getActiveLang());
+  const targetDialect = options.dialect || getActiveDialect();
+  if (targetLang !== 'en') {
+    const prog = loadNamespacedProgress(targetLang, targetDialect);
+    const score = Math.min(100, Math.max(0, Math.round(Number(scoreValue) || 0)));
+    const scoreKey = `${skill}Score`;
+    const completedKey = `${skill}Completed`;
+    prog[scoreKey] = Math.max(Number(prog[scoreKey] || 0), score);
+    if (options.completed !== false) prog[completedKey] = true;
+    const device = String(options.device || detectDeviceLabel()).slice(0, 40);
+    prog.devicesUsed = Array.from(new Set([...(prog.devicesUsed || []), device])).slice(0, 10);
+    saveNamespacedProgress(prog, targetLang, targetDialect);
+    const sessions = loadNamespacedSessions(targetLang, targetDialect);
+    sessions.unshift({
+      date: getTodayKey(),
+      skill,
+      device,
+      source: 'web',
+      seconds: Math.max(0, Math.round(Number(options.seconds) || 0)),
+      score,
+      note: String(options.note || `Selesai ${SKILL_META[skill].label} (${targetLang.toUpperCase()})`).slice(0, 200)
+    });
+    saveNamespacedSessions(sessions, targetLang, targetDialect);
+    notify();
+    return;
+  }
+
   const today = getTodayKey();
   if (state.progress.date !== today) {
     state.progress = createEmptyProgress(today, state.user?.uid || '');
@@ -960,30 +1107,51 @@ function mirrorDailyLessonToTelegram(skill, date, payload) {
 
 function isValidClientDailyLesson(skill, payload) {
   if (!payload || typeof payload !== 'object') return false;
-  if (skill === 'vocab') return Array.isArray(payload.words) && payload.words.length >= 5 && Array.isArray(payload.quizzes) && payload.quizzes.length >= 15;
-  if (skill === 'grammar') return Boolean(payload.topic) && Array.isArray(payload.quizzes) && payload.quizzes.length >= 15;
-  if (skill === 'reading') return Boolean(payload.paragraph1 || payload.passage) && Array.isArray(payload.quizzes) && payload.quizzes.length >= 5;
+  const isDefaultEn = !payload.lang || payload.lang === 'en';
+  if (skill === 'vocab') {
+    const minQ = isDefaultEn ? 15 : 5;
+    return Array.isArray(payload.words) && payload.words.length >= 3 && Array.isArray(payload.quizzes) && payload.quizzes.length >= minQ;
+  }
+  if (skill === 'grammar') {
+    const minQ = isDefaultEn ? 15 : 5;
+    return Boolean(payload.topic) && Array.isArray(payload.quizzes) && payload.quizzes.length >= minQ;
+  }
+  if (skill === 'reading') {
+    const minQ = isDefaultEn ? 5 : 3;
+    return Boolean(payload.paragraph1 || payload.passage) && Array.isArray(payload.quizzes) && payload.quizzes.length >= minQ;
+  }
   if (skill === 'listening') return (Array.isArray(payload.items) && payload.items.length > 0) || (Array.isArray(payload.quizzes) && payload.quizzes.length > 0);
   return true;
 }
 
-export async function loadDailyLesson(skill) {
-  if (!SKILLS.includes(skill)) return null;
+function resolveDailyLessonContext(skill, opts = {}) {
+  const lang = opts.lang || getActiveLang();
+  const dialect = opts.dialect || getActiveDialect();
+  const compare = opts.compare !== undefined ? Boolean(opts.compare) : (lang === 'en' ? false : getCompareMode(lang));
+  const isDefaultEn = lang === 'en' && !compare;
   const today = getTodayKey();
-  const lsKey = `${STORAGE_LESSON_PREFIX}${today}_${skill}`;
+  const lsKey = isDefaultEn
+    ? `${STORAGE_LESSON_PREFIX}${today}_${skill}`
+    : `${getDailyLockKey(skill, lang, dialect, compare)}_${today}`;
+  return { lang, dialect, compare, isDefaultEn, today, lsKey };
+}
+
+export async function loadDailyLesson(skill, opts = {}) {
+  if (!SKILLS.includes(skill)) return null;
+  const { lang, dialect, compare, isDefaultEn, today, lsKey } = resolveDailyLessonContext(skill, opts);
 
   try {
     const raw = localStorage.getItem(lsKey);
     if (raw) {
       const parsed = JSON.parse(raw);
       if (isValidClientDailyLesson(skill, parsed)) {
-        mirrorDailyLessonToTelegram(skill, today, parsed);
+        if (isDefaultEn) mirrorDailyLessonToTelegram(skill, today, parsed);
         return parsed;
       }
     }
   } catch {}
 
-  if (state.user && state.db) {
+  if (isDefaultEn && state.user && state.db) {
     try {
       const lessonId = `${today}_${skill}`;
       const ref = doc(state.db, 'users', state.user.uid, 'dailyLessons', lessonId);
@@ -1004,14 +1172,18 @@ export async function loadDailyLesson(skill) {
     }
   }
 
-  // Always check shared server/Telegram daily lock so locks chosen on Telegram (or another device) apply instantly here!
+  // Check shared server daily lock (Telegram sync applies for default English only)
   try {
-    const res = await fetch(`/api/daily-lesson?skill=${encodeURIComponent(skill)}&date=${encodeURIComponent(today)}`);
+    const qs = new URLSearchParams({ skill, date: today });
+    if (lang !== 'en') qs.set('lang', lang);
+    if (lang === 'ar') qs.set('dialect', dialect);
+    if (compare) qs.set('compare', '1');
+    const res = await fetch(`/api/daily-lesson?${qs.toString()}`);
     if (res.ok) {
       const data = await res.json();
       if (data?.locked && isValidClientDailyLesson(skill, data.lesson)) {
         try { localStorage.setItem(lsKey, JSON.stringify(data.lesson)); } catch {}
-        mirroredLessons.add(`${today}:${skill}`);
+        if (isDefaultEn) mirroredLessons.add(`${today}:${skill}`);
         return data.lesson;
       }
     }
@@ -1020,10 +1192,9 @@ export async function loadDailyLesson(skill) {
   return null;
 }
 
-export async function saveDailyLesson(skill, payload) {
+export async function saveDailyLesson(skill, payload, opts = {}) {
   if (!SKILLS.includes(skill) || !payload || typeof payload !== 'object') return;
-  const today = getTodayKey();
-  const lsKey = `${STORAGE_LESSON_PREFIX}${today}_${skill}`;
+  const { isDefaultEn, today, lsKey } = resolveDailyLessonContext(skill, opts);
   let jsonStr = '';
   try {
     jsonStr = JSON.stringify(payload);
@@ -1033,7 +1204,9 @@ export async function saveDailyLesson(skill, payload) {
     return;
   }
 
-  // Always mirror Web's locked daily lesson to Telegram so both share 100% identical content
+  if (!isDefaultEn) return;
+
+  // Always mirror Web's locked daily English lesson to Telegram so both share 100% identical content
   mirroredLessons.delete(`${today}:${skill}`);
   mirrorDailyLessonToTelegram(skill, today, payload);
 

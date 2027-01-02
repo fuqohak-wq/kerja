@@ -238,6 +238,7 @@ function textLooksIndonesian(value) {
  */
 export function hasIndonesianListeningLeak(payload) {
   if (!payload || typeof payload !== 'object') return false;
+  if (payload.lang && String(payload.lang).toLowerCase() !== 'en') return false;
   if (textLooksIndonesian(payload.transcript)) return true;
   const list = Array.isArray(payload.items)
     ? payload.items
